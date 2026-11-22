@@ -90,6 +90,9 @@ class Point:
     properties: dict = field(default_factory=dict)
     artifact: str | None = None
     error: str | None = None
+    # Peak memory before the timed calls: interpreter, libraries, the imported log and
+    # whatever input was prepared for the algorithm (see evaluation/harness.py).
+    input_mb: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -130,6 +133,7 @@ def to_points(rows: Sequence) -> list[Point]:
             object_types=stats.num_object_types if stats else None,
             e2o=stats.num_e2o_relations if stats else None,
             properties=properties, artifact=result.artifact, error=result.error,
+            input_mb=result.input_rss_mb,
         ))
     return points
 
@@ -275,6 +279,48 @@ def runtime_panels(points: Sequence[Point], folder: Path, name: str, *,
     return _save(fig, folder, name)
 
 
+def memory_panels(points: Sequence[Point], folder: Path, name: str, *,
+                  axes_spec=(EVENTS, OBJECTS)) -> list[Path]:
+    """
+    Peak memory in the paper's layout. Per measurement, a filled marker for the peak of
+    the whole measurement and a hollow one, same colour, for the peak before the
+    algorithm started (importing the log and preparing the input).
+
+    Only the process's high-water mark can be measured (see evaluation/harness.py), so
+    the algorithm's own memory is not a separate number: it is the gap between the two
+    markers, and where they coincide the algorithm fitted into memory the import
+    already needed.
+    """
+    usable = [p for p in points if p.ok and p.peak_mb]
+    fig, axes = _panels(len(axes_spec))
+    for ax, spec in zip(axes, axes_spec):
+        key, label = spec[0], spec[1]
+        panel_log_x = spec[2] if len(spec) > 2 else True
+        for log, pts in _by_log(usable).items():
+            own = [p for p in pts if p.get(key) is not None]
+            if not own:
+                continue
+            style.scatter_log(ax, log, [p.get(key) for p in own], [p.peak_mb for p in own])
+            before = [p for p in own if p.input_mb]
+            if before:
+                log_look = style.log_style(log)
+                ax.scatter([p.get(key) for p in before], [p.input_mb for p in before],
+                           marker=log_look.marker, facecolors="none",
+                           edgecolors=log_look.color, linewidths=1.2, s=style.SCATTER["s"])
+        style.finish_axes(ax, label, log_x=panel_log_x, log_y=True)
+    if usable:  # legend entries explaining filled and hollow, in neutral grey
+        axes[-1].scatter([], [], marker="o", color="#7f7f7f", edgecolors="black",
+                         linewidths=0.5, s=style.SCATTER["s"], label="Peak of the measurement")
+        axes[-1].scatter([], [], marker="o", facecolors="none", edgecolors="#7f7f7f",
+                         linewidths=1.2, s=style.SCATTER["s"], label="Before the algorithm")
+    style.finish_axes(axes[0], ylabel="Peak Memory (MB)")
+    if not usable:
+        _no_data(axes[0], "no memory measured")
+    fig.tight_layout()
+    style.legend_right(fig, axes)
+    return _save(fig, folder, name)
+
+
 def over_parameter(points: Sequence[Point], folder: Path, name: str, param: str,
                    xlabel: str, panels: Sequence[tuple[Callable[[Point], Any], str]],
                    *, log_y: bool = False, unit_range: bool = False,
@@ -386,6 +432,7 @@ def _sorted_by_events(points: Sequence[Point]) -> list[Point]:
 def _timing_columns(point: Point) -> dict:
     return {"seconds": point.seconds if point.ok else None,
             "ci95": point.ci95 if point.ok else None,
+            "input_mb": point.input_mb if point.ok else None,
             "peak_mb": point.peak_mb if point.ok else None,
             "error": point.error}
 
@@ -393,7 +440,7 @@ def _timing_columns(point: Point) -> dict:
 LOG_HEADINGS = [("log", "Log"), ("events", "Events"), ("objects", "Objects"),
                 ("object_types", "Types")]
 TIME_HEADINGS = [("seconds", "Time (s)"), ("ci95", "± 95% CI"),
-                 ("peak_mb", "Peak RSS (MB)")]
+                 ("input_mb", "Before (MB)"), ("peak_mb", "Peak (MB)")]
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +455,7 @@ def totem_discovery(points, folder: Path) -> list[Path]:
         main, folder, "runtime_types",
         axes_spec=(EVENTS, OBJECTS, ("object_types", "Number of Object Types", False)),
         ylabel="Discovery Time (s)")
+    written += memory_panels(main, folder, "memory")
     written += over_parameter(sweep, folder, "over_tau", "tau", "Tau", [
         (lambda p: p.seconds, "Discovery Time (s)"),
         (lambda p: p.get("totem_arcs"), "Number of TOTeM Arcs"),
@@ -438,6 +486,11 @@ def totem_conformance(points, folder: Path) -> list[Path]:
         sweep, folder, "conformance_time",
         axes_spec=(EVENTS, OBJECTS, ("totem_arcs", "Number of TOTeM Arcs", False)),
         ylabel="Conformance Time (s)")
+    # Memory hardly varies with tau, and eleven points per log, each drawn twice, hide
+    # one another; the model of the default tau stands for each log.
+    written += memory_panels(
+        _select(points, "totem_conformance", tau=DEFAULT_TAU), folder, "conformance_memory",
+        axes_spec=(EVENTS, OBJECTS, ("totem_arcs", "Number of TOTeM Arcs", False)))
     written += over_parameter(
         sweep, folder, "metrics_over_tau", "tau", "Tau",
         [(lambda p, k=k: p.get(k), title) for k, title in CONFORMANCE_METRICS],
@@ -451,12 +504,14 @@ def totem_conformance(points, folder: Path) -> list[Path]:
                      "models": len(ok),
                      "mean_seconds": mean(p.seconds for p in ok) if ok else None,
                      "max_seconds": max((p.seconds for p in ok), default=None),
+                     "max_peak_mb": max((p.peak_mb for p in ok if p.peak_mb), default=None),
                      **{k: at_default.get(k) if at_default else None
                         for k, _ in CONFORMANCE_METRICS}})
     rows.sort(key=lambda r: r["events"] or 0)
     written += write_table(rows, folder, "conformance", LOG_HEADINGS + [
         ("totem_arcs", "Arcs (tau=0.9)"), ("models", "Models"),
-        ("mean_seconds", "Mean time (s)"), ("max_seconds", "Max time (s)")]
+        ("mean_seconds", "Mean time (s)"), ("max_seconds", "Max time (s)"),
+        ("max_peak_mb", "Max peak (MB)")]
         + [(k, f"{title} (tau=0.9)") for k, title in CONFORMANCE_METRICS])
     return written
 

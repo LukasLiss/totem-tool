@@ -197,6 +197,7 @@ def test_every_chapter_gets_its_folder_figures_and_tables(tmp_path):
     assert {name.split("/")[0] for name in names} == set(CHAPTERS)
     expected = {
         "totem-discovery/runtime.pdf", "totem-discovery/over_tau.pdf",
+        "totem-discovery/memory.pdf", "totem-conformance/conformance_memory.pdf",
         "totem-discovery/discovery.tex",
         "totem-conformance/conformance_time.pdf", "totem-conformance/metrics_over_tau.pdf",
         "occn-discovery/runtime.pdf", "occn-discovery/runtime_log.png",
@@ -208,6 +209,12 @@ def test_every_chapter_gets_its_folder_figures_and_tables(tmp_path):
     }
     assert expected <= names
     assert all(p.exists() and p.stat().st_size > 0 for p in written)
+
+
+def test_memory_is_reported_before_and_at_the_peak(tmp_path):
+    draw_all(_run(tmp_path), tmp_path / "figures")
+    rows = list(csv.DictReader(open(tmp_path / "figures/totem-discovery/discovery.csv")))
+    assert (rows[0]["input_mb"], rows[0]["peak_mb"]) == ("50.0", "100.0")
 
 
 def test_the_process_area_table_has_the_papers_columns(tmp_path):
