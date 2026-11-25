@@ -107,7 +107,8 @@ h1 {
 }
 
 .grid-stack.grid-stack-static {
-  background: #eee;
+  /* The app's page background, as on the overview page (was #eee). */
+  background: var(--background);
 }
 
 .grid-stack.edit-mode {
@@ -118,13 +119,25 @@ h1 {
 .grid-stack-item-content {
   text-align: center;
   background-color: var(--card);
-  border: 1px solid #ccc;
+  /* Border and shadow as the overview page's cards (shadcn Card: border, shadow-sm). */
+  border: 1px solid var(--border);
   border-radius: 12px;
   display: flex;
   justify-content: center;
   width: 100%;
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
   overflow: hidden;
+}
+
+/* The grid item above draws each widget's frame (border, rounded corners,
+   shadow). A widget's own top-level card drew a second, square border and
+   shadow just inside it, a grey line along the edges. Only for the widget's
+   card itself (directly in the item, or as the only child of the widget's
+   wrapper div), not for cards inside a widget. */
+.grid-stack-item-content > [data-slot="card"],
+.grid-stack-item-content > div > [data-slot="card"]:only-child {
+  border: 0;
+  box-shadow: none;
 }
 
 .card-header {
