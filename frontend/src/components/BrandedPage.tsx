@@ -2,7 +2,7 @@
  * The frame of the pages outside the tool (login, project selection): the
  * TOTeM logo top left, a quiet canvas (light grey with a faint dot grid that
  * fades out towards the edges), the page's content centred, and a link to
- * the website below it. Shared, so both pages look exactly alike.
+ * the website at the bottom of the page. Shared, so both pages look exactly alike.
  */
 import type { ReactNode } from "react";
 import { TotemLogo } from "@/components/TotemLogo";
@@ -57,8 +57,10 @@ export function BrandedPage({ headerRight, children }: {
         {headerRight}
       </header>
 
-      <main className="flex flex-1 flex-col items-center justify-center gap-6 px-4 py-10">
-        {children}
+      <main className="flex flex-1 flex-col items-center justify-center px-4 py-10">{children}</main>
+
+      {/* A page footer, apart from the box, so it doesn't read as part of it. */}
+      <footer className="flex justify-center px-8 pb-8">
         <a
           href={WEBSITE_URL}
           target="_blank"
@@ -67,7 +69,7 @@ export function BrandedPage({ headerRight, children }: {
         >
           About TOTeM · totem-tool.com
         </a>
-      </main>
+      </footer>
     </div>
   );
 }
