@@ -10,7 +10,13 @@ export function LogoutButton() {
   if (LOCAL_MODE) return null;
 
   return (
-    <Button variant="outline" className="cursor-pointer" onClick={logout}>
+    // Quiet, in the page header's muted tone: not the page's main action.
+    <Button
+      variant="ghost"
+      size="sm"
+      className="text-muted-foreground hover:text-foreground cursor-pointer"
+      onClick={logout}
+    >
       <LogOut />
       Log out
     </Button>

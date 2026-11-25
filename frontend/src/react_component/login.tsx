@@ -5,18 +5,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { getApiUrl } from "../config/api";
-import { TotemLogo } from "@/components/TotemLogo";
 import TotemModelSketch from "@/components/TotemModelSketch";
-
-const WEBSITE_URL = "https://totem-tool.com/";
-
-/** The logo with the name, as in the tool's sidebar. */
-const Brand = ({ className }: { className?: string }) => (
-  <div className={`flex items-center gap-2.5 ${className ?? ""}`}>
-    <TotemLogo className="size-8 shrink-0" />
-    <span className="text-lg font-semibold tracking-tight">TOTeM</span>
-  </div>
-);
+import { BrandedPage, PAGE_BOX_CLASS } from "@/components/BrandedPage";
 
 type LocationState = {
   from?: string;
@@ -255,77 +245,48 @@ export const Login = () => {
 
   return (
     // One box in the middle: an example of the tool on the left, signing in
-    // on the right. Around it a quiet canvas: a faint dot grid and soft glows
-    // in the object type colors. Full size: the parent centres its children.
-    <div className="relative isolate flex min-h-dvh w-full flex-col overflow-hidden bg-muted/40">
-      {/* Background: a faint dot grid, like a canvas. Its fade is sized in % of the
-          page, so on wider screens the dotted area grows along and covers the same share. */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-        <div
-          className="absolute inset-0"
-          style={{
-            // Light grey dots (the text color at 12%, so dark mode follows), only around
-            // the box in the middle: they fade out towards the page's edges.
-            backgroundImage:
-              "radial-gradient(color-mix(in oklab, var(--foreground) 12%, transparent) 1.2px, transparent 1.2px)",
-            maskImage: "radial-gradient(ellipse 80% 75% at 50% 50%, black 45%, transparent 100%)",
-            WebkitMaskImage: "radial-gradient(ellipse 80% 75% at 50% 50%, black 45%, transparent 100%)",
-            backgroundSize: "22px 22px",
-          }}
-        />
-      </div>
+    // on the right, in the frame the project selection uses too.
+    <BrandedPage>
+      <div className={`${PAGE_BOX_CLASS} grid max-w-5xl md:h-[min(640px,76dvh)] md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]`}>
+        {/* The example (wide screens only). */}
+        <section className="hidden flex-col justify-between gap-8 border-r bg-muted/40 p-10 md:flex">
+          <div className="space-y-2">
+            {/* Three fixed lines, broken between the sentence's parts. */}
+            <h1 className="text-2xl font-semibold tracking-tight">
+              <span className="block">Object-centric</span>
+              <span className="block">process mining,</span>
+              <span className="block">made visible.</span>
+            </h1>
+            <p className="text-muted-foreground text-sm text-balance">
+              See how your object types work together.
+            </p>
+          </div>
+          {/* The tool's own draft of a TOTeM model, at the size it had in the narrower box
+              (896 px: 389 px wide), centred in this part, its caption centred below. */}
+          <figure className="mx-auto w-full max-w-[389px]">
+            <TotemModelSketch className="h-auto w-full" />
+            <figcaption className="text-muted-foreground mt-3 text-center text-xs">
+              Temporal Object Type Model
+            </figcaption>
+          </figure>
+        </section>
 
-      <header className="px-8 pt-8">
-        <Brand />
-      </header>
-
-      <main className="flex flex-1 flex-col items-center justify-center gap-6 px-4 py-10">
-        <div className="grid w-full max-w-4xl overflow-hidden rounded-2xl border bg-card shadow-xl md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          {/* The example (wide screens only). */}
-          <section className="hidden flex-col justify-between gap-8 border-r bg-muted/40 p-10 md:flex">
-            <div className="space-y-2">
-              <h1 className="text-2xl font-semibold tracking-tight text-balance">
-                Object-centric process mining, made visible.
-              </h1>
-              <p className="text-muted-foreground text-sm text-balance">
-                See how your object types work together.
+        {/* Signing in. */}
+        <section className="flex flex-col justify-center gap-6 p-8 md:p-10">
+          <div className="space-y-1.5 text-center">
+            <h2 className="text-xl font-semibold tracking-tight">Sign in</h2>
+            <p className="text-muted-foreground text-sm">With your GitHub or Google account</p>
+          </div>
+          <div className="grid gap-6">
+            {oauthError && (
+              <p role="alert" className="text-destructive text-center text-sm">
+                {OAUTH_ERROR_MESSAGES[oauthError] ?? "Sign-in failed. Please try again."}
               </p>
-            </div>
-            {/* The tool's own draft of a TOTeM model. */}
-            <figure>
-              <TotemModelSketch className="h-auto w-full" />
-              <figcaption className="text-muted-foreground mt-3 text-center text-xs">
-                Temporal Object Type Model
-              </figcaption>
-            </figure>
-          </section>
-
-          {/* Signing in. */}
-          <section className="flex flex-col justify-center gap-6 p-8 md:p-10">
-            <div className="space-y-1.5 text-center">
-              <h2 className="text-xl font-semibold tracking-tight">Sign in</h2>
-              <p className="text-muted-foreground text-sm">With your GitHub or Google account</p>
-            </div>
-            <div className="grid gap-6">
-              {oauthError && (
-                <p role="alert" className="text-destructive text-center text-sm">
-                  {OAUTH_ERROR_MESSAGES[oauthError] ?? "Sign-in failed. Please try again."}
-                </p>
-              )}
-              {body}
-            </div>
-          </section>
-        </div>
-
-        <a
-          href={WEBSITE_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
-        >
-          About TOTeM · totem-tool.com
-        </a>
-      </main>
-    </div>
+            )}
+            {body}
+          </div>
+        </section>
+      </div>
+    </BrandedPage>
   )
 }
