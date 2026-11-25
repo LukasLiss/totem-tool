@@ -83,7 +83,8 @@ export function Switcher() {
             >
               {/* The TOTeM logo, plain in the text colour, where the app's icon goes (same 32 px spot). */}
               <div className="text-sidebar-foreground flex aspect-square size-8 shrink-0 items-center justify-center">
-                <TotemLogo className="size-8" />
+                {/* The splash animation's logo lands here inside the tool (data-splash-target). */}
+                <TotemLogo className="size-8" data-splash-target="" />
               </div>
               <div className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{displayName}</span>

@@ -14,7 +14,8 @@ const WEBSITE_URL = "https://totem-tool.com/";
 export function Brand({ className }: { className?: string }) {
   return (
     <div className={cn("flex items-center gap-2.5", className)}>
-      <TotemLogo className="size-8 shrink-0" />
+      {/* The splash animation's logo lands here (data-splash-target). */}
+      <TotemLogo className="size-8 shrink-0" data-splash-target="" />
       <span className="text-lg font-semibold tracking-tight">TOTeM</span>
     </div>
   );
@@ -27,6 +28,29 @@ export function Brand({ className }: { className?: string }) {
  */
 export const PAGE_BOX_CLASS = "w-full overflow-hidden rounded-2xl border bg-card shadow-xl";
 
+/**
+ * The canvas' faint dot grid: light grey dots (the text color at 12%, so dark
+ * mode follows), only around the middle, fading out towards the edges. Fills
+ * its positioned parent; also behind the splash animation, so it plays on
+ * the same canvas.
+ */
+export function CanvasDots({ className }: { className?: string }) {
+  return (
+    <div aria-hidden className={cn("pointer-events-none absolute inset-0", className)}>
+      <div
+        className="absolute inset-0"
+        style={{
+          backgroundImage:
+            "radial-gradient(color-mix(in oklab, var(--foreground) 12%, transparent) 1.2px, transparent 1.2px)",
+          backgroundSize: "22px 22px",
+          maskImage: "radial-gradient(ellipse 80% 75% at 50% 50%, black 45%, transparent 100%)",
+          WebkitMaskImage: "radial-gradient(ellipse 80% 75% at 50% 50%, black 45%, transparent 100%)",
+        }}
+      />
+    </div>
+  );
+}
+
 export function BrandedPage({ headerRight, children }: {
   /** Shown top right, e.g. the logout button. */
   headerRight?: ReactNode;
@@ -37,20 +61,7 @@ export function BrandedPage({ headerRight, children }: {
     <div className="relative isolate flex min-h-dvh w-full flex-col overflow-hidden bg-muted/40">
       {/* A faint dot grid, like a canvas. Its fade is sized in % of the page, so on
           wider screens the dotted area grows along and covers the same share. */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-        <div
-          className="absolute inset-0"
-          style={{
-            // Light grey dots (the text color at 12%, so dark mode follows), only
-            // around the content in the middle: they fade out towards the edges.
-            backgroundImage:
-              "radial-gradient(color-mix(in oklab, var(--foreground) 12%, transparent) 1.2px, transparent 1.2px)",
-            backgroundSize: "22px 22px",
-            maskImage: "radial-gradient(ellipse 80% 75% at 50% 50%, black 45%, transparent 100%)",
-            WebkitMaskImage: "radial-gradient(ellipse 80% 75% at 50% 50%, black 45%, transparent 100%)",
-          }}
-        />
-      </div>
+      <CanvasDots className="-z-10" />
 
       <header className="flex items-center justify-between gap-4 px-8 pt-8">
         <Brand />

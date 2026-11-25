@@ -7,6 +7,12 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { getApiUrl } from "../config/api";
 import TotemModelSketch from "@/components/TotemModelSketch";
 import { BrandedPage, PAGE_BOX_CLASS } from "@/components/BrandedPage";
+import { ArrowLeft } from "lucide-react";
+
+// "Admin login" / "Back to …": small and muted, a quiet way out, not an action.
+// leading-4: the 16 px line of the sketch's caption, so the two line up.
+const VIEW_SWITCH_CLASS =
+  "text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-xs leading-4 underline-offset-4 hover:underline";
 
 type LocationState = {
   from?: string;
@@ -69,8 +75,10 @@ export const Login = () => {
   const [password, setPassword] = useState('');
   // null while loading.
   const [options, setOptions] = useState<LoginOptions | null>(null);
-  // The password form is only for the admin, so it starts folded away
-  // unless the server runs with DEV_LOGIN (local development).
+  // The password form is only for the admin: it replaces the provider
+  // buttons when "Admin login" is clicked. It is shown straight away only
+  // when the server offers password login and no provider (DEV_LOGIN, local
+  // development), as there is nothing else to sign in with.
   const [showAdminLogin, setShowAdminLogin] = useState(false);
 
   const navigate = useNavigate();
@@ -92,7 +100,7 @@ export const Login = () => {
             password_login: Boolean(data.password_login),
             providers: data.providers ?? [],
           });
-          setShowAdminLogin(Boolean(data.password_login));
+          setShowAdminLogin(Boolean(data.password_login) && (data.providers ?? []).length === 0);
         }
       })
       .catch(() => {
@@ -157,6 +165,8 @@ export const Login = () => {
             autoComplete="username"
             placeholder="Enter email or username"
             required
+            // Opening the admin login puts the caret here.
+            autoFocus
             onChange={(e) => setUsername(e.target.value)}
           />
         </div>
@@ -179,11 +189,6 @@ export const Login = () => {
 
   const renderOAuthButtons = (providers: OAuthProvider[]) => (
     <div className="grid gap-3">
-      {/* Accounts can only be created through a provider, never with a
-          password — say so, or new users go looking for a sign-up form. */}
-      <p className="text-muted-foreground text-center text-sm">
-        Register and log in with:
-      </p>
       {providers.map((provider) => {
         const Icon = PROVIDER_ICONS[provider];
         return (
@@ -205,42 +210,50 @@ export const Login = () => {
   // Each OAuth button hands off to the provider, where the user signs in or
   // signs up; the first sign-in creates the TOTeM account. /token/ is always
   // enabled, so the admin can use the password form on any server.
+  const hasProviders = (options?.providers.length ?? 0) > 0;
   let body: ReactNode;
   if (options === null) {
     body = <div className="h-24" aria-busy="true" />;
+  } else if (showAdminLogin) {
+    body = passwordForm;
+  } else if (hasProviders) {
+    body = renderOAuthButtons(options.providers);
   } else {
     body = (
-      <>
-        {options.providers.length > 0 ? (
-          renderOAuthButtons(options.providers)
-        ) : (
-          <p className="text-muted-foreground text-center text-sm">
-            No OAuth login options are set up. Contact the admin.
-          </p>
-        )}
-        {showAdminLogin ? (
-          <>
-            <div className="text-muted-foreground flex items-center gap-3 text-xs">
-              <span className="bg-border h-px flex-1" />
-              or
-              <span className="bg-border h-px flex-1" />
-            </div>
-            <p className="text-muted-foreground text-center text-sm">
-              Admin login with email and password
-            </p>
-            {passwordForm}
-          </>
-        ) : (
-          <button
-            type="button"
-            className="text-muted-foreground hover:text-foreground w-fit text-left text-xs underline-offset-4 hover:underline"
-            onClick={() => setShowAdminLogin(true)}
-          >
-            Admin login
-          </button>
-        )}
-      </>
+      <p className="text-muted-foreground text-center text-sm">
+        No OAuth login options are set up. Contact the admin.
+      </p>
     );
+  }
+
+  // The view's title and line below it.
+  const heading = showAdminLogin
+    ? { title: "Admin login", subtitle: "With email and password" }
+    : {
+        title: "Sign in",
+        // Accounts can only be created through a provider, never with a
+        // password — say so, or new users go looking for a sign-up form.
+        subtitle: hasProviders ? "Sign in or register with GitHub or Google" : "",
+      };
+
+  // The switch between the two views, small at the card's bottom left. No way
+  // back when there is no provider to go back to.
+  let viewSwitch: ReactNode = null;
+  if (options !== null) {
+    if (!showAdminLogin) {
+      viewSwitch = (
+        <button type="button" className={VIEW_SWITCH_CLASS} onClick={() => setShowAdminLogin(true)}>
+          Admin login
+        </button>
+      );
+    } else if (hasProviders) {
+      viewSwitch = (
+        <button type="button" className={VIEW_SWITCH_CLASS} onClick={() => setShowAdminLogin(false)}>
+          <ArrowLeft className="size-3.5" />
+          Back to GitHub / Google sign-in
+        </button>
+      );
+    }
   }
 
   return (
@@ -271,20 +284,27 @@ export const Login = () => {
           </figure>
         </section>
 
-        {/* Signing in. */}
-        <section className="flex flex-col justify-center gap-6 p-8 md:p-10">
-          <div className="space-y-1.5 text-center">
-            <h2 className="text-xl font-semibold tracking-tight">Sign in</h2>
-            <p className="text-muted-foreground text-sm">With your GitHub or Google account</p>
+        {/* Signing in: the providers, or (after "Admin login") the password form in
+            their place; the switch between them at the bottom left. */}
+        <section className="flex flex-col gap-6 p-8 md:p-10">
+          <div className="flex flex-1 flex-col justify-center gap-6">
+            <div className="space-y-1.5 text-center">
+              <h2 className="text-xl font-semibold tracking-tight">{heading.title}</h2>
+              {heading.subtitle && <p className="text-muted-foreground text-sm">{heading.subtitle}</p>}
+            </div>
+            <div className="grid gap-6">
+              {oauthError && !showAdminLogin && (
+                <p role="alert" className="text-destructive text-center text-sm">
+                  {OAUTH_ERROR_MESSAGES[oauthError] ?? "Sign-in failed. Please try again."}
+                </p>
+              )}
+              {body}
+            </div>
           </div>
-          <div className="grid gap-6">
-            {oauthError && (
-              <p role="alert" className="text-destructive text-center text-sm">
-                {OAUTH_ERROR_MESSAGES[oauthError] ?? "Sign-in failed. Please try again."}
-              </p>
-            )}
-            {body}
-          </div>
+          {/* Bottom right, on the line of the caption under the sketch ("Temporal Object
+              Type Model"): the same 16 px line (text-xs) at the same 40 px from the box's
+              bottom (md:p-10). Always this tall, so nothing moves when the switch is missing. */}
+          <div className="flex h-4 items-center justify-end">{viewSwitch}</div>
         </section>
       </div>
     </BrandedPage>
