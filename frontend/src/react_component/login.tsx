@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { getApiUrl } from "../config/api";
-import TotemModelSketch from "@/components/TotemModelSketch";
+import ProcessAreaSketch from "@/components/ProcessAreaSketch";
 import { BrandedPage, PAGE_BOX_CLASS } from "@/components/BrandedPage";
 import { ArrowLeft } from "lucide-react";
 
@@ -274,14 +274,13 @@ export const Login = () => {
               See how your object types work together.
             </p>
           </div>
-          {/* The tool's own draft of a TOTeM model, at the size it had in the narrower box
-              (896 px: 389 px wide), centred in this part, its caption centred below. */}
-          <figure className="mx-auto w-full max-w-[389px]">
-            <TotemModelSketch className="h-auto w-full" />
-            <figcaption className="text-muted-foreground mt-3 text-center text-xs">
-              Temporal Object Type Model
-            </figcaption>
-          </figure>
+          {/* The tool's own draft of a process area, without the level captions,
+              389 px wide at most, centred in the space below the headline. */}
+          <div className="flex flex-1 items-center justify-center">
+            <div className="w-full max-w-[389px]">
+              <ProcessAreaSketch showLevels={false} className="h-auto w-full" />
+            </div>
+          </div>
         </section>
 
         {/* Signing in: the providers, or (after "Admin login") the password form in
@@ -301,9 +300,8 @@ export const Login = () => {
               {body}
             </div>
           </div>
-          {/* Bottom right, on the line of the caption under the sketch ("Temporal Object
-              Type Model"): the same 16 px line (text-xs) at the same 40 px from the box's
-              bottom (md:p-10). Always this tall, so nothing moves when the switch is missing. */}
+          {/* Bottom right, 40 px from the box's bottom (md:p-10). Always this tall,
+              so nothing moves when the switch is missing. */}
           <div className="flex h-4 items-center justify-end">{viewSwitch}</div>
         </section>
       </div>

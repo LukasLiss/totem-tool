@@ -107,8 +107,9 @@ h1 {
 }
 
 .grid-stack.grid-stack-static {
-  /* The app's page background, as on the overview page (was #eee). */
-  background: var(--background);
+  /* The canvas of the login and start pages (BrandedPage's bg-muted/40 over
+     the page background), so the dashboard sits on the same light grey. */
+  background: color-mix(in oklab, var(--muted) 40%, var(--background));
 }
 
 .grid-stack.edit-mode {
