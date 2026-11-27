@@ -30,7 +30,8 @@ const projectLabel = (project: Partial<ProjectFile> | null): string =>
   project?.display_name || project?.file?.split("/").pop() || "Untitled project";
 
 export function Switcher() {
-  const { isMobile } = useSidebar()
+  const { isMobile, state, openMobile, toggleSidebar } = useSidebar()
+  const sidebarOpen = isMobile ? openMobile : state === "expanded"
   const { selectedFile, setSelectedFile } = useContext(SelectedFileContext);
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -74,18 +75,29 @@ export function Switcher() {
 
   return (
     <SidebarMenu>
-      <SidebarMenuItem>
+      <SidebarMenuItem className="flex items-center gap-1">
+        {/* The TOTeM logo opens and closes the sidebar (there is no separate
+            button for it). The same 48 px box, collapsed or expanded, so the
+            logo never moves or resizes: level with the page's top bar, and
+            (-ml-2) centred on the icons below it. */}
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+          title={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+          // The ↔ cursor: it widens and narrows the sidebar.
+          className="text-sidebar-foreground hover:bg-sidebar-accent focus-visible:ring-sidebar-ring -ml-2 flex cursor-ew-resize size-12 shrink-0 items-center justify-center rounded-md p-2 outline-hidden transition-colors focus-visible:ring-2"
+        >
+          {/* The splash animation's logo lands here inside the tool (data-splash-target). */}
+          <TotemLogo className="size-8" data-splash-target="" />
+        </button>
+        {/* The project's name (expanded sidebar only) opens the project menu. */}
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              className="min-w-0 flex-1 data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground group-data-[collapsible=icon]:hidden"
             >
-              {/* The TOTeM logo, plain in the text colour, where the app's icon goes (same 32 px spot). */}
-              <div className="text-sidebar-foreground flex aspect-square size-8 shrink-0 items-center justify-center">
-                {/* The splash animation's logo lands here inside the tool (data-splash-target). */}
-                <TotemLogo className="size-8" data-splash-target="" />
-              </div>
               <div className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{displayName}</span>
               </div>

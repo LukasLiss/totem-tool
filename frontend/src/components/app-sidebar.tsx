@@ -23,6 +23,7 @@ import { NavProject } from "./nav-project";
 import { NavConformance } from "./nav-conformance";
 import { NavEditor } from "./nav-editor";
 import { NavPlayout } from "./nav-playout";
+import { SidebarSectionContext } from "@/components/useSidebarSection";
 import { getDashboards } from "@/api/dashboardApi";
 import { invalidateProjectDashboards } from "@/components/text-box/useProjectDashboards";
 import { useNavigate } from "react-router-dom";
@@ -36,6 +37,9 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
   // Hooks must run unconditionally; the context has a non-null default.
   const { selectedFile } = useContext(SelectedFileContext);
   const [, setFiles] = useState<SelectedFile[]>([]);
+  // The one unfolded section (an accordion): opening one folds the others.
+  // The Editor starts unfolded, as it did on its own.
+  const [openSection, setOpenSection] = useState<string | null>("editor");
   const [dashboards, setDashboards] = useState<
     {
       id: number;
@@ -84,6 +88,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
         <Switcher />
       </SidebarHeader>
       <SidebarContent>
+        <SidebarSectionContext.Provider value={{ openSection, setOpenSection }}>
         <NavOverview />
         <NavProject />
         <NavAnalysis />
@@ -106,6 +111,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
         />
         <NavEditor />
         <NavPlayout />
+        </SidebarSectionContext.Provider>
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenuButton

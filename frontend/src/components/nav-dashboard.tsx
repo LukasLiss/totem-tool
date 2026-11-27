@@ -48,6 +48,7 @@ import {
 import { downloadJson, openJsonFile, toFilename } from "@/editors/shared/io"
 import { SelectedFileContext } from "@/contexts/SelectedFileContext"
 import { DashboardContext } from "@/contexts/DashboardContext";
+import { useSidebarSection } from "@/components/useSidebarSection"
 
 /**
  * Why a dropped file is not a dashboard, phrased for the user. Checked before
@@ -87,6 +88,8 @@ export function NavDashboard({
   refreshDashboards: () => Promise<void> | void;
 }) {
   const { viewMode, setViewMode, hasUnsavedChanges } = useContext(DashboardContext);
+  // In the icon strip, the icon opens the sidebar with this section unfolded.
+  const section = useSidebarSection("dashboards");
   const [ dashboardname, setDashboardname] = useState("");
   const [ open, setOpen] = useState(false);
   const [ openRename, setOpenRename ] = useState(false);
@@ -270,10 +273,10 @@ export function NavDashboard({
     <div>
       <SidebarGroup>
         <SidebarMenu>
-          <Collapsible asChild className="group/collapsible">
+          <Collapsible asChild open={section.open} onOpenChange={section.onOpenChange} className="group/collapsible">
             <SidebarMenuItem>
               {/* Main permanent button */}
-              <CollapsibleTrigger asChild>
+              <CollapsibleTrigger asChild onClick={section.onTriggerClick}>
                 <SidebarMenuButton
                   tooltip="Dashboards"
                   data-active={viewMode.type === 'dashboard'}
@@ -285,7 +288,8 @@ export function NavDashboard({
               </CollapsibleTrigger>
 
               {/* Expandable list of dashboards */}
-              <CollapsibleContent>
+              {/* Folds open and shut over 200 ms, like the sidebar slides, so the rows below glide instead of jumping. */}
+              <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
                 <SidebarMenuSub>
                   {/* The menu is a sibling of the row, not a child of it. A
                       menu item lives in a portal, so when the menu closes the

@@ -17,6 +17,7 @@ import {
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
 import { DashboardContext, EditorComponent } from "@/contexts/DashboardContext"
+import { useSidebarSection } from "@/components/useSidebarSection"
 
 // Each editor edits the model type its Analysis entry shows, so the two
 // sections share a glyph per model.
@@ -30,6 +31,8 @@ const editorItems: { id: EditorComponent; label: string; icon: typeof Workflow }
 
 export function NavEditor() {
   const { viewMode, setViewMode } = useContext(DashboardContext);
+  // In the icon strip, the icon opens the sidebar with this section unfolded.
+  const section = useSidebarSection("editor", true);
 
   const isEditorActive = viewMode.type === 'editor';
   const activeComponent = viewMode.type === 'editor' ? viewMode.component : null;
@@ -38,9 +41,9 @@ export function NavEditor() {
     <SidebarGroup>
       <SidebarGroupLabel>Editor</SidebarGroupLabel>
       <SidebarMenu>
-        <Collapsible asChild defaultOpen className="group/collapsible">
+        <Collapsible asChild open={section.open} onOpenChange={section.onOpenChange} className="group/collapsible">
           <SidebarMenuItem>
-            <CollapsibleTrigger asChild>
+            <CollapsibleTrigger asChild onClick={section.onTriggerClick}>
               <SidebarMenuButton tooltip="Model Editors" data-active={isEditorActive}>
                 <PenLine />
                 <span>Editor</span>
@@ -48,7 +51,9 @@ export function NavEditor() {
               </SidebarMenuButton>
             </CollapsibleTrigger>
 
-            <CollapsibleContent>
+            {/* Folds open and shut over 200 ms, like the sidebar slides, so the rows below glide instead of jumping. */}
+
+            <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
               <SidebarMenuSub>
                 {editorItems.map((item) => (
                   <SidebarMenuSubItem key={item.id}>

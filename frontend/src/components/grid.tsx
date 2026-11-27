@@ -235,8 +235,10 @@ const GridContent: React.FC = () => {
     // below it scrolls.
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex items-center gap-3 px-4 p-2 border-b bg-background" style={{ minHeight: 60 }}>
-        <SidebarTrigger className="shrink-0" style={{ width: 36, height: 36 }} />
-        <div className="w-px h-7 bg-border shrink-0" />
+        {/* Phones only: there the sidebar is a drawer with no icon strip.
+            From md up, the logo in the sidebar opens it. */}
+        <SidebarTrigger className="shrink-0 md:hidden" style={{ width: 36, height: 36 }} />
+        <div className="w-px h-7 bg-border shrink-0 md:hidden" />
         <div className="flex-1 overflow-x-auto">
           <FilterChipStack />
         </div>
