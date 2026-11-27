@@ -103,7 +103,11 @@ h1 {
   position: relative;
   width: 100%;
   flex: 1;
-  overflow: auto;
+  /* Not `overflow: auto`: GridStack scrolls (and, resizing, measures the
+     scroll of) the nearest element with it, and the grid itself never
+     scrolls; GridStack keeps its height at its content. The dashboard's
+     scroll area around it is what scrolls. */
+  overflow: visible;
 }
 
 .grid-stack.grid-stack-static {

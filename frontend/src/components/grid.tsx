@@ -26,8 +26,9 @@ import {
 import { SelectedFileContext } from "../contexts/SelectedFileContext";
 import { useGridMode } from '../gridstack/lib/gridContext';
 import {
-  Save, Pencil, X
+  Save, Pencil, X, Undo2, Redo2, Loader2
 } from "lucide-react"
+import { useLayoutHistory } from "../gridstack/lib/useLayoutHistory";
 import { toast } from "sonner"
 import FilterChipStack from "@/components/FilterChipStack";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -69,8 +70,20 @@ const layoutFingerprint = (layout: LayoutFingerprintItem[]): string =>
     }))
   );
 
+/**
+ * Empty rows added below the last widget while one is dragged or resized, so
+ * there is room to put it at the very bottom (gravity then pulls it up to
+ * the widgets above).
+ */
+const EXTRA_DROP_ROWS = 4;
+
+/** Typing in a field (a text box, a dialog) keeps ⌘Z / ⌘⇧Z for the text. */
+const isTypingTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
 const GridContent: React.FC = () => {
-  const { getLayout: getGridLayout, loadLayout, resetGrid } = useGrid();
+  const { grid, getLayout: getGridLayout, loadLayout, placeLayoutItem, resetGrid } = useGrid();
   const {
     viewMode,
     setViewMode,
@@ -107,15 +120,187 @@ const GridContent: React.FC = () => {
     resetGridRef.current = resetGrid;
   });
 
+  // A save on its way to the server: the layout it sends and its outcome.
+  // Leaving edit mode meanwhile waits for it (see leaveAfterSave), so a
+  // failed save keeps the editor open with the changes instead of losing them.
+  const pendingSaveRef = useRef<{ fingerprint: string; done: Promise<boolean> } | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
   const hasUnsavedChanges = useCallback(() => {
     if (savedLayoutRef.current === null) return false;
     return layoutFingerprint(getGridLayoutRef.current()) !== savedLayoutRef.current;
   }, []);
 
+  /**
+   * Leaving edit mode (X or another page) while a save of exactly what is on
+   * screen is still running: wait for it, then `leave` if it was saved; if it
+   * failed, stay (its error says so) with the changes still there. Returns
+   * false when no such save is running, so the caller goes on as usual.
+   */
+  const leaveAfterSave = useCallback((leave: () => void): boolean => {
+    const pending = pendingSaveRef.current;
+    if (!pending || layoutFingerprint(getGridLayoutRef.current()) !== pending.fingerprint) return false;
+    void pending.done.then((saved) => {
+      if (saved) leave();
+    });
+    return true;
+  }, []);
+
+  // Whether entering edit mode closed gaps in the stored layout (see below).
+  const compactedOnEnterRef = useRef(false);
+
+  // Editing has gravity: a widget moves up as far as it can, so removing or
+  // moving one closes the gap instead of leaving empty space behind (also
+  // gaps left in the stored layout, closed when edit mode starts). Viewing
+  // keeps float, so a dashboard shows exactly as stored. The unsaved-changes
+  // check starts from the layout after that first closing, so merely
+  // entering edit mode doesn't count as a change.
   useEffect(() => {
-    savedLayoutRef.current = isEditMode
-      ? layoutFingerprint(getGridLayoutRef.current())
-      : null;
+    if (isEditMode) {
+      const before = layoutFingerprint(getGridLayoutRef.current());
+      grid?.float(false);
+      const after = layoutFingerprint(getGridLayoutRef.current());
+      compactedOnEnterRef.current = before !== after;
+      savedLayoutRef.current = after;
+    } else {
+      grid?.float(true);
+      savedLayoutRef.current = null;
+    }
+  }, [isEditMode, grid]);
+
+  // A few empty rows below the last widget, only while a widget is being
+  // dragged or resized (on the grid, or in from the side panel): room to put
+  // it at the very bottom, the way dragging to the top pushes the others
+  // down. Gone again when it is let go; gravity has pulled everything up by
+  // then.
+  useEffect(() => {
+    if (!grid) return;
+    grid.updateOptions({ minRow: 0 });
+    if (!isEditMode) return;
+    // What is being moved: a widget on the grid ("drag"), its size
+    // ("resize"), or a component from the side panel ("dragin"). Null when
+    // nothing is.
+    let mode: "drag" | "resize" | "dragin" | null = null;
+    // The grid's current minimum rows; changed only when it has to (each
+    // change makes the browser lay the page out again).
+    let minRow = 0;
+    const setMinRow = (rows: number) => {
+      if (rows === minRow) return;
+      minRow = rows;
+      grid.updateOptions({ minRow: rows });
+    };
+    /** Keeps the drop rows below the widgets, also as a widget grows into them. */
+    const keepDropRowsAhead = () => {
+      const needed = grid.engine.getRow() + EXTRA_DROP_ROWS;
+      if (needed > minRow) setMinRow(needed);
+    };
+    const showDropRows = (next: "drag" | "resize" | "dragin") => {
+      if (mode) return;
+      mode = next;
+      keepDropRowsAhead();
+    };
+    const hideDropRows = () => {
+      stopAutoScroll();
+      if (!mode) return;
+      mode = null;
+      // After GridStack has placed the dropped widget (it does so on the
+      // same pointer-up).
+      window.setTimeout(() => setMinRow(0), 0);
+    };
+
+    // The dashboard scrolls when the pointer nears its top or bottom edge, so
+    // rows below what is on screen can be reached. Dragging a widget on the
+    // grid, GridStack does that itself; resizing doesn't scroll at all, and a
+    // component dragged in from the side panel hangs off <body>, where
+    // GridStack only knows the window to scroll. For those two, this does.
+    // After each step GridStack is told the pointer position again (a mouse
+    // move where it already is), so it works out the new size / drop spot
+    // with the scrolled content right away.
+    const EDGE = 64; // px from the edge where scrolling starts
+    const MAX_SPEED = 18; // px per frame, right at the edge
+    let pointer: { x: number; y: number } | null = null;
+    let frame: number | null = null;
+    const scrollArea = () => grid.el.closest<HTMLElement>("[data-dashboard-scroll]");
+    const step = () => {
+      frame = null;
+      const area = scrollArea();
+      if (!area || !pointer || !mode || mode === "drag") return;
+      const { top, bottom } = area.getBoundingClientRect();
+      let delta = 0;
+      if (pointer.y > bottom - EDGE) delta = Math.min(1, (pointer.y - (bottom - EDGE)) / EDGE) * MAX_SPEED;
+      else if (pointer.y < top + EDGE) delta = -Math.min(1, (top + EDGE - pointer.y) / EDGE) * MAX_SPEED;
+      if (delta === 0) return;
+      // The grid (and its squared background) stays a few rows ahead of the
+      // widget growing into the scrolled-in space.
+      if (delta > 0) keepDropRowsAhead();
+      const before = area.scrollTop;
+      area.scrollTop += delta;
+      if (area.scrollTop !== before) {
+        document.dispatchEvent(
+          new MouseEvent("mousemove", { clientX: pointer.x, clientY: pointer.y, buttons: 1, bubbles: true }),
+        );
+      }
+      frame = window.requestAnimationFrame(step);
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (!mode) return;
+      pointer = { x: event.clientX, y: event.clientY };
+      if (frame === null) frame = window.requestAnimationFrame(step);
+    };
+    function stopAutoScroll() {
+      pointer = null;
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      frame = null;
+    }
+    // A widget on the grid: GridStack's own drag or resize start (resizing
+    // the last widget needs the room below it just the same).
+    grid.on("dragstart", () => showDropRows("drag"));
+    grid.on("resizestart", () => showDropRows("resize"));
+    // A component in the side panel: pressing on it starts its drag.
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest(".sidepanel .grid-stack-item")) showDropRows("dragin");
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointermove", onPointerMove, true);
+    document.addEventListener("pointerup", hideDropRows, true);
+    return () => {
+      grid.off("dragstart resizestart");
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointermove", onPointerMove, true);
+      document.removeEventListener("pointerup", hideDropRows, true);
+      stopAutoScroll();
+      grid.updateOptions({ minRow: 0 });
+    };
+  }, [isEditMode, grid]);
+
+  // Undo / redo of moving, resizing, adding and removing widgets (arrows
+  // next to Save; ⌘Z and ⌘⇧Z). Declared after the effect above, so its
+  // history starts from the layout with the gaps already closed.
+  const history = useLayoutHistory({
+    grid,
+    active: isEditMode,
+    getLayout: getGridLayout,
+    placeLayoutItem,
+  });
+  const historyRef = useRef(history);
+  historyRef.current = history;
+
+  useEffect(() => {
+    if (!isEditMode) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || isTypingTarget(event.target)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        historyRef.current.undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        historyRef.current.redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [isEditMode]);
 
   // While editing, a sidebar click has to ask before it drops the layout.
@@ -123,12 +308,19 @@ const GridContent: React.FC = () => {
     if (!isEditMode || !registerNavigationGuard) return;
     registerNavigationGuard((next) => {
       if (allowNavigationRef.current || !hasUnsavedChanges()) return true;
+      // Saving what is on screen right now: go once it is saved.
+      const waiting = leaveAfterSave(() => {
+        allowNavigationRef.current = true;
+        setViewMode(next);
+        allowNavigationRef.current = false;
+      });
+      if (waiting) return false;
       setPendingNavigation(next);
       setIsConfirmingDiscard(true);
       return false;
     });
     return () => registerNavigationGuard(null);
-  }, [isEditMode, registerNavigationGuard, hasUnsavedChanges]);
+  }, [isEditMode, registerNavigationGuard, hasUnsavedChanges, leaveAfterSave, setViewMode]);
 
   // Lets the sidebar's Export say when it is about to write the last saved
   // layout rather than what is on screen.
@@ -171,12 +363,27 @@ const GridContent: React.FC = () => {
       return;
     }
     const layout = getGridLayout();
-    try {
-      await saveLayout(selectedDashboard, layout);
-      savedLayoutRef.current = layoutFingerprint(layout);
-      toast.success("Layout saved!");
-    } catch {
-      toast.error("Save failed!");
+    const fingerprint = layoutFingerprint(layout);
+    const done = (async () => {
+      try {
+        await saveLayout(selectedDashboard, layout);
+        savedLayoutRef.current = fingerprint;
+        // Stored now as it is on screen, gaps closed.
+        compactedOnEnterRef.current = false;
+        toast.success("Layout saved!");
+        return true;
+      } catch {
+        toast.error("Save failed!");
+        return false;
+      }
+    })();
+    const pending = { fingerprint, done };
+    pendingSaveRef.current = pending;
+    setIsSaving(true);
+    await done;
+    if (pendingSaveRef.current === pending) {
+      pendingSaveRef.current = null;
+      setIsSaving(false);
     }
   };
 
@@ -202,8 +409,16 @@ const GridContent: React.FC = () => {
   const requestExitEditMode = () => {
     if (!hasUnsavedChanges()) {
       setIsEditMode(false);
+      // Entering edit mode closed gaps of the stored layout, but nothing was
+      // saved: show the dashboard as stored again.
+      if (compactedOnEnterRef.current) {
+        compactedOnEnterRef.current = false;
+        void reloadSavedLayout();
+      }
       return;
     }
+    // Saving what is on screen right now: close once it is saved.
+    if (leaveAfterSave(() => setIsEditMode(false))) return;
     setPendingNavigation(null);
     setIsConfirmingDiscard(true);
   };
@@ -247,11 +462,32 @@ const GridContent: React.FC = () => {
             <Button
               variant="ghost"
               size="icon"
-              onClick={handleSave}
-              title="Save layout"
+              onClick={history.undo}
+              disabled={!history.canUndo}
+              title="Undo (⌘Z)"
             >
-              <Save />
-              <span className="sr-only">Save layout</span>
+              <Undo2 />
+              <span className="sr-only">Undo</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={history.redo}
+              disabled={!history.canRedo}
+              title="Redo (⌘⇧Z)"
+            >
+              <Redo2 />
+              <span className="sr-only">Redo</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={handleSave}
+              disabled={isSaving}
+              title={isSaving ? "Saving…" : "Save layout"}
+            >
+              {isSaving ? <Loader2 className="animate-spin" /> : <Save />}
+              <span className="sr-only">{isSaving ? "Saving…" : "Save layout"}</span>
             </Button>
             <Button
               variant="ghost"
@@ -277,8 +513,13 @@ const GridContent: React.FC = () => {
 
       </div>
       <div className="flex min-h-0 flex-row flex-grow overflow-hidden">
-        <div className="min-h-0 flex-grow overflow-auto">
-          <GridContainer>
+        {/* The dashboard's scroll area (data-dashboard-scroll). The wrapper
+            inside gets no overflow of its own (it never scrolls), so
+            GridStack, looking for the nearest `overflow: auto` element,
+            finds this one: dragging scrolls it, resizing accounts for its
+            scroll. */}
+        <div className="min-h-0 flex-grow overflow-auto" data-dashboard-scroll="">
+          <GridContainer className="flex-grow">
             <DashboardGrid />
           </GridContainer>
         </div>

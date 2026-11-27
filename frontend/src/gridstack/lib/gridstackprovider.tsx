@@ -541,6 +541,331 @@ export const GridProvider: React.FC<GridProviderProps> = ({
     });
   };
 
+  /**
+   * Places one saved component on the grid, with all its settings: one
+   * iteration of loadLayout, on its own so undo can put back a single
+   * removed widget. Returns the widget element (undefined if refused).
+   */
+  const placeLayoutItem = (item: GridLayoutItem): HTMLElement | undefined => {
+    let content = "";
+    if (isNumberOfEvents(item.component_name)) {
+      content = "Number of Events";
+    } else if (item.component_name === "TextBoxComponent") {
+      content = "Text Box";
+    } else if (item.component_name === "ImageComponent") {
+      content = "Image Component";
+    } else if (item.component_name === "VariantsComponent") {
+      content = "Variants Explorer";
+    } else if (item.component_name === "ProcessAreaComponent") {
+      content = "Process Area";
+    } else if (item.component_name === "TotemMinerComponent") {
+      content = "TOTeM Miner";
+    } else if (item.component_name === "LogStatisticsComponent") {
+      content = "Log Statistics";
+    } else if (item.component_name === "OCDottedChartComponent") {
+      content = "OC Dotted Chart";
+    } else if (item.component_name === "NewOCDFGComponent") {
+      content = "Object-Centric DFG (Arc Weight)";
+    } else if (item.component_name === "NewOCDFGVariantsComponent") {
+      content = "Object-Centric DFG (Variants)";
+    } else if (item.component_name === "OCPNComponent") {
+      content = "OC Petri Net";
+    } else if (item.component_name === "OCPNFlattenedReplayComponent") {
+      content = "OCPN Flattened Replay";
+    } else if (item.component_name === "OCCNComponent") {
+      content = "Object-Centric Causal Net (OCCN)";
+    } else if (item.component_name === "SqlQueryComponent") {
+      content = "SQL Editor";
+    } else if (item.component_name === "PieChartComponent") {
+      content = "Pie Chart";
+    } else if (item.component_name === "KpiComponent") {
+      content = "KPI (by SQL)";
+    } else if (item.component_name === "BarChartComponent") {
+      content = "Bar Chart (by SQL)";
+    } else if (item.component_name === "ScatterPlotComponent") {
+      content = "Scatter Plot (by SQL)";
+    } else if (item.component_name === "OCHandoverComponent") {
+      content = "Handover of Work";
+    } else if (item.component_name === "ResourceProfilingComponent") {
+      content = "Resource Profiling";
+    } else if (item.component_name === "OCAlignmentComponent") {
+      content = "Object-Centric Alignment";
+    } else {
+      content = "Unknown";
+    }
+    
+    // Ensure component_id is set (generate if missing from layout)
+    const component_id = item.id || item.component_id || generateComponentId();
+    const { minW, minH } = getMinSize(item.component_name);
+
+    try {
+      const widgetEl = gridRef.current?.addWidget({
+        x: item.x,
+        y: item.y,
+        w: Math.max(item.w, minW),
+        h: Math.max(item.h, minH),
+        minW,
+        minH,
+        content,  // Keep for GridStack compatibility
+        text: item.text,
+        component_name: item.component_name,
+        component_id,  // Now always set
+        color: item.color,
+        // TextBoxComponent formatting (#373)
+        font_size: item.font_size,
+        font_family: item.font_family,
+        font_weight: item.font_weight,
+        italic: item.italic,
+        underline: item.underline,
+        text_align: item.text_align,
+        vertical_align: item.vertical_align,
+        text_color: item.text_color,
+        background_color: item.background_color,
+        line_height: item.line_height,
+        rich_text: item.rich_text,
+        image: item.image,
+        // ImageComponent (asset-store based) properties
+        image_asset: item.image_asset,
+        image_asset_url: item.image_asset_url,
+        image_fit: item.image_fit,
+        image_alignment: item.image_alignment,
+        automatic_loading: item.automatic_loading,
+        leading_object_type: item.leading_object_type,
+        // VariantsComponent — persisted advanced settings
+        extraction: item.extraction,
+        iso: item.iso,
+        timeout_s: item.timeout_s,
+        business_object_types: item.business_object_types,
+        business_activities: item.business_activities,
+        variants_mode: item.variants_mode,
+        area_execution_column: item.area_execution_column,
+        area_variant_column: item.area_variant_column,
+        // LogStatisticsComponent properties
+        show_num_events: item.show_num_events,
+        show_num_activities: item.show_num_activities,
+        show_num_objects: item.show_num_objects,
+        show_num_object_types: item.show_num_object_types,
+        show_earliest_timestamp: item.show_earliest_timestamp,
+        show_newest_timestamp: item.show_newest_timestamp,
+        show_duration: item.show_duration,
+        // NewOCDFGComponent properties
+        show_controls: item.show_controls,
+        initial_interaction_locked: item.initial_interaction_locked,
+        // OCDottedChartComponent properties
+        x_axis: item.x_axis,
+        y_axis: item.y_axis,
+        color_by: item.color_by,
+        shape_by: item.shape_by,
+        row_order: item.row_order,
+        row_order_direction: item.row_order_direction,
+        max_points: item.max_points,
+        layout_direction: item.layout_direction,
+        layout_options: item.layout_options,
+        // PieChartComponent properties
+        query: item.query,
+        ring_text: item.ring_text,
+        chart_type: item.chart_type,
+        title: item.title,
+        label_column: item.label_column,
+        value_column: item.value_column,
+        show_legend: item.show_legend,
+        show_tooltip: item.show_tooltip,
+        chart_style: item.chart_style,
+        // OCPNFlattenedReplayComponent properties
+        ocpn_asset_id: item.ocpn_asset_id,
+        // OCCNComponent properties
+        relative_occurrence_threshold: item.relative_occurrence_threshold,
+        object_types: item.object_types,
+        // ProcessAreaComponent properties
+        algorithm: item.algorithm,
+        w_temporal: item.w_temporal,
+        w_cardinality: item.w_cardinality,
+        w_divergence: item.w_divergence,
+        alpha: item.alpha,
+        beta: item.beta,
+        // SqlQueryComponent properties (`query` is already set above,
+        // shared with PieChartComponent)
+        name: item.name,
+        query_asset: item.query_asset,
+        row_limit: item.row_limit,
+        // KpiComponent / BarChartComponent / ScatterPlotComponent
+        prefix: item.prefix,
+        suffix: item.suffix,
+        decimals: item.decimals,
+        horizontal: item.horizontal,
+        show_values: item.show_values,
+        x_column: item.x_column,
+        y_column: item.y_column,
+        series_column: item.series_column,
+        x_label: item.x_label,
+        y_label: item.y_label,
+        // OCHandoverComponent / ResourceProfilingComponent
+        resource_types: item.resource_types,
+        businessobject_types: item.businessobject_types,
+        max_gap: item.max_gap,
+        normalization: item.normalization,
+        normalization_scope: item.normalization_scope,
+        parallel_filter_enabled: item.parallel_filter_enabled,
+        parallel_threshold: item.parallel_threshold,
+        min_parallel_observations: item.min_parallel_observations,
+        cluster_by_ot: item.cluster_by_ot,
+        view_mode: item.view_mode,
+        feature_groups: item.feature_groups,
+        tooltip_feature_groups: item.tooltip_feature_groups,
+        compute_clusters: item.compute_clusters,
+        cluster_method: item.cluster_method,
+        n_clusters: item.n_clusters,
+        min_cluster_size: item.min_cluster_size,
+        distance_metric: item.distance_metric,
+        point_size: item.point_size,
+        transparent_points: item.transparent_points,
+        local_filter_params: item.local_filter_params ?? null,
+        // OCAlignmentComponent
+        model_asset: item.model_asset,
+        execution_source: item.execution_source,
+        execution_column: item.execution_column,
+        execution_id: item.execution_id,
+        max_states: item.max_states,
+        show_silent_moves: item.show_silent_moves,
+      });
+      // After adding, ensure custom properties are on the node
+      if (widgetEl) {
+        const node = grid.getGridItems().find(gridItem => gridItem === widgetEl)?.gridstackNode;
+        if (node) {
+          node.component_name = item.component_name;
+          node.component_id = component_id;  // Ensure it's set
+          node.text = item.text;
+          node.color = item.color; // For NumberOfEventsComponent
+          // TextBoxComponent formatting (#373) — must be set here too,
+          // not only in the addWidget literal above, or the values
+          // round-trip to the DB but never reach the component.
+          node.font_size = item.font_size;
+          node.font_family = item.font_family;
+          node.font_weight = item.font_weight;
+          node.italic = item.italic;
+          node.underline = item.underline;
+          node.text_align = item.text_align;
+          node.vertical_align = item.vertical_align;
+          node.text_color = item.text_color;
+          node.background_color = item.background_color;
+          node.line_height = item.line_height;
+          node.rich_text = item.rich_text;
+          node.image = item.image; // For ImageComponent (legacy upload)
+          node.image_asset = item.image_asset; // For ImageComponent
+          node.image_asset_url = item.image_asset_url; // For ImageComponent
+          node.image_fit = item.image_fit; // For ImageComponent
+          node.image_alignment = item.image_alignment; // For ImageComponent
+          node.automatic_loading = item.automatic_loading; // For VariantsComponent
+          node.leading_object_type = item.leading_object_type; // For VariantsComponent
+          node.extraction = item.extraction;   // For VariantsComponent advanced settings
+          node.iso = item.iso;                 // For VariantsComponent advanced settings
+          node.timeout_s = item.timeout_s;     // For VariantsComponent advanced settings
+          node.business_object_types = item.business_object_types; // VariantsComponent resource-aware
+          node.business_activities = item.business_activities;     // VariantsComponent resource-aware
+          node.variants_mode = item.variants_mode;                 // VariantsComponent method
+          node.area_execution_column = item.area_execution_column; // VariantsComponent process-area mode
+          node.area_variant_column = item.area_variant_column;     // VariantsComponent process-area mode
+          // LogStatisticsComponent properties
+          node.show_num_events = item.show_num_events;
+          node.show_num_activities = item.show_num_activities;
+          node.show_num_objects = item.show_num_objects;
+          node.show_num_object_types = item.show_num_object_types;
+          node.show_earliest_timestamp = item.show_earliest_timestamp;
+          node.show_newest_timestamp = item.show_newest_timestamp;
+          node.show_duration = item.show_duration;
+          // PieChartComponent properties
+          node.query = item.query;
+          node.ring_text = item.ring_text;
+          node.chart_type = item.chart_type;
+          node.title = item.title;
+          node.label_column = item.label_column;
+          node.value_column = item.value_column;
+          node.show_legend = item.show_legend;
+          node.show_tooltip = item.show_tooltip;
+          node.chart_style = item.chart_style;
+          // NewOCDFGComponent properties
+          node.show_controls = item.show_controls;
+          node.initial_interaction_locked = item.initial_interaction_locked;
+          // OCDottedChartComponent properties
+          node.x_axis = item.x_axis;
+          node.y_axis = item.y_axis;
+          node.color_by = item.color_by;
+          node.shape_by = item.shape_by;
+          node.row_order = item.row_order;
+          node.row_order_direction = item.row_order_direction;
+          node.max_points = item.max_points;
+          node.layout_direction = item.layout_direction;
+          node.layout_options = item.layout_options;
+          // OCPNFlattenedReplayComponent properties
+          node.ocpn_asset_id = item.ocpn_asset_id;
+          // OCCNComponent properties
+          node.relative_occurrence_threshold = item.relative_occurrence_threshold;
+          node.object_types = item.object_types;
+          // ProcessAreaComponent properties
+          node.algorithm = item.algorithm;
+          node.w_temporal = item.w_temporal;
+          node.w_cardinality = item.w_cardinality;
+          node.w_divergence = item.w_divergence;
+          node.alpha = item.alpha;
+          node.beta = item.beta;
+          // SqlQueryComponent properties
+          node.name = item.name;
+          node.query = item.query;
+          node.query_asset = item.query_asset;
+          node.row_limit = item.row_limit;
+          // KpiComponent / BarChartComponent / ScatterPlotComponent
+          node.prefix = item.prefix;
+          node.suffix = item.suffix;
+          node.decimals = item.decimals;
+          node.horizontal = item.horizontal;
+          node.show_values = item.show_values;
+          node.x_column = item.x_column;
+          node.y_column = item.y_column;
+          node.series_column = item.series_column;
+          node.x_label = item.x_label;
+          node.y_label = item.y_label;
+          // OCHandoverComponent / ResourceProfilingComponent
+          node.resource_types = item.resource_types;
+          node.businessobject_types = item.businessobject_types;
+          node.max_gap = item.max_gap;
+          node.normalization = item.normalization;
+          node.normalization_scope = item.normalization_scope;
+          node.parallel_filter_enabled = item.parallel_filter_enabled;
+          node.parallel_threshold = item.parallel_threshold;
+          node.min_parallel_observations = item.min_parallel_observations;
+          node.cluster_by_ot = item.cluster_by_ot;
+          node.view_mode = item.view_mode;
+          node.feature_groups = item.feature_groups;
+          node.tooltip_feature_groups = item.tooltip_feature_groups;
+          node.compute_clusters = item.compute_clusters;
+          node.cluster_method = item.cluster_method;
+          node.n_clusters = item.n_clusters;
+          node.min_cluster_size = item.min_cluster_size;
+          node.distance_metric = item.distance_metric;
+          node.point_size = item.point_size;
+          node.transparent_points = item.transparent_points;
+          node.local_filter_params = item.local_filter_params ?? null;
+          // OCAlignmentComponent
+          node.model_asset = item.model_asset;
+          node.execution_source = item.execution_source;
+          node.execution_column = item.execution_column;
+          node.execution_id = item.execution_id;
+          node.max_states = item.max_states;
+          node.show_silent_moves = item.show_silent_moves;
+        }
+      }
+      // Set data attribute for persistence
+      if (widgetEl) {
+        widgetEl.dataset.componentName = item.component_name;
+      }
+      return widgetEl ?? undefined;
+    } catch {
+      // One widget the grid refuses must not take the rest down with it.
+      toast.error("A dashboard component could not be placed");
+      return undefined;
+    }
+  };
+
   const loadLayout = (layout: GridLayoutItem[]) => {
     const grid = gridRef.current;
     if (!grid) {
@@ -571,328 +896,14 @@ export const GridProvider: React.FC<GridProviderProps> = ({
     
     if (layout.length > 0) {
       layout.forEach((item) => {
-        let content = "";
-        if (isNumberOfEvents(item.component_name)) {
-          content = "Number of Events";
-        } else if (item.component_name === "TextBoxComponent") {
-          content = "Text Box";
-        } else if (item.component_name === "ImageComponent") {
-          content = "Image Component";
-        } else if (item.component_name === "VariantsComponent") {
-          content = "Variants Explorer";
-        } else if (item.component_name === "ProcessAreaComponent") {
-          content = "Process Area";
-        } else if (item.component_name === "TotemMinerComponent") {
-          content = "TOTeM Miner";
-        } else if (item.component_name === "LogStatisticsComponent") {
-          content = "Log Statistics";
-        } else if (item.component_name === "OCDottedChartComponent") {
-          content = "OC Dotted Chart";
-        } else if (item.component_name === "NewOCDFGComponent") {
-          content = "Object-Centric DFG (Arc Weight)";
-        } else if (item.component_name === "NewOCDFGVariantsComponent") {
-          content = "Object-Centric DFG (Variants)";
-        } else if (item.component_name === "OCPNComponent") {
-          content = "OC Petri Net";
-        } else if (item.component_name === "OCPNFlattenedReplayComponent") {
-          content = "OCPN Flattened Replay";
-        } else if (item.component_name === "OCCNComponent") {
-          content = "Object-Centric Causal Net (OCCN)";
-        } else if (item.component_name === "SqlQueryComponent") {
-          content = "SQL Editor";
-        } else if (item.component_name === "PieChartComponent") {
-          content = "Pie Chart";
-        } else if (item.component_name === "KpiComponent") {
-          content = "KPI (by SQL)";
-        } else if (item.component_name === "BarChartComponent") {
-          content = "Bar Chart (by SQL)";
-        } else if (item.component_name === "ScatterPlotComponent") {
-          content = "Scatter Plot (by SQL)";
-        } else if (item.component_name === "OCHandoverComponent") {
-          content = "Handover of Work";
-        } else if (item.component_name === "ResourceProfilingComponent") {
-          content = "Resource Profiling";
-        } else if (item.component_name === "OCAlignmentComponent") {
-          content = "Object-Centric Alignment";
-        } else {
-          content = "Unknown";
-        }
-        
-        // Ensure component_id is set (generate if missing from layout)
-        const component_id = item.id || item.component_id || generateComponentId();
-        const { minW, minH } = getMinSize(item.component_name);
-
-        try {
-          const widgetEl = gridRef.current?.addWidget({
-            x: item.x,
-            y: item.y,
-            w: Math.max(item.w, minW),
-            h: Math.max(item.h, minH),
-            minW,
-            minH,
-            content,  // Keep for GridStack compatibility
-            text: item.text,
-            component_name: item.component_name,
-            component_id,  // Now always set
-            color: item.color,
-            // TextBoxComponent formatting (#373)
-            font_size: item.font_size,
-            font_family: item.font_family,
-            font_weight: item.font_weight,
-            italic: item.italic,
-            underline: item.underline,
-            text_align: item.text_align,
-            vertical_align: item.vertical_align,
-            text_color: item.text_color,
-            background_color: item.background_color,
-            line_height: item.line_height,
-            rich_text: item.rich_text,
-            image: item.image,
-            // ImageComponent (asset-store based) properties
-            image_asset: item.image_asset,
-            image_asset_url: item.image_asset_url,
-            image_fit: item.image_fit,
-            image_alignment: item.image_alignment,
-            automatic_loading: item.automatic_loading,
-            leading_object_type: item.leading_object_type,
-            // VariantsComponent — persisted advanced settings
-            extraction: item.extraction,
-            iso: item.iso,
-            timeout_s: item.timeout_s,
-            business_object_types: item.business_object_types,
-            business_activities: item.business_activities,
-            variants_mode: item.variants_mode,
-            area_execution_column: item.area_execution_column,
-            area_variant_column: item.area_variant_column,
-            // LogStatisticsComponent properties
-            show_num_events: item.show_num_events,
-            show_num_activities: item.show_num_activities,
-            show_num_objects: item.show_num_objects,
-            show_num_object_types: item.show_num_object_types,
-            show_earliest_timestamp: item.show_earliest_timestamp,
-            show_newest_timestamp: item.show_newest_timestamp,
-            show_duration: item.show_duration,
-            // NewOCDFGComponent properties
-            show_controls: item.show_controls,
-            initial_interaction_locked: item.initial_interaction_locked,
-            // OCDottedChartComponent properties
-            x_axis: item.x_axis,
-            y_axis: item.y_axis,
-            color_by: item.color_by,
-            shape_by: item.shape_by,
-            row_order: item.row_order,
-            row_order_direction: item.row_order_direction,
-            max_points: item.max_points,
-            layout_direction: item.layout_direction,
-            layout_options: item.layout_options,
-            // PieChartComponent properties
-            query: item.query,
-            ring_text: item.ring_text,
-            chart_type: item.chart_type,
-            title: item.title,
-            label_column: item.label_column,
-            value_column: item.value_column,
-            show_legend: item.show_legend,
-            show_tooltip: item.show_tooltip,
-            chart_style: item.chart_style,
-            // OCPNFlattenedReplayComponent properties
-            ocpn_asset_id: item.ocpn_asset_id,
-            // OCCNComponent properties
-            relative_occurrence_threshold: item.relative_occurrence_threshold,
-            object_types: item.object_types,
-            // ProcessAreaComponent properties
-            algorithm: item.algorithm,
-            w_temporal: item.w_temporal,
-            w_cardinality: item.w_cardinality,
-            w_divergence: item.w_divergence,
-            alpha: item.alpha,
-            beta: item.beta,
-            // SqlQueryComponent properties (`query` is already set above,
-            // shared with PieChartComponent)
-            name: item.name,
-            query_asset: item.query_asset,
-            row_limit: item.row_limit,
-            // KpiComponent / BarChartComponent / ScatterPlotComponent
-            prefix: item.prefix,
-            suffix: item.suffix,
-            decimals: item.decimals,
-            horizontal: item.horizontal,
-            show_values: item.show_values,
-            x_column: item.x_column,
-            y_column: item.y_column,
-            series_column: item.series_column,
-            x_label: item.x_label,
-            y_label: item.y_label,
-            // OCHandoverComponent / ResourceProfilingComponent
-            resource_types: item.resource_types,
-            businessobject_types: item.businessobject_types,
-            max_gap: item.max_gap,
-            normalization: item.normalization,
-            normalization_scope: item.normalization_scope,
-            parallel_filter_enabled: item.parallel_filter_enabled,
-            parallel_threshold: item.parallel_threshold,
-            min_parallel_observations: item.min_parallel_observations,
-            cluster_by_ot: item.cluster_by_ot,
-            view_mode: item.view_mode,
-            feature_groups: item.feature_groups,
-            tooltip_feature_groups: item.tooltip_feature_groups,
-            compute_clusters: item.compute_clusters,
-            cluster_method: item.cluster_method,
-            n_clusters: item.n_clusters,
-            min_cluster_size: item.min_cluster_size,
-            distance_metric: item.distance_metric,
-            point_size: item.point_size,
-            transparent_points: item.transparent_points,
-            local_filter_params: item.local_filter_params ?? null,
-            // OCAlignmentComponent
-            model_asset: item.model_asset,
-            execution_source: item.execution_source,
-            execution_column: item.execution_column,
-            execution_id: item.execution_id,
-            max_states: item.max_states,
-            show_silent_moves: item.show_silent_moves,
-          });
-          // After adding, ensure custom properties are on the node
-          if (widgetEl) {
-            const node = grid.getGridItems().find(gridItem => gridItem === widgetEl)?.gridstackNode;
-            if (node) {
-              node.component_name = item.component_name;
-              node.component_id = component_id;  // Ensure it's set
-              node.text = item.text;
-              node.color = item.color; // For NumberOfEventsComponent
-              // TextBoxComponent formatting (#373) — must be set here too,
-              // not only in the addWidget literal above, or the values
-              // round-trip to the DB but never reach the component.
-              node.font_size = item.font_size;
-              node.font_family = item.font_family;
-              node.font_weight = item.font_weight;
-              node.italic = item.italic;
-              node.underline = item.underline;
-              node.text_align = item.text_align;
-              node.vertical_align = item.vertical_align;
-              node.text_color = item.text_color;
-              node.background_color = item.background_color;
-              node.line_height = item.line_height;
-              node.rich_text = item.rich_text;
-              node.image = item.image; // For ImageComponent (legacy upload)
-              node.image_asset = item.image_asset; // For ImageComponent
-              node.image_asset_url = item.image_asset_url; // For ImageComponent
-              node.image_fit = item.image_fit; // For ImageComponent
-              node.image_alignment = item.image_alignment; // For ImageComponent
-              node.automatic_loading = item.automatic_loading; // For VariantsComponent
-              node.leading_object_type = item.leading_object_type; // For VariantsComponent
-              node.extraction = item.extraction;   // For VariantsComponent advanced settings
-              node.iso = item.iso;                 // For VariantsComponent advanced settings
-              node.timeout_s = item.timeout_s;     // For VariantsComponent advanced settings
-              node.business_object_types = item.business_object_types; // VariantsComponent resource-aware
-              node.business_activities = item.business_activities;     // VariantsComponent resource-aware
-              node.variants_mode = item.variants_mode;                 // VariantsComponent method
-              node.area_execution_column = item.area_execution_column; // VariantsComponent process-area mode
-              node.area_variant_column = item.area_variant_column;     // VariantsComponent process-area mode
-              // LogStatisticsComponent properties
-              node.show_num_events = item.show_num_events;
-              node.show_num_activities = item.show_num_activities;
-              node.show_num_objects = item.show_num_objects;
-              node.show_num_object_types = item.show_num_object_types;
-              node.show_earliest_timestamp = item.show_earliest_timestamp;
-              node.show_newest_timestamp = item.show_newest_timestamp;
-              node.show_duration = item.show_duration;
-              // PieChartComponent properties
-              node.query = item.query;
-              node.ring_text = item.ring_text;
-              node.chart_type = item.chart_type;
-              node.title = item.title;
-              node.label_column = item.label_column;
-              node.value_column = item.value_column;
-              node.show_legend = item.show_legend;
-              node.show_tooltip = item.show_tooltip;
-              node.chart_style = item.chart_style;
-              // NewOCDFGComponent properties
-              node.show_controls = item.show_controls;
-              node.initial_interaction_locked = item.initial_interaction_locked;
-              // OCDottedChartComponent properties
-              node.x_axis = item.x_axis;
-              node.y_axis = item.y_axis;
-              node.color_by = item.color_by;
-              node.shape_by = item.shape_by;
-              node.row_order = item.row_order;
-              node.row_order_direction = item.row_order_direction;
-              node.max_points = item.max_points;
-              node.layout_direction = item.layout_direction;
-              node.layout_options = item.layout_options;
-              // OCPNFlattenedReplayComponent properties
-              node.ocpn_asset_id = item.ocpn_asset_id;
-              // OCCNComponent properties
-              node.relative_occurrence_threshold = item.relative_occurrence_threshold;
-              node.object_types = item.object_types;
-              // ProcessAreaComponent properties
-              node.algorithm = item.algorithm;
-              node.w_temporal = item.w_temporal;
-              node.w_cardinality = item.w_cardinality;
-              node.w_divergence = item.w_divergence;
-              node.alpha = item.alpha;
-              node.beta = item.beta;
-              // SqlQueryComponent properties
-              node.name = item.name;
-              node.query = item.query;
-              node.query_asset = item.query_asset;
-              node.row_limit = item.row_limit;
-              // KpiComponent / BarChartComponent / ScatterPlotComponent
-              node.prefix = item.prefix;
-              node.suffix = item.suffix;
-              node.decimals = item.decimals;
-              node.horizontal = item.horizontal;
-              node.show_values = item.show_values;
-              node.x_column = item.x_column;
-              node.y_column = item.y_column;
-              node.series_column = item.series_column;
-              node.x_label = item.x_label;
-              node.y_label = item.y_label;
-              // OCHandoverComponent / ResourceProfilingComponent
-              node.resource_types = item.resource_types;
-              node.businessobject_types = item.businessobject_types;
-              node.max_gap = item.max_gap;
-              node.normalization = item.normalization;
-              node.normalization_scope = item.normalization_scope;
-              node.parallel_filter_enabled = item.parallel_filter_enabled;
-              node.parallel_threshold = item.parallel_threshold;
-              node.min_parallel_observations = item.min_parallel_observations;
-              node.cluster_by_ot = item.cluster_by_ot;
-              node.view_mode = item.view_mode;
-              node.feature_groups = item.feature_groups;
-              node.tooltip_feature_groups = item.tooltip_feature_groups;
-              node.compute_clusters = item.compute_clusters;
-              node.cluster_method = item.cluster_method;
-              node.n_clusters = item.n_clusters;
-              node.min_cluster_size = item.min_cluster_size;
-              node.distance_metric = item.distance_metric;
-              node.point_size = item.point_size;
-              node.transparent_points = item.transparent_points;
-              node.local_filter_params = item.local_filter_params ?? null;
-              // OCAlignmentComponent
-              node.model_asset = item.model_asset;
-              node.execution_source = item.execution_source;
-              node.execution_column = item.execution_column;
-              node.execution_id = item.execution_id;
-              node.max_states = item.max_states;
-              node.show_silent_moves = item.show_silent_moves;
-            }
-          }
-          // Set data attribute for persistence
-          if (widgetEl) {
-            widgetEl.dataset.componentName = item.component_name;
-          }
-        } catch {
-          // One widget the grid refuses must not take the rest down with it.
-          toast.error("A dashboard component could not be placed");
-        }
+        placeLayoutItem(item);
       });
     }
   };
 
   return (
     <GridModeContext.Provider value={{ isEditMode, setIsEditMode }}>
-      <GridContext.Provider value={{ grid, addWidget, getLayout, loadLayout, resetGrid }}>
+      <GridContext.Provider value={{ grid, addWidget, getLayout, loadLayout, placeLayoutItem, resetGrid }}>
         {children}
       </GridContext.Provider>
     </GridModeContext.Provider>
