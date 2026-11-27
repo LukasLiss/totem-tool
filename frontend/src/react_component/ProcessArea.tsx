@@ -102,6 +102,7 @@ function freshCompositionName(taken: string[]): string {
 }
 
 import { API_BASE_URL } from '../config/api';
+import { usePageTransitionDone } from '@/lib/pageTransition';
 
 export default function ProcessArea({
   fileId,
@@ -293,7 +294,12 @@ export default function ProcessArea({
   const heightStyle = typeof height === 'number' ? `${height}px` : height;
   const fillContainer = height === "100%";
 
-  const visualizerContent = (
+  // Opening a project from the start page, the visualizer mounts once the
+  // page transition has finished; the card (header, height) is there from
+  // the start, so nothing shifts. Only the moment it mounts changes.
+  const transitionDone = usePageTransitionDone();
+
+  const visualizerContent = !transitionDone ? null : (
     <ReactFlowProvider>
       <TotemVisualizer
         eventLogId={fileId}

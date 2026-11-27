@@ -14,8 +14,10 @@ const WEBSITE_URL = "https://totem-tool.com/";
 export function Brand({ className }: { className?: string }) {
   return (
     <div className={cn("flex items-center gap-2.5", className)}>
-      {/* The splash animation's logo lands here (data-splash-target). */}
-      <TotemLogo className="size-8 shrink-0" data-splash-target="" />
+      {/* The splash animation's logo lands here (data-splash-target). Opening a
+          project, it glides to the sidebar's logo of the same
+          view-transition-name (see startPageTransition). */}
+      <TotemLogo className="size-8 shrink-0 [view-transition-name:totem-logo]" data-splash-target="" />
       <span className="text-lg font-semibold tracking-tight">TOTeM</span>
     </div>
   );

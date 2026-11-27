@@ -306,6 +306,13 @@ const MAX_PROCESS_AREA_SCALE = 1.2;
 const PROCESS_AREA_SCALE_STEP = 0.02;
 const ZOOM_IN_DURATION_MS = 260;
 const ZOOM_OUT_DURATION_MS = 160;
+// After the data loaded, the auto re-fits of this long jump to the fit
+// instead of gliding (the boxes' first measurements settle in this time).
+const SETTLE_AUTO_FIT_MS = 1000;
+// The diagram fades in over this long once it is fitted into view, after a
+// short pause (so it doesn't start while the page is still settling).
+const DIAGRAM_FADE_IN_MS = 320;
+const DIAGRAM_FADE_IN_DELAY_MS = 150;
 const DETAIL_SCALE_PIVOT = 0.85;
 const DETAIL_SCALE_BELOW_EXPONENT = 0.45;
 const DETAIL_SCALE_ABOVE_EXPONENT = 1.4;
@@ -4422,6 +4429,9 @@ function TotemVisualizer({
   const [, setViewportWidth] = useState(0);
   const [, setViewportHeight] = useState(0);
   const [autoZoomTrigger, setAutoZoomTrigger] = useState(0);
+  // Until when (performance.now()) an auto re-fit jumps instead of gliding:
+  // the moment right after the data loaded (see the auto-zoom effect).
+  const settleAutoFitUntilRef = useRef(0);
   const layoutBoundsRef = useRef<{ left: number; right: number; width: number } | null>(null);
   const viewportWidthRef = useRef(0);
   const viewportHeightRef = useRef(0);
@@ -5322,16 +5332,29 @@ function TotemVisualizer({
     const frame = window.requestAnimationFrame(() => {
       fitToView();
       setPendingCenter(0);
+      // The re-fits of the next moments (the first measurements of the boxes
+      // settling the bounds) jump instead of gliding; see below.
+      settleAutoFitUntilRef.current = performance.now() + SETTLE_AUTO_FIT_MS;
     });
     return () => cancelAnimationFrame(frame);
   }, [pendingCenter, hasLayers, contentSize.width, contentSize.height, fitToView]);
+
+  // The diagram is there but not yet fitted into view (the effect above does
+  // that on the next frame): it stays hidden meanwhile and fades in after.
+  const diagramAwaitingFit = pendingCenter > 0 && hasLayers;
+  const prefersReducedMotion =
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
   // Re-fit when content size changes (auto-zoom mode)
   useEffect(() => {
     if (!autoZoomEnabled) return;
     if (autoZoomTrigger === 0) return;
     if (hasManuallyInteractedRef.current) return;
-    fitToView(true);
+    // Right after the data loaded, the view jumps to the fit instead of
+    // gliding there: animated, every frame re-renders the whole visualizer,
+    // which made the opening stutter. Same zoom and position either way;
+    // later re-fits (an area unfolded, a resize) still glide.
+    fitToView(performance.now() >= settleAutoFitUntilRef.current);
     lastAppliedAutoZoomRef.current = autoZoomTrigger;
   }, [autoZoomEnabled, autoZoomTrigger, fitToView]);
 
@@ -5761,6 +5784,11 @@ function TotemVisualizer({
             transformOrigin: '0 0',
             transform: `translate(${panX}px, ${panY}px) scale(${viewZoom})`,
             willChange: 'transform',
+            // Loaded but not yet fitted into view: hidden, then (once fitted)
+            // faded in. Opacity only, which the browser animates by itself
+            // without re-rendering, and which leaves every measurement as is.
+            opacity: diagramAwaitingFit ? 0 : 1,
+            transition: diagramAwaitingFit || prefersReducedMotion ? 'none' : `opacity ${DIAGRAM_FADE_IN_MS}ms ease-out ${DIAGRAM_FADE_IN_DELAY_MS}ms`,
           }}
         >
           {/* Content div: measured for layout (no transform here) */}

@@ -75,7 +75,7 @@ export function Switcher() {
 
   return (
     <SidebarMenu>
-      <SidebarMenuItem className="flex items-center gap-1">
+      <SidebarMenuItem className="flex items-center">
         {/* The TOTeM logo opens and closes the sidebar (there is no separate
             button for it). The same 48 px box, collapsed or expanded, so the
             logo never moves or resizes: level with the page's top bar, and
@@ -89,7 +89,8 @@ export function Switcher() {
           className="text-sidebar-foreground hover:bg-sidebar-accent focus-visible:ring-sidebar-ring -ml-2 flex cursor-ew-resize size-12 shrink-0 items-center justify-center rounded-md p-2 outline-hidden transition-colors focus-visible:ring-2"
         >
           {/* The splash animation's logo lands here inside the tool (data-splash-target). */}
-          <TotemLogo className="size-8" data-splash-target="" />
+          {/* view-transition-name: the start page's logo glides here when a project opens. */}
+          <TotemLogo className="size-8 [view-transition-name:totem-logo]" data-splash-target="" />
         </button>
         {/* The project's name (expanded sidebar only) opens the project menu. */}
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>

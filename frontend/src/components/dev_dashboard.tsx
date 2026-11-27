@@ -15,6 +15,7 @@ import { OCDFG_PROJECT_LAYOUT_KEY } from "@/react_component/ocdfg-layout/options
 import { useProjectLayoutStorage } from "@/react_component/ocdfg-layout/useLayoutOptions";
 import LogStatistics from "@/components/LogStatistics";
 import { usePersistedLocalFilter } from "@/hooks/usePersistedLocalFilter";
+import { usePageTransitionDone } from "@/lib/pageTransition";
 
 /**
  * The Overview page: a first look at the selected event log.
@@ -34,6 +35,10 @@ export function DevDashboard() {
   const [dfgLocalFilter, setDfgLocalFilter] = usePersistedLocalFilter(projectId, "overview_dfg");
   // Same project-stored layout as Analysis → OC-DFG.
   const ocdfgLayout = useProjectLayoutStorage(selectedFile?.project, OCDFG_PROJECT_LAYOUT_KEY);
+  // Opening a project from the start page, the DFG mounts once the page
+  // transition has finished (its card keeps its height meanwhile). Only the
+  // moment it mounts changes.
+  const transitionDone = usePageTransitionDone();
 
   return (
     <div>
@@ -60,7 +65,7 @@ export function DevDashboard() {
             <CardDescription>Directly-follows relations per object type with arc weights and automatic layout</CardDescription>
           </CardHeader>
           <CardContent className="h-[min(640px,70svh)] p-0">
-            <NewOCDFGVariantsVisualizer
+            {transitionDone && <NewOCDFGVariantsVisualizer
               height="100%"
               fileId={selectedFile?.id}
               showControls={true}
@@ -73,7 +78,7 @@ export function DevDashboard() {
               storedLayout={ocdfgLayout.stored}
               onLayoutChange={ocdfgLayout.save}
               layoutScope={ocdfgLayout.scope}
-            />
+            />}
           </CardContent>
         </Card>
       </div>

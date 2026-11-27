@@ -6,6 +6,7 @@ import { getUserFiles } from "../api/fileApi";
 import { SelectedFileContext, type SelectedFile } from "../contexts/SelectedFileContext";
 import { Input } from "@/components/ui/input";
 import { prepareLargeLogFilter } from "@/store/applyGlobalFilter";
+import { startPageTransition } from "@/lib/pageTransition";
 import { cn } from "@/lib/utils";
 import { useProjectActions, type ProjectFile } from "@/components/useProjectActions";
 
@@ -94,7 +95,13 @@ function UserFileSelect() {
       // Large logs get their time-range filter before the overview
       // mounts, so no view starts computing over the whole log.
       await prepareLargeLogFilter(Number(file.id));
-      navigate("/overview");
+      // Animated: this page's box opens up into the tool's page card and the
+      // logo glides to the sidebar (see startPageTransition). The tool is
+      // there once its page card is.
+      startPageTransition(
+        () => navigate("/overview"),
+        () => document.querySelector('[data-slot="sidebar-inset"]') !== null,
+      );
     } finally {
       setOpening(null);
     }
