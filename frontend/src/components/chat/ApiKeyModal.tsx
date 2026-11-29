@@ -68,7 +68,7 @@ const PROVIDERS: ProviderOption[] = [
   {
     id: "openai",
     name: "OpenAI",
-    tagline: "GPT · Chat Completions with tool calling",
+    tagline: "GPT · Responses API with tool calling",
     placeholder: "sk-proj-...",
     linkText: "Get OpenAI Key",
     linkUrl: "https://platform.openai.com/api-keys",

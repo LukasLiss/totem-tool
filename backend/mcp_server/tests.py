@@ -297,3 +297,165 @@ class ApprovalDescriptionTests(TestCase):
         )
         self.assertEqual(describe({"component_id": 3, "w": 6, "props": {"leading_object_type": "Container"}}), "Update component 3: change leading_object_type; move/resize")
         self.assertEqual(describe({"component_id": 3}), "Update component 3")
+
+
+@override_settings(MEDIA_ROOT=_MEDIA_ROOT)
+class SqlWidgetTests(TestCase):
+    """KPI, bar, pie, scatter and table widgets: SQL checked before a proposal, saved with validated settings."""
+
+    def setUp(self):
+        cache.clear()
+        views._OCEL_DB_REGISTRY.clear()
+        views._OCEL_OBJECT_TYPES_REGISTRY.clear()
+        self.user = User.objects.create_user("charts", password="pw")
+        self.project = Project.objects.create(name="orders")
+        self.project.users.add(self.user)
+        filename = f"widgets-{self._testMethodName}.duckdb"
+        write_order_log(f"{_MEDIA_ROOT}/{filename}")
+        self.log = EventLog.objects.create(project=self.project, file=filename)
+        self.ctx = ToolContext(user=self.user, active_file_id=self.log.id, project_id=self.project.id)
+
+    BAR = {
+        "component_name": "BarChartComponent",
+        "x": 0, "y": 2, "w": 12, "h": 6,
+        "props": {
+            "title": "Events per activity",
+            "query": "SELECT activity, count(*) AS n FROM events GROUP BY 1 ORDER BY n DESC, activity",
+            "label_column": "activity",
+            "value_column": "n",
+            "horizontal": True,
+            "chart_style": {"colors": {"mode": "single", "single": "#123456", "evil": "x"}, "bogus": 1},
+        },
+    }
+
+    def check(self, tool, args):
+        return TOOLS_BY_NAME[tool].check(self.ctx, args)
+
+    def test_valid_chart_is_checked_and_saved_with_its_settings(self):
+        args = {"name": "Orders", "components": [
+            {"component_name": "KpiComponent", "w": 3, "h": 2,
+             "props": {"title": "Orders", "query": "SELECT count(*) AS value FROM objects WHERE obj_type = 'order'", "suffix": " orders"}},
+            self.BAR,
+        ]}
+        checked = self.check("create_dashboard", args)["sql_widgets_checked"]
+        self.assertEqual([c["columns"] for c in checked], [["value"], ["activity", "n"]])
+        self.assertEqual(checked[1]["first_rows"][0], ["pick item", 2])
+
+        dash_id = call_tool("create_dashboard", args, self.ctx)["dashboard_id"]
+        from api.models import BarChartComponent, KpiComponent
+
+        kpi = KpiComponent.objects.get(dashboard_id=dash_id)
+        self.assertEqual((kpi.title, kpi.suffix, kpi.w, kpi.h), ("Orders", " orders", 3, 2))
+        bar = BarChartComponent.objects.get(dashboard_id=dash_id)
+        self.assertEqual((bar.label_column, bar.value_column, bar.horizontal), ("activity", "n", True))
+        self.assertEqual(bar.chart_style, {"colors": {"mode": "single", "single": "#123456"}})  # unknown keys dropped
+        # The model can read back what it built.
+        comps = call_tool("get_dashboard", {"dashboard_id": dash_id}, self.ctx)["components"]
+        self.assertEqual({c["component_name"]: c.get("title") for c in comps}, {"KpiComponent": "Orders", "BarChartComponent": "Events per activity"})
+
+    def test_broken_widgets_are_sent_back_before_the_user_sees_them(self):
+        bad = [
+            ({"query": "SELECT nope FROM events"}, "query failed"),
+            ({"query": "SELECT activity FROM events WHERE false"}, "no rows"),
+            ({"query": "SELECT activity AS a, count(*) AS n FROM events GROUP BY 1", "value_column": "count"}, "not a column"),
+            ({"query": "SELECT activity AS a, event_id AS b FROM events"}, "numeric"),
+            ({}, "query is required"),
+            ({"query": "DELETE FROM events"}, "query failed"),
+        ]
+        for props, message in bad:
+            with self.subTest(message=message), self.assertRaisesRegex(ToolError, message):
+                self.check("add_component", {"dashboard_id": 1, "component_name": "BarChartComponent", "props": props})
+
+    def test_update_rechecks_with_the_saved_query(self):
+        dash_id = call_tool("create_dashboard", {"name": "B", "components": [self.BAR]}, self.ctx)["dashboard_id"]
+        comp_id = call_tool("get_dashboard", {"dashboard_id": dash_id}, self.ctx)["components"][0]["component_id"]
+        self.assertIsNone(self.check("update_component", {"component_id": comp_id, "w": 12}))  # geometry only
+        with self.assertRaisesRegex(ToolError, "not a column"):
+            self.check("update_component", {"component_id": comp_id, "props": {"value_column": "total"}})
+        self.assertTrue(self.check("update_component", {"component_id": comp_id, "props": {"title": "x", "value_column": "n"}}))
+        call_tool("update_component", {"component_id": comp_id, "props": {"title": "Busiest steps", "show_values": True}}, self.ctx)
+        from api.models import BarChartComponent
+
+        bar = BarChartComponent.objects.get(id=comp_id)
+        self.assertEqual((bar.title, bar.show_values, bar.value_column), ("Busiest steps", True, "n"))
+
+    def test_harness_shows_the_check_to_the_model_and_skips_the_card_on_failure(self):
+        from assistant import conversation as conv_store
+        from assistant.harness import run_turn
+        from assistant.tests import ScriptedProvider
+
+        good = {"dashboard_id": 1, **self.BAR}
+        bad = {"dashboard_id": 1, "component_name": "KpiComponent", "props": {"query": "SELECT broken"}}
+        provider = ScriptedProvider([
+            [{"type": "tool_use", "id": "t1", "name": "add_component", "input": good},
+             {"type": "tool_use", "id": "t2", "name": "add_component", "input": bad}],
+            [{"type": "text", "text": "Proposed one chart."}],
+        ])
+        ui = {"active_file_id": self.log.id, "project_id": self.project.id}
+        events = list(run_turn(user=self.user, conversation_id=None, mode="act", text="Chart it", ui_context=ui, provider=provider))
+        conv = conv_store.load(self.user.id, events[0]["conversation_id"])
+        self.assertEqual([e["name"] for e in events if e["type"] == "pending_action"], ["add_component"])
+        results = {b["tool_use_id"]: b for b in conv.messages[-2]["content"]}
+        self.assertIn("sql_widgets_checked", results["t1"]["content"])
+        self.assertTrue(results["t2"]["is_error"])
+        self.assertIn("query failed", results["t2"]["content"])
+
+
+@override_settings(MEDIA_ROOT=_MEDIA_ROOT)
+class WidgetFilterTests(TestCase):
+    """Per-widget filters, the organizational-mining widgets and the layout check (seen in the team's demo dashboards)."""
+
+    def setUp(self):
+        cache.clear()
+        views._OCEL_DB_REGISTRY.clear()
+        views._OCEL_OBJECT_TYPES_REGISTRY.clear()
+        self.user = User.objects.create_user("demo", password="pw")
+        self.project = Project.objects.create(name="orders")
+        self.project.users.add(self.user)
+        filename = f"filters-{self._testMethodName}.duckdb"
+        write_order_log(f"{_MEDIA_ROOT}/{filename}")
+        self.log = EventLog.objects.create(project=self.project, file=filename)
+        self.ctx = ToolContext(user=self.user, active_file_id=self.log.id, project_id=self.project.id)
+
+    def test_process_map_of_one_object_type_and_handover_are_saved(self):
+        args = {"name": "Orders", "components": [
+            {"component_name": "NewOCDFGComponent", "x": 0, "y": 0, "w": 12, "h": 7,
+             "filter": {"object_types": ["order"], "activities": ["place order", "ship order"], "after": "2023-11-14"}},
+            {"component_name": "OCHandoverComponent", "x": 0, "y": 7, "w": 12, "h": 9,
+             "props": {"resource_types": ["item"], "businessobject_types": ["order"]}},
+        ]}
+        self.assertIsNone(TOOLS_BY_NAME["create_dashboard"].check(self.ctx, args))
+        dash_id = call_tool("create_dashboard", args, self.ctx)["dashboard_id"]
+        from api.models import NewOCDFGComponent, OCHandoverComponent
+
+        dfg = NewOCDFGComponent.objects.get(dashboard_id=dash_id)
+        self.assertEqual(dfg.local_filter_params, {"object_types": "order", "activities": "place order,ship order", "after": "1699920000"})
+        handover = OCHandoverComponent.objects.get(dashboard_id=dash_id)
+        self.assertEqual((handover.resource_types, handover.businessobject_types, handover.automatic_loading), (["item"], ["order"], True))
+        comps = call_tool("get_dashboard", {"dashboard_id": dash_id}, self.ctx)["components"]
+        self.assertEqual(comps[0]["local_filter_params"]["object_types"], "order")
+
+        call_tool("update_component", {"component_id": dfg.id, "filter": {"object_types": ["item"]}}, self.ctx)
+        dfg.refresh_from_db()
+        self.assertEqual(dfg.local_filter_params, {"object_types": "item"})
+        call_tool("update_component", {"component_id": dfg.id, "filter": {}}, self.ctx)
+        dfg.refresh_from_db()
+        self.assertIsNone(dfg.local_filter_params)
+
+    def test_unknown_names_bad_dates_and_overlaps_are_sent_back(self):
+        check = TOOLS_BY_NAME["create_dashboard"].check
+        cases = [
+            ([{"component_name": "NewOCDFGComponent", "filter": {"object_types": ["Pallet"]}}], "Pallet"),
+            ([{"component_name": "NewOCDFGComponent", "filter": {"activities": ["teleport"]}}], "teleport"),
+            ([{"component_name": "OCHandoverComponent", "props": {"resource_types": ["Robot"]}}], "Robot"),
+            ([{"component_name": "NewOCDFGComponent", "filter": {"after": "last tuesday"}}], "ISO"),
+            ([{"component_name": "LogStatisticsComponent", "x": 0, "y": 0, "w": 12, "h": 2},
+              {"component_name": "NewOCDFGComponent", "x": 6, "y": 1, "w": 6, "h": 6}], "overlap"),
+        ]
+        for components, message in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(ToolError, message):
+                check(self.ctx, {"name": "x", "components": components})
+        # Seen live: a made-up project id must not reach the approval card.
+        with self.assertRaisesRegex(ToolError, "Project 0"):
+            check(self.ctx, {"name": "x", "project_id": 0})
+        self.assertIsNone(check(self.ctx, {"name": "x", "project_id": self.project.id}))

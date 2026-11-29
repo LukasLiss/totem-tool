@@ -127,6 +127,13 @@ export function Highlighter({
 }: HighlighterProps) {
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
   const hasScrolledRef = useRef(false);
+  // The target may take a moment to render; only then call it missing.
+  const [graceOver, setGraceOver] = useState(false);
+  useEffect(() => {
+    setGraceOver(false);
+    const timer = setTimeout(() => setGraceOver(true), 900);
+    return () => clearTimeout(timer);
+  }, [tourId, currentIndex]);
 
   // Reset scroll flag when step or tour target changes
   useEffect(() => {
@@ -167,15 +174,14 @@ export function Highlighter({
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
 
-    // Poll for dynamic appearance (e.g. dropdown expanding, dialog popping up)
-    const interval = setInterval(updatePosition, 100);
-    const stopTimer = setTimeout(() => clearInterval(interval), 3000);
+    // Poll for dynamic appearance (e.g. dropdown expanding, dialog popping up) for as
+    // long as the step is shown: the user may open the dialog only later.
+    const interval = setInterval(updatePosition, 150);
 
     return () => {
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
       clearInterval(interval);
-      clearTimeout(stopTimer);
     };
   }, [showNav, tourId]);
 
@@ -248,10 +254,21 @@ export function Highlighter({
             )}
           </div>
           <p className="text-sm font-medium mb-3 leading-relaxed">{label}</p>
-          <div className="text-[11px] text-primary/80 font-medium flex items-center gap-1 mb-3 bg-primary/5 px-2 py-1 rounded border border-primary/20">
-            <span>👉</span>
-            <span>Click the highlighted element on screen to continue</span>
-          </div>
+          {!targetRect && graceOver ? (
+            // E.g. "Next Step" was pressed instead of opening the dialog this step points into.
+            <div
+              data-testid="tour-target-missing"
+              className="text-[11px] text-amber-700 dark:text-amber-400 font-medium flex items-center gap-1 mb-3 bg-amber-500/10 px-2 py-1 rounded border border-amber-500/30"
+            >
+              <span>⚠️</span>
+              <span>This isn&apos;t on screen yet. Go back and click the highlighted element of the previous step first.</span>
+            </div>
+          ) : (
+            <div className="text-[11px] text-primary/80 font-medium flex items-center gap-1 mb-3 bg-primary/5 px-2 py-1 rounded border border-primary/20">
+              <span>👉</span>
+              <span>Click the highlighted element on screen to continue</span>
+            </div>
+          )}
           <div className="flex items-center justify-between pt-2 border-t border-border/50">
             <div className="flex items-center gap-2">
               <button

@@ -763,39 +763,82 @@ class GeminiProviderTests(TestCase):
         self.assertEqual(cm.exception.kind, "auth")
 
 
+def _responses_stream(output, *, status="completed", incomplete=None, usage=None, deltas=("Checking",)):
+    """SSE lines of a Responses API stream that ends with ``output``."""
+    events = [{"type": "response.output_item.added", "item": {"type": "reasoning", "id": "rs_1"}}]
+    events += [{"type": "response.output_text.delta", "delta": d} for d in deltas]
+    events += [{"type": "response.output_item.done", "item": item} for item in output]
+    final = {"status": status, "model": "gpt-test-2026", "output": output,
+             "usage": usage or {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 60}, "output_tokens": 7}}
+    if incomplete:
+        final["incomplete_details"] = {"reason": incomplete}
+    events.append({"type": "response.incomplete" if incomplete else "response.completed", "response": final})
+    return [b"data: " + json.dumps(e).encode() for e in events]
+
+
+REASONING = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "gAAA-secret"}
+CALL = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "get_log_overview", "arguments": "{\"file_id\": 3}", "status": "completed"}
+MESSAGE = {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "Checking", "annotations": []}]}
+
+
 class OpenAIProviderTests(TestCase):
-    def test_streamed_tool_call_is_assembled(self):
-        chunks = [
-            {"choices": [{"delta": {"content": "Checking"}}]},
-            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_1", "function": {"name": "get_log_overview", "arguments": "{\"file"}}]}}]},
-            {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "_id\": 3}"}}]}, "finish_reason": "tool_calls"}]},
-            {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 4}},
-        ]
-        lines = [b"data: " + json.dumps(c).encode() for c in chunks] + [b"data: [DONE]"]
-        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(lines)) as post:
+    def test_tool_call_reasoning_and_usage(self):
+        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(_responses_stream([REASONING, MESSAGE, CALL]))) as post:
             out = list(OpenAIProvider("sk-test", model="gpt-test").stream("SYS", [{"role": "user", "content": [text("hi")]}], TOOL_SPEC))
         payload = post.call_args.kwargs["json"]
-        self.assertNotIn("temperature", payload)
-        self.assertEqual(payload["messages"][0], {"role": "system", "content": "SYS"})
+        self.assertTrue(post.call_args.args[0].endswith("/v1/responses"))
+        self.assertEqual(payload["instructions"], "SYS")
+        self.assertFalse(payload["store"])
+        self.assertEqual(payload["include"], ["reasoning.encrypted_content"])
+        self.assertEqual(payload["reasoning"], {"effort": "medium"})
+        self.assertEqual(payload["tools"][0]["name"], "get_log_overview")
+        self.assertEqual([e["type"] for e in out], ["status", "text", "message"])
         final = out[-1]
         self.assertEqual(final["stop_reason"], "tool_use")
-        self.assertEqual(final["message"]["content"][1], {"type": "tool_use", "id": "call_1", "name": "get_log_overview", "input": {"file_id": 3}})
-        self.assertEqual(final["usage"], {"input_tokens": 9, "output_tokens": 4})
+        self.assertEqual(final["message"]["content"], [text("Checking"), {"type": "tool_use", "id": "call_1", "name": "get_log_overview", "input": {"file_id": 3}}])
+        self.assertEqual(final["usage"], {"input_tokens": 40, "cache_read_input_tokens": 60, "output_tokens": 7})
 
-        native = OpenAIProvider._to_native(
-            "SYS",
-            [
-                {"role": "user", "content": [text("hi")]},
-                final["message"],
-                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "name": "get_log_overview", "content": "{}", "is_error": False}]},
-            ],
-        )
-        self.assertEqual(native[2]["tool_calls"][0]["function"], {"name": "get_log_overview", "arguments": "{\"file_id\": 3}"})
-        self.assertEqual(native[3], {"role": "tool", "tool_call_id": "call_1", "content": "{}"})
+    def test_reasoning_is_replayed_verbatim_on_the_next_step(self):
+        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(_responses_stream([REASONING, MESSAGE, CALL]))):
+            first = list(OpenAIProvider("sk-test").stream("S", [{"role": "user", "content": [text("hi")]}], TOOL_SPEC))[-1]["message"]
+        result = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "name": "get_log_overview", "content": "{}", "is_error": False}]}
+        native = OpenAIProvider._to_native([{"role": "user", "content": [text("hi")]}, first, result])
+        self.assertEqual(native, [{"role": "user", "content": "hi"}, REASONING, MESSAGE, CALL,
+                                  {"type": "function_call_output", "call_id": "call_1", "output": "{}"}])
+
+    def test_history_from_another_provider_is_converted(self):
+        claude_turn = {"role": "assistant", "provider": {"name": "anthropic", "raw": [{"type": "thinking"}]},
+                       "content": [text("Looking"), {"type": "tool_use", "id": "toolu_1", "name": "get_log_overview", "input": {}}]}
+        native = OpenAIProvider._to_native([{"role": "user", "content": [text("hi")]}, claude_turn])
+        self.assertEqual(native[1:], [{"role": "assistant", "content": "Looking"},
+                                      {"type": "function_call", "call_id": "toolu_1", "name": "get_log_overview", "arguments": "{}"}])
+
+    def test_truncation_refusal_and_old_models(self):
+        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(_responses_stream([MESSAGE], status="incomplete", incomplete="max_output_tokens"))):
+            self.assertEqual(list(OpenAIProvider("sk-test").stream("S", [{"role": "user", "content": [text("hi")]}], []))[-1]["stop_reason"], "max_tokens")
+        refusal = {**MESSAGE, "content": [{"type": "refusal", "refusal": "I can't help with that."}]}
+        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(_responses_stream([refusal], deltas=()))):
+            final = list(OpenAIProvider("sk-test").stream("S", [{"role": "user", "content": [text("hi")]}], []))[-1]
+        self.assertEqual((final["stop_reason"], final["message"]["content"]), ("refusal", [text("I can't help with that.")]))
+        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(_responses_stream([MESSAGE]))) as post:
+            list(OpenAIProvider("sk-test", model="gpt-4.1").stream("S", [{"role": "user", "content": [text("hi")]}], []))
+        self.assertNotIn("reasoning", post.call_args.kwargs["json"])
+
+    def test_stream_errors(self):
+        failed = [b"data: " + json.dumps({"type": "response.failed", "response": {"error": {"code": "rate_limit_exceeded", "message": "slow down"}}}).encode()]
+        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(failed)):
+            with self.assertRaises(ProviderError) as cm:
+                list(OpenAIProvider("sk-test").stream("S", [{"role": "user", "content": [text("hi")]}], []))
+        self.assertEqual(cm.exception.kind, "rate_limit")
+        cut = _responses_stream([MESSAGE])[:-1]  # no response.completed
+        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(cut)):
+            with self.assertRaises(ProviderError) as cm:
+                list(OpenAIProvider("sk-test").stream("S", [{"role": "user", "content": [text("hi")]}], []))
+        self.assertEqual(cm.exception.kind, "network")
 
     def test_bad_tool_json_is_flagged_for_the_harness(self):
-        chunks = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c", "function": {"name": "get_log_overview", "arguments": "{oops"}}]}, "finish_reason": "tool_calls"}]}]
-        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse([b"data: " + json.dumps(c).encode() for c in chunks])):
+        bad = {**CALL, "arguments": "{oops"}
+        with mock.patch("assistant.providers.requests.post", return_value=_FakeResponse(_responses_stream([bad], deltas=()))):
             out = list(OpenAIProvider("sk-test").stream("S", [{"role": "user", "content": [text("hi")]}], TOOL_SPEC))
         self.assertIn("__unparseable__", out[-1]["message"]["content"][0]["input"])
 

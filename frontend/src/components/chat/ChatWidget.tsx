@@ -19,6 +19,7 @@ import {
   Maximize2,
   Minimize2,
   Key,
+  RotateCcw,
 } from "lucide-react";
 import {
   Sheet,
@@ -40,8 +41,7 @@ import {
   STORAGE_KEY_API_KEY,
   STORAGE_KEY_PROVIDER,
   STORAGE_KEY_MODEL,
-  CLAUDE_MODELS,
-  usesClaude,
+  modelsFor,
   TourStep,
 } from "@/api/assistantApi";
 import { ApiKeyModal } from "./ApiKeyModal";
@@ -76,7 +76,20 @@ export interface ChatMessage {
   tourPath?: TourStep[];
   notices?: string[];
   error?: string;
+  errorCode?: string;
 }
+
+/** A short, human headline for a failed turn; the provider's own message stays available as details. */
+export const ERROR_TITLES: Record<string, string> = {
+  rate_limit: "The model is busy or the API quota is used up.",
+  unavailable: "The model provider is temporarily unavailable.",
+  network: "The connection to the model was interrupted.",
+  auth: "The API key was rejected.",
+  session: "Your session expired. Reload the page and sign in again.",
+  bad_request: "The model rejected the request.",
+  locked: "The previous reply is still being generated.",
+};
+const NOT_RETRYABLE = new Set(["auth", "session"]);
 
 /** Apply one streamed assistant event to the assistant message it belongs to. */
 export function applyAssistantEvent(msg: ChatMessage, event: AssistantEvent): ChatMessage {
@@ -119,7 +132,7 @@ export function applyAssistantEvent(msg: ChatMessage, event: AssistantEvent): Ch
     case "notice":
       return { ...msg, notices: [...(msg.notices || []), event.text] };
     case "error":
-      return { ...msg, error: event.message, isThinking: false };
+      return { ...msg, error: event.message, errorCode: event.code, isThinking: false };
     case "done":
       return {
         ...msg,
@@ -203,6 +216,20 @@ export const QUICK_SUGGESTIONS: Record<ChatMode, { label: string; prompt: string
     {
       label: "Build an overview dashboard",
       prompt: "Create a dashboard that gives a good overview of this log.",
+    },
+    {
+      label: "Build a KPI dashboard",
+      prompt:
+        "Build a dashboard with the key numbers of this process: KPI tiles for the main object types and rates, and charts of the slowest steps and the busiest activities.",
+    },
+    {
+      label: "Dashboard of my findings",
+      prompt:
+        "Find the three most interesting insights in this log and build a dashboard that presents them: a short text with the findings, then the charts and process maps that show them.",
+    },
+    {
+      label: "Who hands work to whom?",
+      prompt: "Which object types are the workers or resources here? Show me how they hand work to each other.",
     },
     {
       label: "Open the process map",
@@ -313,6 +340,8 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
 
   // Active mode messages
   const messages = messagesByMode[mode] || [];
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   // Active mode updater helper
   const setMessages = (
@@ -332,11 +361,12 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
   const [isStreaming, setIsStreaming] = useState(false);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
 
-  // Claude model chosen in the header (only shown when the saved key is a Claude key).
-  const [claudeModel, setClaudeModel] = useState<string>(() => readStorage(STORAGE_KEY_MODEL) || CLAUDE_MODELS[0].id);
-  const [claudeSelected, setClaudeSelected] = useState<boolean>(() =>
-    usesClaude(readStorage(STORAGE_KEY_PROVIDER) || "", readStorage(STORAGE_KEY_API_KEY) || "")
+  // Model chosen in the header, offered for Claude and OpenAI keys (other providers use the server default).
+  const [modelOptions, setModelOptions] = useState(() =>
+    modelsFor(readStorage(STORAGE_KEY_PROVIDER) || "", readStorage(STORAGE_KEY_API_KEY) || "")
   );
+  const [chosenModel, setChosenModel] = useState<string>(() => readStorage(STORAGE_KEY_MODEL) || "");
+  const pickerModel = modelOptions.some((m) => m.id === chosenModel) ? chosenModel : modelOptions[0]?.id ?? "";
 
   // Server-side conversation per mode: the backend keeps the full transcript
   // (tool calls and results), the browser only keeps the id and what it renders.
@@ -653,6 +683,11 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
             updateAssistant((m) => ({ ...m, notices: [...(m.notices || []), `Could not run ${event.name} in this view.`] }));
           }
         }
+        if (opts.resume && event.type === "error" && event.code === "nothing_to_resume") {
+          // E.g. the approved change had expired: no outcome to react to, so no reply at all.
+          setMessagesByMode((prev) => ({ ...prev, [turnMode]: (prev[turnMode] || []).filter((m) => m.id !== assistantMessageId) }));
+          break;
+        }
         if (event.type === "error" && (event.code === "auth" || event.code === "session")) {
           if (event.code === "auth") {
             setApiKeyError(event.message);
@@ -675,13 +710,14 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
 
   const handleActionResolved = (actionId: string, outcome: ActionOutcome, detail?: string) => {
     // Once the last open proposal of the latest reply is decided, let the assistant carry on
-    // with its task (e.g. add components to the dashboard that was just created).
-    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+    // with its task (e.g. add components to the dashboard that was just created). Read the
+    // latest messages from the ref: "Approve all" calls this several times from one render.
+    const lastAssistant = [...messagesRef.current].reverse().find((m) => m.role === "assistant");
     const remaining = (lastAssistant?.pendingActions || []).filter((a) => a.id !== actionId);
     const continueTask =
       !!lastAssistant?.pendingActions?.some((a) => a.id === actionId) && remaining.length === 0 && !isStreaming;
     if (continueTask) setTimeout(() => void handleSendMessage(undefined, { resume: true }), 0);
-    setMessages((prev) =>
+    const resolve = (prev: ChatMessage[]) =>
       prev.map((msg) => {
         const action = msg.pendingActions?.find((a) => a.id === actionId);
         if (!action) return msg;
@@ -690,8 +726,21 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
           pendingActions: msg.pendingActions?.filter((a) => a.id !== actionId),
           resolvedActions: [...(msg.resolvedActions || []), { id: actionId, description: action.description, outcome, detail }],
         };
-      })
-    );
+      });
+    messagesRef.current = resolve(messagesRef.current);
+    setMessages(resolve);
+  };
+
+  /** Send the failed turn again: drop the failed reply (and its prompt, which is re-sent). */
+  const handleRetry = (failedId: string) => {
+    if (isStreaming) return;
+    const list = messagesRef.current;
+    const idx = list.findIndex((m) => m.id === failedId);
+    if (idx < 0) return;
+    const prompt = list[idx - 1]?.role === "user" ? list[idx - 1] : null;
+    const drop = new Set([failedId, ...(prompt ? [prompt.id] : [])]);
+    setMessages((prev) => prev.filter((m) => !drop.has(m.id)));
+    setTimeout(() => void (prompt ? handleSendMessage(prompt.content) : handleSendMessage(undefined, { resume: true })), 0);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -769,19 +818,19 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
                       ? "Teach Mode: Interactive Guided Tours"
                       : "Act Mode: Process Mining Automation"}
                   </SheetDescription>
-                  {claudeSelected && (
+                  {modelOptions.length > 0 && (
                     <select
-                      aria-label="Claude model"
+                      aria-label="Model"
                       data-testid="model-picker"
-                      value={claudeModel}
+                      value={pickerModel}
                       onChange={(e) => {
-                        setClaudeModel(e.target.value);
+                        setChosenModel(e.target.value);
                         writeStorage(STORAGE_KEY_MODEL, e.target.value);
                       }}
                       disabled={isStreaming}
                       className="mt-1 h-6 rounded border bg-background px-1 text-[11px] text-muted-foreground"
                     >
-                      {CLAUDE_MODELS.map((m) => (
+                      {modelOptions.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.label} · {m.hint}
                         </option>
@@ -994,9 +1043,30 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
 
                           {/* Error Banner */}
                           {msg.error && (
-                            <div className="mt-2 text-xs text-destructive bg-destructive/10 p-2 rounded flex items-center gap-1.5">
-                              <AlertCircle className="size-3.5 shrink-0" />
-                              <span>{msg.error}</span>
+                            <div className="mt-2 rounded border border-destructive/20 bg-destructive/10 p-2 text-xs text-destructive" data-testid="chat-error">
+                              <div className="flex items-start gap-1.5">
+                                <AlertCircle className="mt-px size-3.5 shrink-0" />
+                                <span className="flex-1 font-medium">
+                                  {(msg.errorCode && ERROR_TITLES[msg.errorCode]) || "Something went wrong."}
+                                </span>
+                                {!NOT_RETRYABLE.has(msg.errorCode || "") && !msg.isStreaming && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRetry(msg.id)}
+                                    disabled={isStreaming}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded border border-destructive/30 bg-background px-1.5 py-0.5 font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                                  >
+                                    <RotateCcw className="size-3" /> Retry
+                                  </button>
+                                )}
+                              </div>
+                              {msg.errorCode && ERROR_TITLES[msg.errorCode] && (
+                                <details className="mt-1 pl-5 text-destructive/80">
+                                  <summary className="cursor-pointer select-none">Details</summary>
+                                  <p className="mt-1 break-words">{msg.error}</p>
+                                </details>
+                              )}
+                              {!(msg.errorCode && ERROR_TITLES[msg.errorCode]) && <p className="mt-1 break-words pl-5">{msg.error}</p>}
                             </div>
                           )}
 
@@ -1083,7 +1153,7 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
         initialError={apiKeyError}
         onSuccess={(provider, key) => {
           setApiKeyError(undefined);
-          setClaudeSelected(usesClaude(provider, key));
+          setModelOptions(modelsFor(provider, key));
         }}
       />
     </>

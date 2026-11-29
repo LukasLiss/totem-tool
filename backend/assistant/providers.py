@@ -451,111 +451,144 @@ class GeminiProvider(Provider):
 # =============================================================================
 
 class OpenAIProvider(Provider):
+    """OpenAI Responses API (stateless: ``store: false``).
+
+    Newer OpenAI models only accept function tools together with reasoning on
+    /v1/responses, not /v1/chat/completions. Reasoning items come back encrypted
+    and are replayed verbatim with the rest of the output on the next step, so
+    the model keeps its chain of thought across tool calls (like Anthropic
+    thinking blocks and Gemini thought signatures).
+    """
+
     name = "openai"
-    url = "https://api.openai.com/v1/chat/completions"
+    url = "https://api.openai.com/v1/responses"
+    # Claude-style effort levels mapped onto OpenAI reasoning effort.
+    EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
 
     def __init__(self, api_key: str, model: Optional[str] = None):
         super().__init__(api_key, model or getattr(settings, "OPENAI_MODEL", "") or DEFAULT_MODELS["openai"])
+        self.effort = self.EFFORT.get(getattr(settings, "ASSISTANT_EFFORT", "medium") or "medium", "medium")
+
+    @property
+    def reasons(self) -> bool:
+        """GPT-4.x and older chat models reject the reasoning parameter."""
+        return not self.model.startswith(("gpt-4", "gpt-3", "chatgpt-4"))
 
     @staticmethod
-    def _to_native(system: str, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        out: List[Dict[str, Any]] = [{"role": "system", "content": system}]
+    def _to_native(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        items: List[Dict[str, Any]] = []
         for msg in messages:
+            prov = msg.get("provider") or {}
             if msg["role"] == "assistant":
-                entry: Dict[str, Any] = {"role": "assistant", "content": _texts(msg["content"]) or None}
-                calls = [
-                    {"id": b["id"], "type": "function", "function": {"name": b["name"], "arguments": json.dumps(b.get("input") or {})}}
-                    for b in msg["content"]
-                    if b["type"] == "tool_use"
-                ]
-                if calls:
-                    entry["tool_calls"] = calls
-                out.append(entry)
+                if prov.get("name") == "openai" and prov.get("raw"):
+                    items.extend(prov["raw"])  # reasoning, message and function_call items, verbatim
+                    continue
+                text = _texts(msg["content"])
+                if text:
+                    items.append({"role": "assistant", "content": text})
+                for b in msg["content"]:
+                    if b["type"] == "tool_use":
+                        items.append({"type": "function_call", "call_id": b["id"], "name": b["name"], "arguments": json.dumps(b.get("input") or {})})
                 continue
             for b in msg["content"]:
                 if b["type"] == "tool_result":
-                    out.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": b.get("content") or ""})
+                    items.append({"type": "function_call_output", "call_id": b["tool_use_id"], "output": b.get("content") or ""})
             text = _texts(msg["content"])
             if text:
-                out.append({"role": "user", "content": text})
-        return out
+                items.append({"role": "user", "content": text})
+        return items
 
     def stream(self, system, messages, tools):
         payload: Dict[str, Any] = {
             "model": self.model,
-            "messages": self._to_native(system, messages),
+            "instructions": system,
+            "input": self._to_native(messages),
             "stream": True,
-            "stream_options": {"include_usage": True},
-            "max_completion_tokens": MAX_OUTPUT_TOKENS,
+            "store": False,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
         }
+        if self.reasons:
+            payload["reasoning"] = {"effort": self.effort}
+            payload["include"] = ["reasoning.encrypted_content"]
         if tools:
             payload["tools"] = [
-                {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["parameters"]}}
+                {"type": "function", "name": t["name"], "description": t["description"], "parameters": t["parameters"], "strict": False}
                 for t in tools
             ]
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         resp = _post_stream("OpenAI", self.url, headers, payload)
 
-        text_parts: List[str] = []
-        calls: Dict[int, Dict[str, str]] = {}
-        finish = None
-        usage: Dict[str, Any] = {}
+        final: Optional[Dict[str, Any]] = None
+        done_items: List[Dict[str, Any]] = []
         try:
             for data in _sse_data(resp):
-                if data == "[DONE]":
-                    break
                 try:
-                    chunk = json.loads(data)
+                    event = json.loads(data)
                 except ValueError:
                     continue
-                if chunk.get("error"):
-                    raise _http_error("OpenAI", 500, json.dumps(chunk))
-                if chunk.get("usage"):
-                    u = chunk["usage"]
-                    usage = {"input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)}
-                for choice in chunk.get("choices") or []:
-                    delta = choice.get("delta") or {}
-                    if delta.get("content"):
-                        text_parts.append(delta["content"])
-                        yield {"type": "text", "text": delta["content"]}
-                    for tc in delta.get("tool_calls") or []:
-                        slot = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "arguments": ""})
-                        if tc.get("id"):
-                            slot["id"] = tc["id"]
-                        fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            slot["name"] += fn["name"]
-                        if fn.get("arguments"):
-                            slot["arguments"] += fn["arguments"]
-                    if choice.get("finish_reason"):
-                        finish = choice["finish_reason"]
+                kind = event.get("type", "")
+                if kind == "response.output_text.delta" and event.get("delta"):
+                    yield {"type": "text", "text": event["delta"]}
+                elif kind == "response.output_item.added" and (event.get("item") or {}).get("type") == "reasoning":
+                    yield {"type": "status", "status": "thinking"}
+                elif kind == "response.output_item.done" and event.get("item"):
+                    done_items.append(event["item"])
+                elif kind in ("response.completed", "response.incomplete"):
+                    final = event.get("response") or {}
+                elif kind in ("error", "response.failed"):
+                    err = event.get("error") or (event.get("response") or {}).get("error") or {}
+                    code = str(err.get("code") or "")
+                    status = 429 if "rate_limit" in code or "quota" in code else 500 if "server" in code else 400
+                    raise _http_error("OpenAI", status, json.dumps({"error": err}))
         except requests.RequestException as exc:
             raise ProviderError("network", f"OpenAI stream interrupted: {exc}") from exc
         finally:
             resp.close()
+        if final is None:
+            raise ProviderError("network", "OpenAI stream ended before the response was complete.")
 
+        raw = final.get("output") or done_items
         content: List[Dict[str, Any]] = []
+        text_parts: List[str] = []
+        refused = False
+        for item in raw:
+            if item.get("type") == "message":
+                for part in item.get("content") or []:
+                    if part.get("type") == "output_text":
+                        text_parts.append(part.get("text") or "")
+                    elif part.get("type") == "refusal":
+                        refused = True
+                        text_parts.append(part.get("refusal") or "")
         if text_parts:
             content.append({"type": "text", "text": "".join(text_parts)})
-        bad_json = []
-        for _, slot in sorted(calls.items()):
+        for item in raw:
+            if item.get("type") != "function_call":
+                continue
             try:
-                args = _parse_json_object(slot["arguments"])
+                args = _parse_json_object(item.get("arguments") or "")
             except ValueError:
-                args = {"__unparseable__": slot["arguments"][:2000]}
-                bad_json.append(slot["name"])
-            content.append({"type": "tool_use", "id": slot["id"] or f"call_{uuid.uuid4().hex[:20]}", "name": slot["name"], "input": args})
-        if calls:
-            stop = "max_tokens" if finish == "length" else "tool_use"
-        elif finish == "length":
+                args = {"__unparseable__": (item.get("arguments") or "")[:2000]}
+            content.append({"type": "tool_use", "id": item.get("call_id") or f"call_{uuid.uuid4().hex[:20]}", "name": item.get("name", ""), "input": args})
+
+        reason = (final.get("incomplete_details") or {}).get("reason")
+        if reason == "max_output_tokens":
             stop = "max_tokens"
-        elif finish == "content_filter":
+        elif reason == "content_filter" or refused:
             stop = "refusal"
+        elif any(b["type"] == "tool_use" for b in content):
+            stop = "tool_use"
         else:
             stop = "end_turn"
+        u = final.get("usage") or {}
+        cached = (u.get("input_tokens_details") or {}).get("cached_tokens", 0) or 0
+        usage = {
+            "input_tokens": (u.get("input_tokens", 0) or 0) - cached,
+            "cache_read_input_tokens": cached,
+            "output_tokens": u.get("output_tokens", 0) or 0,
+        }
         yield {
             "type": "message",
-            "message": {"role": "assistant", "content": content, "provider": {"name": self.name, "model": self.model}},
+            "message": {"role": "assistant", "content": content, "provider": {"name": self.name, "model": final.get("model") or self.model, "raw": raw}},
             "stop_reason": stop,
             "usage": usage,
         }

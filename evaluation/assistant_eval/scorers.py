@@ -23,7 +23,8 @@ Result = Tuple[bool, str]
 
 def normalize_text(text: str) -> str:
     """Lowercase, drop whitespace, underscores, hyphens and markdown emphasis for entity matching."""
-    return re.sub(r"[\s_\-*`]+", "", (text or "").lower())
+    text = (text or "").lower().replace("\u2019", "'").replace("\u2018", "'")  # curly apostrophes, as models often write
+    return re.sub(r"[\s_\-*`]+", "", text)
 
 
 def extract_numbers(text: str) -> List[float]:

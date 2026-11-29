@@ -233,6 +233,8 @@ class Turn:
                 preview = _preview(result)
                 block = _result_block(tu, result)
             elif tool.kind is ToolKind.PROPOSE:
+                # Validate first (e.g. run a chart's SQL) so the user never gets a card that would fail.
+                checked = tool.check(self.tool_ctx, args) if tool.check else None
                 action_id = action_registry.register_action(
                     user_id=self.user.id,
                     conversation_id=self.conv.id,
@@ -252,6 +254,7 @@ class Turn:
                         "status": "awaiting_user_approval",
                         "action_id": action_id,
                         "note": "Shown to the user as an approval card. Nothing has changed yet.",
+                        **({"checked": checked} if checked else {}),
                     },
                 )
             else:

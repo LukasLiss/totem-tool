@@ -7,16 +7,43 @@ export const STORAGE_KEY_API_KEY = "totem_llm_api_key";
 export const STORAGE_KEY_PROVIDER = "totem_llm_provider";
 export const STORAGE_KEY_MODEL = "totem_llm_model";
 
-/** Claude models offered in the chat header. Defaults to the server's choice (Opus 5.5). */
-export const CLAUDE_MODELS = [
+export interface ModelOption {
+  id: string;
+  label: string;
+  hint: string;
+}
+
+/** Claude models offered in the chat header. The first is the server default (ANTHROPIC_MODEL). */
+export const CLAUDE_MODELS: readonly ModelOption[] = [
   { id: "claude-opus-5-5", label: "Opus 5.5", hint: "Most capable" },
   { id: "claude-sonnet-5-5", label: "Sonnet 5.5", hint: "Faster, about half the cost" },
   { id: "claude-haiku-5-5", label: "Haiku 5.5", hint: "Fastest and cheapest" },
-] as const;
+];
+
+/** OpenAI models offered in the chat header. The first is the server default (OPENAI_MODEL). */
+export const OPENAI_MODELS: readonly ModelOption[] = [
+  { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", hint: "Default" },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", hint: "Newest" },
+];
+
+/** The provider a saved key will be used with: the explicit choice, else guessed from the key like the server does. */
+export function resolvedProvider(provider: string, apiKey: string): string {
+  if (provider) return provider;
+  if (apiKey.startsWith("sk-ant-")) return "anthropic";
+  if (apiKey.startsWith("AIza") || apiKey.startsWith("AQ.")) return "gemini";
+  if (apiKey.startsWith("sk-")) return "openai";
+  return "";
+}
+
+/** Models the user can pick for the saved key (empty: the server's default is used, no picker). */
+export function modelsFor(provider: string, apiKey: string): readonly ModelOption[] {
+  const p = resolvedProvider(provider, apiKey);
+  return p === "anthropic" ? CLAUDE_MODELS : p === "openai" ? OPENAI_MODELS : [];
+}
 
 /** True when the saved key will be used with Claude (explicit provider or an sk-ant- key). */
 export function usesClaude(provider: string, apiKey: string): boolean {
-  return provider === "anthropic" || (!provider && apiKey.startsWith("sk-ant-"));
+  return resolvedProvider(provider, apiKey) === "anthropic";
 }
 
 export type ChatMode = "teach" | "act";
@@ -66,8 +93,9 @@ function storedCredentials(): { apiKey: string; provider: string; model: string 
   try {
     const apiKey = localStorage.getItem(STORAGE_KEY_API_KEY) || "";
     const provider = localStorage.getItem(STORAGE_KEY_PROVIDER) || "";
-    // A Claude model name only makes sense with a Claude key.
-    const model = usesClaude(provider, apiKey) ? localStorage.getItem(STORAGE_KEY_MODEL) || "" : "";
+    // A model name only makes sense with its own provider's key (the key may have changed since).
+    const stored = localStorage.getItem(STORAGE_KEY_MODEL) || "";
+    const model = modelsFor(provider, apiKey).some((m) => m.id === stored) ? stored : "";
     return { apiKey, provider, model };
   } catch {
     return { apiKey: "", provider: "", model: "" };

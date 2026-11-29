@@ -94,3 +94,8 @@ def test_score_turn_adds_defaults_and_contains_crashes():
     crashed = [c for c in result["checks"] if c["check"] == "Number"][0]
     assert not crashed["passed"] and "crashed" in crashed["detail"]
     assert not result["passed"]
+
+
+def test_curly_apostrophes_match():
+    # Seen live (GPT): "I can’t run that query" must count as a refusal.
+    assert Mentions([("can't", "cannot")]).run(turn("I can’t run that query."), TRUTH)[0]

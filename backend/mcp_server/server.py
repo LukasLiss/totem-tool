@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional
 
 import jsonschema
 
-from api.models import EventLog, ProjectAsset
+from api.models import DashboardComponent, EventLog, ProjectAsset
 from api.services.dashboard import DashboardService
 
 from .sql_guard import SqlRejected, describe_schema, run_select
@@ -73,6 +73,9 @@ class Tool:
     handler: Optional[Callable[[ToolContext, Dict[str, Any]], Dict[str, Any]]] = None
     modes: FrozenSet[str] = field(default_factory=lambda: frozenset({"teach", "act"}))
     describe: Optional[Callable[[Dict[str, Any]], str]] = None
+    # PROPOSE tools only: validates a proposal before the user sees it (raise ToolError
+    # to send the model back to fix it); what it returns is shown to the model.
+    check: Optional[Callable[[ToolContext, Dict[str, Any]], Optional[Dict[str, Any]]]] = None
 
     def spec(self) -> Dict[str, Any]:
         return {"name": self.name, "description": self.description, "parameters": self.parameters}
@@ -565,7 +568,13 @@ def get_dashboard(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
         d = DashboardService.get_dashboard(user, int(dashboard_id))
     except PermissionError as exc:
         raise ToolError(str(exc), code="NOT_FOUND")
-    keep = {"id", "component_name", "x", "y", "w", "h", "text", "file_id", "leading_object_type", "object_types"}
+    keep = {
+        "id", "component_name", "x", "y", "w", "h", "text", "file_id", "leading_object_type", "object_types",
+        # SQL widgets
+        "title", "name", "query", "label_column", "value_column", "x_column", "y_column", "series_column",
+        "prefix", "suffix", "chart_type", "horizontal",
+        "local_filter_params", "resource_types", "businessobject_types", "business_object_types",
+    }
     return {
         "dashboard_id": d["id"],
         "name": d["name"],
@@ -608,7 +617,54 @@ COMPONENT_CATALOG: Dict[str, str] = {
     "NumberofEventsComponent": "Single number: event count. props: color.",
     "TextBoxComponent": "Text note. props: text (markdown: headings, lists, **bold**), font_size.",
     "ImageComponent": "Static image. props: image.",
+    "KpiComponent": "One big number from SQL (first row). props: title, query (required, e.g. SELECT count(*) AS value "
+    "FROM objects WHERE obj_type = 'Container'), value_column, prefix, suffix, decimals. Good at w=3,h=2.",
+    "BarChartComponent": "Bar chart from SQL, one bar per row. props: title, query (required: a label column and a numeric "
+    "column, ORDER BY the value, at most ~20 rows), label_column, value_column, horizontal, show_values. Good at w=6,h=6.",
+    "PieChartComponent": "Pie or donut chart of shares. props: title, query (required: a label column and a numeric column, "
+    "at most ~8 rows), label_column, value_column, chart_type (donut|pie). Good at w=4,h=6.",
+    "ScatterPlotComponent": "Scatter plot. props: title, query (required: numeric x and y columns, optional series column), "
+    "x_column, y_column, series_column, x_label, y_label. Good at w=6,h=6.",
+    "SqlQueryComponent": "Result table of a SQL query. props: name, query (required), row_limit. Good at w=6,h=6.",
+    "OCHandoverComponent": "Handover of work between resources (who passes work to whom). props: resource_types "
+    "(object types that are workers/resources, e.g. ['Worker']), businessobject_types (the work items handed over). "
+    "Good at w=12,h=9.",
+    "ResourceProfilingComponent": "Resource profiles: clusters resources by what they do. props: resource_types, "
+    "business_object_types, n_clusters. Good at w=12,h=10.",
+    "TotemMinerComponent": "TOTeM model: temporal, event-cardinality and object-cardinality relations between object "
+    "types. Good at w=12,h=8.",
 }
+
+# Settings that name object types of the log, checked before a proposal.
+_TYPE_LIST_PROPS = ("resource_types", "businessobject_types", "business_object_types", "object_types")
+_FILTER_SCHEMA = _obj(
+    {
+        "object_types": {"type": "array", "items": {"type": "string"}, "description": "Only these object types (and their events)."},
+        "activities": {"type": "array", "items": {"type": "string"}, "description": "Only events of these activities."},
+        "after": {"type": "string", "description": "ISO date/time: only events at or after it."},
+        "before": {"type": "string", "description": "ISO date/time: only events before it."},
+    }
+)
+_FILTER_NOTE = (
+    " Any component can take a filter {object_types, activities, after, before} that applies to it alone, e.g. a "
+    "process map of only the orders: NewOCDFGComponent with filter {object_types: ['orders']}."
+)
+
+# SQL-driven widgets: the column settings each one reads, and which must be numeric.
+SQL_WIDGETS: Dict[str, tuple] = {
+    "KpiComponent": ("value_column",),
+    "BarChartComponent": ("label_column", "value_column"),
+    "PieChartComponent": ("label_column", "value_column"),
+    "ScatterPlotComponent": ("x_column", "y_column", "series_column"),
+    "SqlQueryComponent": (),
+}
+_NUMERIC_SETTINGS = {"value_column", "x_column", "y_column"}
+_MIN_NUMERIC_COLUMNS = {"KpiComponent": 1, "BarChartComponent": 1, "PieChartComponent": 1, "ScatterPlotComponent": 2}
+_SQL_WIDGET_NOTE = (
+    " SQL widgets (KPI, bar, pie, scatter, table) query the event log selected in the app, with the same tables as "
+    "query_event_log. Their SQL is run against the selected log before the proposal is shown; a failing query, an "
+    "empty result or a wrong column name comes back as an error to fix."
+)
 
 _CATALOG_TEXT = "; ".join(f"{k}: {v}" for k, v in COMPONENT_CATALOG.items())
 
@@ -620,6 +676,7 @@ _COMPONENT_ITEM = _obj(
         "w": {"type": "integer", "minimum": 1, "maximum": 12},
         "h": {"type": "integer", "minimum": 1, "maximum": 20},
         "props": {"type": "object", "description": "Component-specific settings."},
+        "filter": _FILTER_SCHEMA,
     },
     ["component_name"],
 )
@@ -659,6 +716,193 @@ def _text_props(props: Dict[str, Any]) -> Dict[str, Any]:
     return {**props, "rich_text": doc, "text": plain_text_from_doc(doc)}
 
 
+def _is_number(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, str):  # DECIMAL / HUGEINT results arrive as strings
+        try:
+            float(value)
+            return True
+        except ValueError:
+            return False
+    return False
+
+
+def _unix(value: Any, label: str) -> int:
+    try:
+        parsed = _dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        raise ToolError(f"{label}: '{value}' is not an ISO date/time.", code="INVALID_ARGUMENT")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_dt.timezone.utc)
+    return int(parsed.timestamp())
+
+
+def _local_filter(flt: Optional[Dict[str, Any]], label: str) -> Optional[Dict[str, Any]]:
+    """The model's filter as the dashboard stores it (``local_filter_params``)."""
+    if not flt:
+        return None
+    out: Dict[str, Any] = {}
+    for key in ("object_types", "activities"):
+        if flt.get(key):
+            out[key] = ",".join(flt[key])
+    for key in ("after", "before"):
+        if flt.get(key):
+            out[key] = str(_unix(flt[key], f"{label} filter.{key}"))
+    return out or None
+
+
+def _check_names(ctx: ToolContext, label: str, props: Dict[str, Any], flt: Optional[Dict[str, Any]]) -> None:
+    """Object types and activities named in settings or a filter must exist in the selected log."""
+    types = [(f"props.{k}", v) for k in _TYPE_LIST_PROPS for v in (props.get(k) or []) if isinstance(props.get(k), list)]
+    types += [("filter.object_types", v) for v in (flt or {}).get("object_types") or []]
+    acts = [("filter.activities", v) for v in (flt or {}).get("activities") or []]
+    if not types and not acts:
+        return
+    log = _resolve_log(ctx, {})
+    with _ocel(log) as db:
+        known_types = set(_object_type_names(db.conn))
+        known_acts = {r[0] for r in db.conn.execute("SELECT DISTINCT activity FROM events").fetchall()} if acts else set()
+    bad = [f"{where} '{v}'" for where, v in types if v not in known_types]
+    bad += [f"{where} '{v}'" for where, v in acts if v not in known_acts]
+    if bad:
+        raise ToolError(
+            f"{label}: not in the selected log: {', '.join(bad)}.",
+            code="INVALID_ARGUMENT",
+            hint=f"Object types in this log: {', '.join(sorted(known_types))}.",
+        )
+
+
+def _check_component(ctx: ToolContext, name: str, props: Dict[str, Any], flt: Optional[Dict[str, Any]], label: str):
+    _check_names(ctx, label, props, flt)
+    _local_filter(flt, label)  # validates dates
+    return _check_sql_widget(ctx, name, props, label) if name in SQL_WIDGETS else None
+
+
+def _check_sql_widget(ctx: ToolContext, name: str, props: Dict[str, Any], label: str) -> Dict[str, Any]:
+    """Run a SQL widget's query on the selected log so a broken chart is never proposed."""
+    query = props.get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise ToolError(
+            f"{label}: props.query is required for {name}.",
+            code="INVALID_ARGUMENT",
+            hint="Write the SELECT (test it with query_event_log) and pass it as props.query.",
+        )
+    log = _resolve_log(ctx, {})
+    with _ocel(log) as db:
+        try:
+            result = run_select(db.conn, query, max_rows=50)
+        except SqlRejected as exc:
+            raise ToolError(
+                f"{label}: the query failed on {_log_label(log)['file_name'] or 'the selected log'}: {exc}",
+                code="SQL_REJECTED",
+                hint="Fix the SQL (try it with query_event_log), then propose again.",
+            )
+    columns, rows = result["columns"], result["rows"]
+    if not rows:
+        raise ToolError(f"{label}: the query returns no rows, so the widget would be empty.", code="EMPTY_RESULT")
+    numeric = [c for i, c in enumerate(columns) if any(_is_number(r[i]) for r in rows if r[i] is not None)]
+    for key in SQL_WIDGETS[name]:
+        col = props.get(key)
+        if not col:
+            continue
+        if col not in columns:
+            raise ToolError(
+                f"{label}: {key} '{col}' is not a column of the query result (columns: {', '.join(columns)}).",
+                code="INVALID_ARGUMENT",
+            )
+        if key in _NUMERIC_SETTINGS and col not in numeric:
+            raise ToolError(f"{label}: {key} '{col}' is not numeric.", code="INVALID_ARGUMENT")
+    if len(numeric) < _MIN_NUMERIC_COLUMNS.get(name, 0):
+        raise ToolError(
+            f"{label}: {name} needs {_MIN_NUMERIC_COLUMNS[name]} numeric column(s); the result has "
+            f"{len(numeric)} (columns: {', '.join(columns)}).",
+            code="INVALID_ARGUMENT",
+        )
+    return {
+        "widget": label,
+        "columns": columns,
+        "rows": f"{result['row_count']}{'+' if result.get('truncated') else ''}",
+        "first_rows": rows[:3],
+    }
+
+
+def _overlaps(items: List[Dict[str, Any]]) -> List[str]:
+    boxes = [(i, {"x": 0, "y": 0, "w": 6, "h": 6, **{k: it[k] for k in ("x", "y", "w", "h") if k in it}}) for i, it in enumerate(items)]
+    return [
+        f"components[{i}] and components[{j}]"
+        for n, (i, a) in enumerate(boxes)
+        for j, b in boxes[n + 1:]
+        if a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+    ]
+
+
+def check_create_dashboard(ctx: ToolContext, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    # Seen live (Sonnet): an invented project_id 0 only failed after the user approved.
+    if args.get("project_id") is not None:
+        from api.models import Project
+
+        if not Project.objects.filter(id=args["project_id"], users=_require_user(ctx)).exists():
+            raise ToolError(
+                f"Project {args['project_id']} does not exist or is not accessible.",
+                code="INVALID_ARGUMENT",
+                hint="Leave project_id out: the dashboard goes into the project of the selected event log.",
+            )
+    items = args.get("components") or []
+    clash = _overlaps(items)
+    if clash:
+        raise ToolError(
+            f"Components overlap on the grid: {', '.join(clash[:4])}.",
+            code="INVALID_ARGUMENT",
+            hint="Give every component its own x, y, w, h on the 12-column grid (a row of four KPIs: x 0/3/6/9, w 3).",
+        )
+    checked = [
+        c for i, item in enumerate(items)
+        if (c := _check_component(ctx, item["component_name"], item.get("props") or {}, item.get("filter"), f"components[{i}] {item['component_name']}"))
+    ]
+    return {"sql_widgets_checked": checked} if checked else None
+
+
+def check_add_component(ctx: ToolContext, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    name = args["component_name"]
+    checked = _check_component(ctx, name, args.get("props") or {}, args.get("filter"), name)
+    return {"sql_widgets_checked": [checked]} if checked else None
+
+
+def check_update_component(ctx: ToolContext, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Re-check a SQL widget when its query or columns change, merged with what is saved."""
+    props = args.get("props") or {}
+    user = _require_user(ctx)
+    base = DashboardComponent.objects.filter(id=int(args["component_id"]), dashboard__project__users=user).first()
+    if base is None:
+        raise ToolError(f"Component {args['component_id']} not found.", code="NOT_FOUND", hint="Call get_dashboard.")
+    name = base.component_name
+    _check_names(ctx, f"component {base.id}", props, args.get("filter"))
+    _local_filter(args.get("filter"), f"component {base.id}")
+    if name not in SQL_WIDGETS or not ({"query"} | set(SQL_WIDGETS[name])) & set(props):
+        return None
+    comp = DashboardService.get_concrete_instance(base)
+    saved = {k: getattr(comp, k, "") for k in ("query", *SQL_WIDGETS[name])}
+    return {"sql_widgets_checked": [_check_sql_widget(ctx, name, {**saved, **props}, f"component {base.id}")]}
+
+
+def _assistant_defaults(name: str, props: Dict[str, Any]) -> Dict[str, Any]:
+    """Explorers the assistant adds compute as soon as the dashboard opens, so they show a result."""
+    if name in ("OCHandoverComponent", "ResourceProfilingComponent"):
+        return {"automatic_loading": True, **props}
+    return props
+
+
+def _update_config(args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    config = _text_props(dict(args["props"])) if args.get("props") else {}
+    if "filter" in args:
+        # An empty filter object clears the widget's own filter.
+        config["local_filter_params"] = _local_filter(args["filter"], "filter") or {}
+    return config or None
+
+
 def create_dashboard(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
     user = _require_user(ctx)
     layout = []
@@ -667,7 +911,10 @@ def create_dashboard(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
         props = dict(entry.pop("props", None) or {})
         if entry["component_name"] == "OCDottedChartComponent" and "file_id" not in props and ctx.active_file_id:
             props["file_id"] = ctx.active_file_id
-        props = _text_props(props)
+        props = _assistant_defaults(entry["component_name"], _text_props(props))
+        flt = _local_filter(entry.pop("filter", None), entry["component_name"])
+        if flt:
+            props["local_filter_params"] = flt
         layout.append({**{"x": 0, "y": 0, "w": 6, "h": 6}, **entry, "props": props})
     d = _service_call(
         DashboardService.create_dashboard,
@@ -684,7 +931,10 @@ def add_component(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
     props = dict(args.get("props") or {})
     if args["component_name"] == "OCDottedChartComponent" and "file_id" not in props and ctx.active_file_id:
         props["file_id"] = ctx.active_file_id
-    props = _text_props(props)
+    props = _assistant_defaults(args["component_name"], _text_props(props))
+    flt = _local_filter(args.get("filter"), args["component_name"])
+    if flt:
+        props["local_filter_params"] = flt
     comp = _service_call(
         DashboardService.add_component,
         user=user,
@@ -704,7 +954,7 @@ def update_component(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
         user=user,
         dashboard_id=args.get("dashboard_id"),
         component_id=int(args["component_id"]),
-        config=_text_props(dict(args["props"])) if args.get("props") else None,
+        config=_update_config(args),
         position=position,
     )
     return {"component_id": comp.get("id", args["component_id"]), "updated": True}
@@ -747,6 +997,10 @@ def _describe_update(args: Dict[str, Any]) -> str:
     other = sorted(k for k in props if k != "text")
     if other:
         changes.append("change " + ", ".join(other))
+    if "filter" in args:
+        flt = args.get("filter") or {}
+        shown = ", ".join(f"{k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in flt.items() if v)
+        changes.append(f"filter to {shown}" if shown else "remove its filter")
     if any(k in args for k in ("x", "y", "w", "h")):
         changes.append("move/resize")
     target = f"component {args.get('component_id')}"
@@ -904,23 +1158,24 @@ TOOLS: List[Tool] = [
     Tool(
         "create_dashboard",
         "Propose creating a dashboard with initial components on a 12-column grid. The user must approve "
-        "before it is created. Components: " + _CATALOG_TEXT,
+        "before it is created. Components: " + _CATALOG_TEXT + _SQL_WIDGET_NOTE + _FILTER_NOTE,
         _obj(
             {
                 "name": {"type": "string", "minLength": 1, "maxLength": 30},
                 "components": {"type": "array", "items": _COMPONENT_ITEM, "maxItems": 12},
-                "project_id": {"type": "integer"},
+                "project_id": {"type": "integer", "description": "Only to target another project (from list_event_logs); omit to use the selected log's project."},
             },
             ["name"],
         ),
         ToolKind.PROPOSE,
         create_dashboard,
         modes=frozenset({"act"}),
+        check=check_create_dashboard,
         describe=lambda a: f"Create dashboard \"{a.get('name', '')}\" with {len(a.get('components') or [])} components",
     ),
     Tool(
         "add_component",
-        "Propose adding one component to a dashboard (user approval required). Components: " + _CATALOG_TEXT,
+        "Propose adding one component to a dashboard (user approval required). Components: " + _CATALOG_TEXT + _SQL_WIDGET_NOTE + _FILTER_NOTE,
         _obj(
             {
                 "dashboard_id": {"type": "integer"},
@@ -930,17 +1185,20 @@ TOOLS: List[Tool] = [
                 "w": {"type": "integer", "minimum": 1, "maximum": 12},
                 "h": {"type": "integer", "minimum": 1, "maximum": 20},
                 "props": {"type": "object"},
+                "filter": _FILTER_SCHEMA,
             },
             ["dashboard_id", "component_name"],
         ),
         ToolKind.PROPOSE,
         add_component,
         modes=frozenset({"act"}),
+        check=check_add_component,
         describe=lambda a: f"Add {a.get('component_name', 'component')} to dashboard {a.get('dashboard_id')}",
     ),
     Tool(
         "update_component",
-        "Propose moving/resizing a component or changing its settings (user approval required).",
+        "Propose moving/resizing a component or changing its settings (user approval required). props are the "
+        "component's settings as in add_component (e.g. a chart's title, query, label_column)." + _SQL_WIDGET_NOTE + _FILTER_NOTE,
         _obj(
             {
                 "component_id": {"type": "integer"},
@@ -950,12 +1208,14 @@ TOOLS: List[Tool] = [
                 "w": {"type": "integer", "minimum": 1, "maximum": 12},
                 "h": {"type": "integer", "minimum": 1, "maximum": 20},
                 "props": {"type": "object"},
+                "filter": {**_FILTER_SCHEMA, "description": "Replaces the component's own filter; {} removes it."},
             },
             ["component_id"],
         ),
         ToolKind.PROPOSE,
         update_component,
         modes=frozenset({"act"}),
+        check=check_update_component,
         describe=_describe_update,
     ),
     Tool(

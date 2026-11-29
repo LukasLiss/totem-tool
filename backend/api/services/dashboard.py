@@ -9,24 +9,127 @@ from django.db import models, transaction
 from django.core.exceptions import ObjectDoesNotExist
 
 from api.models import (
+    BarChartComponent,
     Dashboard,
     DashboardComponent,
     EventLog,
     ImageComponent,
+    KpiComponent,
     LogStatisticsComponent,
     NewOCDFGComponent,
     NumberofEventsComponent,
     OCCNComponent,
+    OCHandoverComponent,
     OCDFGComponent,
     OCDottedChartComponent,
     OCPNComponent,
+    PieChartComponent,
     ProcessAreaComponent,
     Project,
+    ResourceProfilingComponent,
+    ScatterPlotComponent,
+    SqlQueryComponent,
     TextBoxComponent,
+    TotemMinerComponent,
     VariantsComponent,
 )
 from api.rich_text import validated_rich_text
 from api.serializers import DashboardComponentPolymorphicSerializer
+
+# Settings of the widgets configured generically (SQL widgets and the
+# organizational-mining explorers), with their kind: ("str", max_length) |
+# ("int", lo, hi) | ("bool",) | ("choice", options) | ("query",) | ("style",) |
+# ("list",) (of short strings). Anything else in a config is ignored.
+_TEXT = ("str", 200)
+_COLUMN = ("str", 100)
+WIDGET_FIELDS: Dict[type, Dict[str, tuple]] = {
+    KpiComponent: {
+        "title": _TEXT, "query": ("query",), "value_column": _COLUMN,
+        "prefix": ("str", 50), "suffix": ("str", 50), "decimals": ("int", 0, 10),
+    },
+    BarChartComponent: {
+        "title": _TEXT, "query": ("query",), "label_column": _COLUMN, "value_column": _COLUMN,
+        "horizontal": ("bool",), "show_values": ("bool",), "chart_style": ("style",),
+    },
+    PieChartComponent: {
+        "title": _TEXT, "query": ("query",), "label_column": _COLUMN, "value_column": _COLUMN,
+        "chart_type": ("choice", ("donut", "pie")), "ring_text": _TEXT,
+        "show_legend": ("bool",), "show_tooltip": ("bool",), "chart_style": ("style",),
+    },
+    ScatterPlotComponent: {
+        "title": _TEXT, "query": ("query",), "x_column": _COLUMN, "y_column": _COLUMN,
+        "series_column": _COLUMN, "x_label": _COLUMN, "y_label": _COLUMN, "chart_style": ("style",),
+    },
+    SqlQueryComponent: {"name": ("str", 100), "query": ("query",), "row_limit": ("int", 1, 1000)},
+    OCHandoverComponent: {
+        "resource_types": ("list",), "businessobject_types": ("list",), "automatic_loading": ("bool",),
+        "view_mode": ("choice", ("graph", "table", "log")),
+    },
+    ResourceProfilingComponent: {
+        "resource_types": ("list",), "business_object_types": ("list",), "automatic_loading": ("bool",),
+        "view_mode": ("choice", ("graph", "table")), "n_clusters": ("int", 1, 20),
+        "cluster_method": ("choice", ("kmeans", "agglomerative", "hdbscan")),
+    },
+    TotemMinerComponent: {},
+}
+SQL_WIDGET_FIELDS = WIDGET_FIELDS  # older name
+
+
+def clean_local_filter(raw: Any) -> Optional[Dict[str, str]]:
+    """A widget's own filter, as the dashboard stores it: a flat string dict of
+    ``object_types`` / ``activities`` (comma-separated) and ``after`` / ``before``
+    (unix seconds). Unknown keys and empty values are dropped; None clears it."""
+    if not isinstance(raw, dict):
+        return None
+    out: Dict[str, str] = {}
+    for key in ("object_types", "activities"):
+        value = raw.get(key)
+        if isinstance(value, (list, tuple)):
+            value = ",".join(str(v).strip() for v in value if str(v).strip())
+        if value:
+            out[key] = str(value)[:2000]
+    for key in ("after", "before"):
+        try:
+            if raw.get(key) not in (None, ""):
+                out[key] = str(int(float(raw[key])))
+        except (TypeError, ValueError):
+            pass
+    return out or None
+
+
+def _apply_sql_widget_fields(comp: DashboardComponent, cfg: Dict[str, Any]) -> None:
+    """Copy the known, validated settings of a SQL-driven widget from ``cfg`` onto ``comp``."""
+    fields = WIDGET_FIELDS.get(type(comp), {})
+    for key, spec in fields.items():
+        if key not in cfg:
+            continue
+        raw = cfg[key]
+        kind = spec[0]
+        if kind == "str":
+            value = "" if raw is None else str(raw)[: spec[1]]
+        elif kind == "query":
+            value = str(raw or "").strip().rstrip(";").strip()
+            if not value:
+                continue  # keep the model's default query rather than store an empty one
+        elif kind == "int":
+            try:
+                value = min(max(int(raw), spec[1]), spec[2])
+            except (TypeError, ValueError):
+                continue
+        elif kind == "bool":
+            value = bool(raw)
+        elif kind == "choice":
+            if raw not in spec[1]:
+                continue
+            value = raw
+        elif kind == "list":
+            items = raw.split(",") if isinstance(raw, str) else raw if isinstance(raw, (list, tuple)) else []
+            value = [str(v).strip()[:200] for v in items if str(v).strip()][:50]
+        else:  # style: same whitelist as a save from the dashboard editor
+            from api.views.dashboards import _validated_chart_style
+
+            value = _validated_chart_style(raw)
+        setattr(comp, key, value)
 
 
 class DashboardService:
@@ -66,6 +169,26 @@ class DashboardService:
         "ocpncomponent": (OCPNComponent, "OCPNComponent"),
         "ocpn": (OCPNComponent, "OCPNComponent"),
         "oc_pn": (OCPNComponent, "OCPNComponent"),
+        "kpicomponent": (KpiComponent, "KpiComponent"),
+        "kpi": (KpiComponent, "KpiComponent"),
+        "barchartcomponent": (BarChartComponent, "BarChartComponent"),
+        "barchart": (BarChartComponent, "BarChartComponent"),
+        "bar_chart": (BarChartComponent, "BarChartComponent"),
+        "piechartcomponent": (PieChartComponent, "PieChartComponent"),
+        "piechart": (PieChartComponent, "PieChartComponent"),
+        "pie_chart": (PieChartComponent, "PieChartComponent"),
+        "scatterplotcomponent": (ScatterPlotComponent, "ScatterPlotComponent"),
+        "scatterplot": (ScatterPlotComponent, "ScatterPlotComponent"),
+        "scatter_plot": (ScatterPlotComponent, "ScatterPlotComponent"),
+        "sqlquerycomponent": (SqlQueryComponent, "SqlQueryComponent"),
+        "sqlquery": (SqlQueryComponent, "SqlQueryComponent"),
+        "sql_query": (SqlQueryComponent, "SqlQueryComponent"),
+        "ochandovercomponent": (OCHandoverComponent, "OCHandoverComponent"),
+        "handover": (OCHandoverComponent, "OCHandoverComponent"),
+        "resourceprofilingcomponent": (ResourceProfilingComponent, "ResourceProfilingComponent"),
+        "resource_profiling": (ResourceProfilingComponent, "ResourceProfilingComponent"),
+        "totemminercomponent": (TotemMinerComponent, "TotemMinerComponent"),
+        "totem_miner": (TotemMinerComponent, "TotemMinerComponent"),
     }
 
     @staticmethod
@@ -98,6 +221,7 @@ class DashboardService:
             OCDottedChartComponent,
             NewOCDFGComponent,
             OCCNComponent,
+            *WIDGET_FIELDS,
         ):
             if (
                 model_cls.__name__.lower() == name.lower()
@@ -451,6 +575,12 @@ class DashboardService:
                 layout_direction=str(cfg.get("layout_direction", "LR")),
                 object_types=str(obj_types or ""),
             )
+        elif model_cls in WIDGET_FIELDS:
+            comp = model_cls(
+                dashboard=dashboard, x=x, y=y, w=w, h=h, component_name=canonical_name, order=order
+            )
+            _apply_sql_widget_fields(comp, cfg)
+            comp.save()
         else:
             comp = TextBoxComponent.objects.create(
                 dashboard=dashboard,
@@ -463,6 +593,12 @@ class DashboardService:
                 text=str(cfg.get("text", title or "")),
                 font_size=int(cfg.get("font_size", 14)),
             )
+
+        # Every widget type can carry its own filter (e.g. a process map of one object type).
+        local_filter = clean_local_filter(cfg.get("local_filter_params"))
+        if local_filter:
+            comp.local_filter_params = local_filter
+            comp.save(update_fields=["local_filter_params"])
 
         return DashboardComponentPolymorphicSerializer(comp).data
 
@@ -584,6 +720,10 @@ class DashboardService:
                     if isinstance(ot, list):
                         ot = ",".join(ot)
                     comp.object_types = str(ot or "")
+            elif type(comp) in WIDGET_FIELDS:
+                _apply_sql_widget_fields(comp, config)
+            if "local_filter_params" in config:
+                comp.local_filter_params = clean_local_filter(config["local_filter_params"])
 
         comp.save()
         return DashboardComponentPolymorphicSerializer(comp).data

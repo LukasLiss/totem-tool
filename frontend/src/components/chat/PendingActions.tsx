@@ -3,6 +3,7 @@ import { Check, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { confirmAction, PendingAction } from "@/api/assistantApi";
+import { ProposalPreview } from "./ProposalPreview";
 
 export type PendingActionItem = PendingAction;
 
@@ -56,38 +57,61 @@ export function PendingActions({ actions, onResolved }: PendingActionsProps) {
     }
   };
 
+  const decideAll = async (approved: boolean) => {
+    // One at a time: the server applies changes in order, and a later change
+    // (add a component) may depend on an earlier one (create the dashboard).
+    for (const action of actions) {
+      if (!busy[action.id]) await decide(action, approved);
+    }
+  };
+
   if (actions.length === 0) return null;
+  const anyBusy = actions.some((a) => busy[a.id]);
 
   return (
     <div className="flex w-full flex-col gap-2">
+      {actions.length > 1 && (
+        <div className="flex items-center justify-between gap-2 px-1 text-xs" data-testid="pending-actions-bulk">
+          <span className="font-medium text-amber-700 dark:text-amber-400">{actions.length} changes need your approval</span>
+          <div className="flex gap-1.5">
+            <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={anyBusy} onClick={() => decideAll(false)}>
+              Decline all
+            </Button>
+            <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-xs" disabled={anyBusy} onClick={() => decideAll(true)}>
+              <Check className="size-3" /> Approve all
+            </Button>
+          </div>
+        </div>
+      )}
       {actions.map((action) => (
         <div
           key={action.id}
           data-testid="pending-action"
-          className="flex items-center justify-between gap-3 rounded-lg border border-amber-300/70 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-800 dark:bg-amber-950/30"
+          className="rounded-lg border border-amber-300/70 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-800 dark:bg-amber-950/30"
         >
-          <div className="min-w-0">
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
-              Needs your approval
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                Needs your approval
+              </div>
+              <div className="break-words text-foreground">{action.description}</div>
             </div>
-            <div className="truncate text-foreground" title={action.description}>
-              {action.description}
+            <div className="flex shrink-0 gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2 text-xs"
+                disabled={!!busy[action.id]}
+                onClick={() => decide(action, false)}
+              >
+                <X className="size-3" /> Decline
+              </Button>
+              <Button size="sm" className="h-7 gap-1 px-2 text-xs" disabled={!!busy[action.id]} onClick={() => decide(action, true)}>
+                {busy[action.id] ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />} Approve
+              </Button>
             </div>
           </div>
-          <div className="flex shrink-0 gap-1.5">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 gap-1 px-2 text-xs"
-              disabled={!!busy[action.id]}
-              onClick={() => decide(action, false)}
-            >
-              <X className="size-3" /> Decline
-            </Button>
-            <Button size="sm" className="h-7 gap-1 px-2 text-xs" disabled={!!busy[action.id]} onClick={() => decide(action, true)}>
-              {busy[action.id] ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />} Approve
-            </Button>
-          </div>
+          <ProposalPreview name={action.name} args={action.arguments} />
         </div>
       ))}
     </div>

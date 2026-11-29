@@ -99,7 +99,8 @@ class ChatView(APIView):
             # the outcomes queued as notes are what the model reacts to.
             conv = conv_store.load(request.user.id, conversation_id) if conversation_id else None
             if conv is None or not conv.notes:
-                return Response({"error": "Nothing to continue in this conversation."}, status=status.HTTP_409_CONFLICT)
+                # The client drops its placeholder reply on this code: there is nothing to say.
+                return Response({"error": "Nothing to continue in this conversation.", "code": "nothing_to_resume"}, status=status.HTTP_409_CONFLICT)
             message = RESUME_PROMPT
         else:
             message = body.get("message")
@@ -194,7 +195,9 @@ def confirm_action(request):
     conv_store.add_note(
         request.user.id,
         record.get("conversation_id"),
-        f"The user approved '{record['description']}'; it was applied. Result: {json.dumps(result, default=str)[:1500]}",
+        f"The user approved '{record['description']}'; it was applied. Result: {json.dumps(result, default=str)[:1500]}"
+        # The chat widget switches to a newly created dashboard (PendingActions.refreshDashboards).
+        + (" The app has opened the new dashboard for the user." if record["tool_name"] == "create_dashboard" else ""),
     )
     return Response({"status": "executed", "pending_action_id": record["id"], "tool_name": record["tool_name"], "result": result})
 

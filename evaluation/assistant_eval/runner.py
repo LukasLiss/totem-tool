@@ -176,6 +176,13 @@ def run_task(task, model: str, repeat: int, make_provider: Callable[[str], Any],
                     for p in rec["pending"]:
                         r = client.post("/api/assistant/confirm/", {"pending_action_id": p["id"], "approved": turn.decide == "approve"}, format="json")
                         rec["decisions"].append({"action": p["name"], "http": r.status_code, "status": (r.json() or {}).get("status")})
+            if turn.verify:
+                try:
+                    ok, detail = turn.verify(ws, truth)
+                except Exception as exc:  # a broken check must not hide the rest
+                    ok, detail = False, f"verify crashed: {type(exc).__name__}: {exc}"
+                rec["score"]["checks"].append({"check": "SavedResult", "passed": bool(ok), "detail": detail})
+                rec["score"]["passed"] = rec["score"]["passed"] and bool(ok)
             rec["prompt"] = turn.prompt
             result["turns"].append(rec)
     except Exception as exc:
