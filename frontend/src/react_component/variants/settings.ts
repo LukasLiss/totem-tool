@@ -6,6 +6,8 @@ import {
   EXTRACTION_OPTIONS,
   DEFAULT_PROCESS_AREA_COLUMNS,
   type ProcessAreaColumns,
+  type ProcessAreaRequest,
+  type StoredVariantsSummary,
   type VariantsMode,
   ISO_OPTIONS,
   LEADING_EXTRACTIONS,
@@ -174,4 +176,44 @@ export function toAdvancedSettings(
     business_object_types: execution.businessObjectTypes,
     business_activities: execution.businessActivities,
   };
+}
+
+/**
+ * Whether variants stored in the event log were computed with the settings
+ * the explorer shows now, so they can be displayed instead of recomputed.
+ *
+ * Process-area mode: same grouping and, when the areas are known
+ * (``areas`` not null), the same object types per area. Custom mode: same
+ * extraction parameters and grouping. The filter is checked by the backend
+ * (``filter_matches``) and the column contents by ``valid``.
+ */
+export function storedMatchesSettings(
+  stored: Pick<StoredVariantsSummary, "kind" | "metadata">,
+  mode: VariantsMode,
+  execution: ExecutionSettings,
+  iso: AdvancedSettings["iso"],
+  areas: ProcessAreaRequest[] | null = null,
+): boolean {
+  const meta = stored.metadata ?? {};
+  if (meta.iso !== iso) return false;
+  if (mode === "process_areas") {
+    if (stored.kind !== "process_areas") return false;
+    if (areas === null) return true;
+    const key = (types: string[]) => [...types].sort().join("\u0000");
+    return sameSet(
+      (meta.areas ?? []).map((a) => key(a.object_types)),
+      areas.map((a) => key(a.object_types)),
+    );
+  }
+  if (stored.kind !== "custom" || meta.extraction !== execution.extraction) return false;
+  if (isLeadingExtraction(execution.extraction)) {
+    return (meta.leading_type ?? "") === execution.leadingType;
+  }
+  if (isResourceAware(execution.extraction)) {
+    return (
+      sameSet(meta.business_object_types ?? [], execution.businessObjectTypes) &&
+      sameSet(meta.business_activities ?? [], execution.businessActivities)
+    );
+  }
+  return true;
 }

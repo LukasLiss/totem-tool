@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Database, Play, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronDown, ChevronUp, Database, History, Play, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,7 @@ import {
   isLeadingExtraction,
   processAreaColumnsBlocker,
   settingsBlocker,
+  storedMatchesSettings,
   summarizeSettings,
   toAdvancedSettings,
 } from "./variants/settings";
@@ -50,6 +51,8 @@ import {
   fetchEventColumnNames,
   fetchObjectTypes,
   fetchProcessAreas,
+  fetchStoredVariants,
+  fetchStoredVariantsList,
   fetchVariants,
   orderProcessAreas,
   storeProcessExecutions,
@@ -67,6 +70,7 @@ import {
   type ProcessAreaColumns,
   type ProcessAreaVariantsResponse,
   type StoredExecutionsResponse,
+  type StoredVariantsSummary,
   type StoreSettings,
   type Variant,
   type VariantsMode,
@@ -113,6 +117,13 @@ type VariantsExplorerProps = {
 type Status = "idle" | "loading" | "ready" | "empty" | "stored" | "error";
 
 const AUTO_RUN_DEBOUNCE_MS = 400;
+/** `lastRunKey` of stored variants computed with other settings: always "stale". */
+const STORED_MISMATCH_KEY = "stored-with-other-settings";
+
+function formatStoredAt(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
 
 const MODE_OPTIONS: { value: VariantsMode; label: string; hint: string }[] = [
   {
@@ -246,6 +257,14 @@ export default function VariantsExplorer({
   const [errorMsg, setErrorMsg] = useState("");
   const [lastRunKey, setLastRunKey] = useState<string | null>(null);
   const runIdRef = useRef(0);
+  /** Stored variants on display, loaded from the event log instead of computed. */
+  const [shownStored, setShownStored] = useState<StoredVariantsSummary | null>(null);
+  /** Valid stored variants for the configured column that were not shown automatically. */
+  const [storedCandidate, setStoredCandidate] = useState<StoredVariantsSummary | null>(null);
+  /** `runKey` for which the stored variants were already looked up. */
+  const [storedCheckKey, setStoredCheckKey] = useState<string | null>(null);
+  /** The last action loaded stored variants (labels the spinner and errors). */
+  const [loadingStored, setLoadingStored] = useState(false);
 
   // ---- UI -------------------------------------------------------------------
   const [zoom, setZoom] = useState(1);
@@ -265,6 +284,10 @@ export default function VariantsExplorer({
     setStatus("idle");
     setErrorMsg("");
     setLastRunKey(null);
+    setShownStored(null);
+    setStoredCandidate(null);
+    setStoredCheckKey(null);
+    setLoadingStored(false);
   }, []);
 
   // Load object types and activities when the file changes.
@@ -354,6 +377,8 @@ export default function VariantsExplorer({
     setPendingOverwrite(null);
     setStatus("loading");
     setErrorMsg("");
+    setStoredCandidate(null);
+    setLoadingStored(false);
     try {
       if (storeInLog && !confirmed) {
         const present = existingColumns(areaColumns, await fetchEventColumnNames(currentFileId));
@@ -385,6 +410,7 @@ export default function VariantsExplorer({
         );
         if (!isCurrent()) return;
         setStoreResult(null);
+        setShownStored(null);
         setAreaResult(result);
         const all = result.areas.flatMap((area) => area.variants);
         setVariants(all);
@@ -429,6 +455,7 @@ export default function VariantsExplorer({
       );
       if (!isCurrent()) return;
       setStoreResult(null);
+      setShownStored(null);
       setAreaResult(result);
       const all = result.areas.flatMap((area) => area.variants);
       setVariants(all);
@@ -466,6 +493,9 @@ export default function VariantsExplorer({
     setStatus("loading");
     setErrorMsg("");
     setAreaResult(null);
+    setShownStored(null);
+    setStoredCandidate(null);
+    setLoadingStored(false);
     try {
       if (store.enabled) {
         const result = await storeProcessExecutions(currentFileId, execution, grouping, store, filterEnabled, localFilterParams);
@@ -499,6 +529,90 @@ export default function VariantsExplorer({
     }
   }, [isAreaMode, runProcessAreas, fileId, blocker, runKey, store, execution, grouping, filterEnabled, localFilterParams, onVariantsLoad]);
 
+  // ---- stored variants ------------------------------------------------------
+  // Variants stored in the event log are shown again instead of recomputed.
+  // They are looked up while nothing is shown yet; results computed with the
+  // current settings (and filter) are displayed right away, others are offered.
+  const storedColumn = (isAreaMode ? areaColumns.variantColumn : store.variantColumn).trim();
+  const currentAreaRequests = useMemo(() => {
+    if (!isAreaMode) return null;
+    if (areaAsset) return orderProcessAreas(assetSnapshotAreas(areaAsset)).map(toProcessAreaRequest);
+    return processAreas?.areas.length ? orderProcessAreas(processAreas.areas).map(toProcessAreaRequest) : null;
+  }, [isAreaMode, areaAsset, processAreas]);
+
+  const showStored = useCallback(async (summary: StoredVariantsSummary, matchesSettings: boolean) => {
+    const currentFileId = fileId;
+    if (!currentFileId) return;
+    const runId = ++runIdRef.current;
+    const key = runKey;
+    const isCurrent = () => runId === runIdRef.current && fileIdRef.current === currentFileId;
+
+    setStatus("loading");
+    setLoadingStored(true);
+    setErrorMsg("");
+    try {
+      const entry = await fetchStoredVariants(currentFileId, summary.variant_column, filterEnabled, localFilterParams);
+      if (!isCurrent()) return;
+      let list: Variant[];
+      if (entry.kind === "process_areas") {
+        list = entry.payload.areas.flatMap((area) => area.variants);
+        setStoreResult(null);
+        setAreaResult(entry.payload);
+      } else {
+        list = entry.payload.variants ?? [];
+        setAreaResult(null);
+        setStoreResult(entry.payload);
+      }
+      setVariants(list);
+      setStatus(entry.kind === "process_areas" || list.length ? "ready" : "empty");
+      onVariantsLoad?.(list);
+      setShownStored(entry);
+      setStoredCandidate(null);
+      setLastRunKey(matchesSettings ? key : STORED_MISMATCH_KEY);
+    } catch (e: unknown) {
+      if (!isCurrent()) return;
+      setStatus("error");
+      setErrorMsg(describeRequestError(e, "Loading the stored variants failed."));
+    }
+  }, [fileId, runKey, filterEnabled, localFilterParams, onVariantsLoad]);
+  const showStoredRef = useRef(showStored);
+  useEffect(() => {
+    showStoredRef.current = showStored;
+  }, [showStored]);
+
+  useEffect(() => {
+    if (!fileId || lastRunKey !== null || status === "loading" || !optionsReady) return;
+    if (storedCheckKey === runKey) return;
+    const currentFileId = fileId;
+    const key = runKey;
+    let cancelled = false;
+    (async () => {
+      let match: StoredVariantsSummary | null = null;
+      try {
+        const entries = await fetchStoredVariantsList(currentFileId, filterEnabled, localFilterParams);
+        match = entries.find((entry) => entry.variant_column === storedColumn && entry.valid) ?? null;
+      } catch {
+        /* Stored variants are a shortcut; without them the user just computes. */
+      }
+      if (cancelled || fileIdRef.current !== currentFileId) return;
+      setStoredCheckKey(key);
+      const matches =
+        match !== null &&
+        match.filter_matches &&
+        storedMatchesSettings(match, mode, execution, grouping.iso, currentAreaRequests);
+      if (match && matches) {
+        void showStoredRef.current(match, true);
+      } else {
+        // Offer only results of the same method; the other mode's are unrelated.
+        setStoredCandidate(match && match.kind === mode ? match : null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileId, lastRunKey, status, optionsReady, storedCheckKey, runKey, storedColumn, filterEnabled,
+      localFilterParams, mode, execution, grouping.iso, currentAreaRequests]);
+
   // Automatic mode: (re)compute after every settings change, debounced so a
   // multi-select does not fire one request per click. Storing into the log
   // is always an explicit action, so the process-area mode only computes.
@@ -514,9 +628,12 @@ export default function VariantsExplorer({
   useEffect(() => {
     if (!automaticLoading || autoBlocked || !fileId || blocker !== null || !optionsReady) return;
     if (lastRunKey === runKey) return;
+    // Look for stored variants first; showing them beats recomputing.
+    if (lastRunKey === null && storedCheckKey !== runKey) return;
+    if (status === "loading") return;
     const timer = setTimeout(() => void runRef.current(), AUTO_RUN_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [automaticLoading, autoBlocked, fileId, blocker, optionsReady, runKey, lastRunKey]);
+  }, [automaticLoading, autoBlocked, fileId, blocker, optionsReady, runKey, lastRunKey, storedCheckKey, status]);
 
   const computeProcessAreas = useCallback(async () => {
     if (!fileId) return;
@@ -545,15 +662,16 @@ export default function VariantsExplorer({
     ? `Connected components per process area${areaSourceName ? ` · ${areaSourceName}` : ""} · stored in "${areaColumns.variantColumn.trim()}"`
     : summarizeSettings(execution, grouping.iso, store);
 
+  const shownAgain = lastRunKey !== null && (stale || shownStored !== null);
   const runLabel = isAreaMode
-    ? lastRunKey !== null && stale
+    ? shownAgain
       ? "Recompute variants"
       : "Compute variants"
     : store.enabled
       ? store.computeVariants
         ? "Compute & store"
         : "Store executions"
-      : lastRunKey !== null && stale
+      : shownAgain
         ? "Recompute variants"
         : "Compute variants";
   const storesInLog = isAreaMode || store.enabled;
@@ -736,10 +854,31 @@ export default function VariantsExplorer({
               <br />
               Click below when ready to start.
             </div>
-            <Button onClick={() => void run()} disabled={!canRun} className="min-w-[200px]" title={blocker ?? undefined}>
-              <Play className="h-4 w-4" />
-              {runLabel}
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              {storedCandidate ? (
+                <Button
+                  variant="outline"
+                  onClick={() => void showStored(storedCandidate, false)}
+                  className="min-w-[200px]"
+                >
+                  <History className="h-4 w-4" />
+                  Show stored variants
+                </Button>
+              ) : null}
+              <Button onClick={() => void run()} disabled={!canRun} className="min-w-[200px]" title={blocker ?? undefined}>
+                <Play className="h-4 w-4" />
+                {runLabel}
+              </Button>
+            </div>
+            {storedCandidate ? (
+              <p className="max-w-md text-center text-xs text-muted-foreground">
+                The event log has variants stored in{" "}
+                <code className="rounded bg-muted px-1">{storedCandidate.variant_column}</code> on{" "}
+                {formatStoredAt(storedCandidate.created_at)}, computed with{" "}
+                {storedCandidate.filter_matches ? "other settings" : "another filter"}. Showing them
+                needs no recomputation.
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -752,7 +891,9 @@ export default function VariantsExplorer({
               <div className="flex items-center gap-2">
                 <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
                 <span className="text-sm">
-                  {processAreasLoading
+                  {loadingStored
+                    ? "Loading stored variants…"
+                    : processAreasLoading
                     ? "Computing process areas…"
                     : storesInLog
                       ? "Computing and storing process executions…"
@@ -766,12 +907,31 @@ export default function VariantsExplorer({
         {status === "error" ? (
           <div className="flex flex-col gap-2" role="alert">
             <div className="text-sm font-semibold text-red-600">
-              {storesInLog ? "Storing process executions failed" : "Failed to load variants"}
+              {storesInLog && !loadingStored ? "Storing process executions failed" : "Failed to load variants"}
             </div>
             {errorMsg ? <div className="text-xs text-red-500">{errorMsg}</div> : null}
             <Button variant="outline" size="sm" onClick={() => void run()} className="w-fit" disabled={!canRun}>
               Retry
             </Button>
+          </div>
+        ) : null}
+
+        {shownStored && status !== "loading" && status !== "error" ? (
+          <div
+            role="status"
+            aria-label="Stored variants"
+            className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-sky-200 bg-sky-50/60 p-2 text-sm dark:border-sky-900 dark:bg-sky-950/30"
+          >
+            <History className="h-4 w-4 shrink-0 text-sky-600" aria-hidden />
+            <span className="min-w-0 flex-1">
+              Showing the variants stored in the event log on {formatStoredAt(shownStored.created_at)}, without
+              recomputing them.
+              {lastRunKey === STORED_MISMATCH_KEY
+                ? shownStored.filter_matches
+                  ? " They were computed with other settings."
+                  : " They were computed with another filter."
+                : ""}
+            </span>
           </div>
         ) : null}
 
