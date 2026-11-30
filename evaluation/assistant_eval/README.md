@@ -5,6 +5,11 @@ Ground-truthed, repeatable evaluation of the TOTeM AI assistant harness
 approval endpoint against real models, and scores each turn against answers
 computed from the event logs themselves.
 
+Two suites: `--suite regression` (46 tasks, guards the harness) and `--suite paper`
+(realistic tasks on public OCEL logs, with prompt-strategy and harness variants and an LLM
+judge) for the planned publication. The paper suite is described in `PAPER_EVAL.md`, and the
+first results are in `PILOT_FINDINGS.md`.
+
 ## Run
 
 ```bash

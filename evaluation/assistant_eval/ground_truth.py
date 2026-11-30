@@ -92,6 +92,11 @@ def compute(paths: Dict[str, Path]) -> Truth:
                 info.update(_bpic_facts(conn))
             elif key == "orders":
                 info.update(_order_facts(conn))
+            else:
+                from .paper_truth import FACTS, facts
+
+                if key in FACTS:
+                    info.update(facts(key, conn))
             truth.logs[key] = info
         finally:
             conn.close()

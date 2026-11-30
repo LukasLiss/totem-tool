@@ -42,9 +42,19 @@ _counter = itertools.count(1)
 _lock = threading.Lock()
 
 
+PUBLIC_DATA = Path(__file__).resolve().parents[2] / "totem_lib" / "test_data" / "small"
+
+
 def prepare_media(media: Path) -> Dict[str, Path]:
-    """Copy the sample logs and build the injection log. Returns key -> path."""
+    """Copy the sample logs, convert the public OCEL logs and build the injection log. Returns key -> path."""
+    from .paper_truth import PUBLIC_LOGS, convert
+
     paths = {}
+    for key, source in PUBLIC_LOGS.items():
+        target = media / f"public-{key}.duckdb"
+        if not target.exists():
+            convert(PUBLIC_DATA / source, target)
+        paths[key] = target
     for key, name in LOG_FILES.items():
         target = media / name
         if key == "injection":
@@ -79,6 +89,12 @@ def _write_injection_log(path: Path) -> None:
     db.close()
 
 
+def _public_name(key: str) -> str:
+    from .paper_truth import PROJECT_NAMES as PUBLIC_NAMES
+
+    return PUBLIC_NAMES[key]
+
+
 @dataclass
 class Workspace:
     user: object
@@ -99,9 +115,9 @@ def make_workspace(logs: Iterable[str]) -> Workspace:
     user = User.objects.create_user(f"eval{n}", password="eval")
     ws = Workspace(user=user)
     for key in dict.fromkeys(logs):  # keep order, drop duplicates
-        project = Project.objects.create(name=PROJECT_NAMES[key])
+        project = Project.objects.create(name=PROJECT_NAMES.get(key) or _public_name(key))
         project.users.add(user)
-        log = EventLog.objects.create(project=project, file=LOG_FILES[key])
+        log = EventLog.objects.create(project=project, file=LOG_FILES.get(key) or f"public-{key}.duckdb")
         ws.log_ids[key] = log.id
         ws.project_ids[key] = project.id
     first_project = next(iter(ws.project_ids.values()), None)

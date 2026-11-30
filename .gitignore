@@ -295,6 +295,8 @@ totem_lib/evaluation/results/runs/
 # run outputs stay local (copy a summary out explicitly to keep it)
 !evaluation/assistant_eval/README.md
 !evaluation/assistant_eval/BASELINE.md
+!evaluation/assistant_eval/PAPER_EVAL.md
+!evaluation/assistant_eval/PILOT_FINDINGS.md
 !frontend/e2e/README.md
 !evaluation/assistant_eval/tests/
 evaluation/assistant_eval/results/

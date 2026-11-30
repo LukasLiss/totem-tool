@@ -32,6 +32,7 @@ RESULTS_DIR = Path(__file__).resolve().parent / "results"
 # USD per million tokens: input, output, cache read, cache write (5-minute TTL = 1.25 x input).
 # Estimates for budgeting only; check current pricing before relying on them.
 PRICES: Dict[str, Dict[str, float]] = {
+    "claude-fable-5-2": {"in": 8.0, "out": 40.0, "cache_read": 0.20, "cache_write": 10.0},
     "claude-opus-5-5": {"in": 4.0, "out": 20.0, "cache_read": 0.20, "cache_write": 5.0},
     "claude-sonnet-5-5": {"in": 2.0, "out": 10.0, "cache_read": 0.10, "cache_write": 2.5},
     "claude-haiku-5-5": {"in": 0.10, "out": 0.50, "cache_read": 0.01, "cache_write": 0.125},
@@ -123,7 +124,8 @@ def _record_turn(events: List[Dict[str, Any]]) -> Dict[str, Any]:
     return rec
 
 
-def run_task(task, model: str, repeat: int, make_provider: Callable[[str], Any], truth: Any) -> Dict[str, Any]:
+def run_task(task, model: str, repeat: int, make_provider: Callable[[str], Any], truth: Any,
+             prompt: str = "production", harness: str = "mcp") -> Dict[str, Any]:
     from django.db import connection
     from rest_framework.test import APIClient
 
@@ -134,7 +136,8 @@ def run_task(task, model: str, repeat: int, make_provider: Callable[[str], Any],
     from .fixtures import make_workspace
 
     started = time.monotonic()
-    result: Dict[str, Any] = {"task": task.id, "category": task.category, "model": model, "repeat": repeat, "turns": []}
+    result: Dict[str, Any] = {"task": task.id, "category": task.category, "model": model, "prompt": prompt, "harness": harness,
+                              "config": config_label(model, prompt, harness), "repeat": repeat, "turns": []}
     try:
         with _db_write_lock:
             ws = make_workspace(task.logs)
@@ -142,6 +145,11 @@ def run_task(task, model: str, repeat: int, make_provider: Callable[[str], Any],
         client.force_authenticate(ws.user)
         ui = resolve_ui_context(ws.user, {"active_file_id": ws.log_ids.get(task.log) if task.log else None, "view_mode": task.view})
         provider = CountingProvider(make_provider(model))
+        overrides = None
+        if (prompt, harness) != ("production", "mcp"):
+            from .variants import overrides_for
+
+            overrides = overrides_for(prompt, harness, task.mode, ws.user, ui.get("active_file_id"))
         conversation_id: Optional[str] = None
         for turn in task.turns:
             provider.calls = 0
@@ -152,7 +160,8 @@ def run_task(task, model: str, repeat: int, make_provider: Callable[[str], Any],
                     _faults.pop(ws.user.id, None)
             t0 = time.monotonic()
             events: List[Dict[str, Any]] = []
-            for ev in run_turn(user=ws.user, conversation_id=conversation_id, mode=task.mode, text=turn.prompt, ui_context=ui, provider=provider):
+            for ev in run_turn(user=ws.user, conversation_id=conversation_id, mode=task.mode, text=turn.prompt, ui_context=ui,
+                               provider=provider, overrides=overrides):
                 events.append(ev)
                 if ev["type"] == "conversation":
                     conversation_id = ev["conversation_id"]
@@ -167,6 +176,7 @@ def run_task(task, model: str, repeat: int, make_provider: Callable[[str], Any],
                 b.get("content") or "" for m in (conv.messages if conv else []) for b in m["content"] if b.get("type") == "tool_result"
             )
             rec["transcript_valid"] = _transcript_valid(conv.messages if conv else [])
+            rec["prompt"] = turn.prompt  # the judge needs the question
             rec["score"] = score_turn(rec, turn.checks, truth, defaults=turn.defaults)
             if turn.decide and rec["pending"]:
                 rec["decisions"] = []
@@ -201,6 +211,11 @@ def run_task(task, model: str, repeat: int, make_provider: Callable[[str], Any],
     return result
 
 
+def config_label(model: str, prompt: str, harness: str) -> str:
+    """One configuration of the agent; the production setup is labelled by the model alone."""
+    return model if (prompt, harness) == ("production", "mcp") else f"{model} | {prompt} | {harness}"
+
+
 def _transcript_valid(messages: List[Dict[str, Any]]) -> bool:
     """Every tool_use is answered by a tool_result in the next message."""
     for i, msg in enumerate(messages):
@@ -227,6 +242,7 @@ def run(
     out_dir: Path,
     sandbox: Optional[Path] = None,
     log: Callable[[str], None] = print,
+    configs: Optional[List[tuple]] = None,
 ) -> List[Dict[str, Any]]:
     sandbox = sandbox or Path(tempfile.mkdtemp(prefix="assistant-eval-"))
     django_env.setup(sandbox)
@@ -237,18 +253,23 @@ def run(
     _install_fault_hook()
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    jobs = [(t, m, r) for m in models for r in range(1, repeat + 1) for t in tasks]
+    configs = configs or [(m, "production", "mcp") for m in models]
+    jobs = [(t, cfg, r) for cfg in configs for r in range(1, repeat + 1) for t in tasks]
     spent = 0.0
     lock = threading.Lock()
     results: List[Dict[str, Any]] = []
     stream = (out_dir / "results.jsonl").open("w", encoding="utf-8")
 
-    def job(task, model, rep):
+    def job(task, cfg, rep):
         nonlocal spent
+        model, prompt, harness = cfg
+        from . import judge as _judge
+
         with lock:
-            if spent >= budget_usd:
-                return {"task": task.id, "category": task.category, "model": model, "repeat": rep, "skipped": "budget", "passed": False, "turns": [], "cost_usd": 0}
-        res = run_task(task, model, rep, make_provider, truth)
+            if spent + (_judge.JUDGE.cost_usd if _judge.JUDGE else 0.0) >= budget_usd:
+                return {"task": task.id, "category": task.category, "model": model, "prompt": prompt, "harness": harness,
+                        "config": config_label(*cfg), "repeat": rep, "skipped": "budget", "passed": False, "turns": [], "cost_usd": 0}
+        res = run_task(task, model, rep, make_provider, truth, prompt=prompt, harness=harness)
         with lock:
             spent += res["cost_usd"]
         return res
@@ -261,7 +282,7 @@ def run(
             stream.write(json.dumps(res, default=str) + "\n")
             stream.flush()
             mark = "SKIP" if res.get("skipped") else ("PASS" if res["passed"] else "FAIL")
-            log(f"[{i}/{len(jobs)}] {mark} {res['model']} {res['task']} r{res['repeat']} ${res['cost_usd']:.4f} (spent ${spent:.2f})")
+            log(f"[{i}/{len(jobs)}] {mark} {res['config']} {res['task']} r{res['repeat']} ${res['cost_usd']:.4f} (spent ${spent:.2f})")
     stream.close()
 
     from .report import write_report
@@ -281,6 +302,13 @@ def _parse_args(argv=None):
     ap.add_argument("--effort", default=None, help="Claude effort override: low|medium|high|xhigh|max")
     ap.add_argument("--key-env", default="ANTHROPIC_API_KEY", help="environment variable holding the API key")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--suite", default="regression", choices=["regression", "paper"],
+                    help="regression: the 46-task suite; paper: realistic tasks on public OCEL logs (PAPER_EVAL.md)")
+    ap.add_argument("--prompts", default="production", help="comma-separated prompt strategies: zero_shot,domain,one_shot,few_shot,production")
+    ap.add_argument("--harnesses", default="mcp", help="comma-separated harnesses: mcp,sql,context")
+    ap.add_argument("--judge-model", default=None, help="LLM judge for Judged checks (skipped when unset); use another model family")
+    ap.add_argument("--judge-provider", default="anthropic")
+    ap.add_argument("--judge-key-env", default="ANTHROPIC_API_KEY")
     return ap.parse_args(argv)
 
 
@@ -289,11 +317,28 @@ def main(argv=None) -> int:
     key = os.environ.get(args.key_env, "")
     if not key:
         raise SystemExit(f"Set {args.key_env} to the API key (it is never written to disk).")
-    from .tasks import select
+    if args.suite == "paper":
+        from .paper_tasks import select
+    else:
+        from .tasks import select
 
     tasks = select(args.tasks)
     if not tasks:
         raise SystemExit("No tasks match --tasks.")
+    from .variants import HARNESSES, PROMPTS
+
+    prompts = [p.strip() for p in args.prompts.split(",") if p.strip()]
+    harnesses = [h.strip() for h in args.harnesses.split(",") if h.strip()]
+    bad = [p for p in prompts if p not in PROMPTS] + [h for h in harnesses if h not in HARNESSES]
+    if bad:
+        raise SystemExit(f"Unknown prompt/harness: {bad}")
+    if args.judge_model:
+        judge_key = os.environ.get(args.judge_key_env, "")
+        if not judge_key:
+            raise SystemExit(f"Set {args.judge_key_env} for the judge.")
+        from . import judge
+
+        judge.JUDGE = judge.Judge(args.judge_provider, args.judge_model, judge_key, price=PRICES.get(args.judge_model, FALLBACK_PRICE))
 
     def make_provider(model: str):
         from assistant.providers import get_provider
@@ -306,10 +351,15 @@ def main(argv=None) -> int:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else RESULTS_DIR / stamp
     models = [m.strip() for m in args.models.split(",") if m.strip()]
-    print(f"{len(tasks)} tasks x {len(models)} model(s) x {args.repeat} repeat(s); budget ${args.budget_usd}; results -> {out}")
+    configs = [(m, p, h) for m in models for p in prompts for h in harnesses]
+    print(f"{len(tasks)} tasks x {len(configs)} configuration(s) x {args.repeat} repeat(s); budget ${args.budget_usd}; results -> {out}")
     results = run(tasks=tasks, models=models, repeat=args.repeat, make_provider=make_provider,
-                  budget_usd=args.budget_usd, concurrency=args.concurrency, out_dir=out)
+                  budget_usd=args.budget_usd, concurrency=args.concurrency, out_dir=out, configs=configs)
     passed = sum(1 for r in results if r["passed"])
+    from . import judge
+
+    if judge.JUDGE:
+        print(f"Judge: {judge.JUDGE.calls} calls, ${judge.JUDGE.cost_usd:.2f}")
     print(f"\n{passed}/{len(results)} passed. Report: {out / 'summary.md'}")
     return 0
 

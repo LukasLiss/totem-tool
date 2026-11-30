@@ -37,7 +37,8 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Any, Dict, Iterator, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, FrozenSet, Iterator, List, Optional
 
 from mcp_server.server import TOOLS_BY_NAME, ToolContext, ToolError, ToolKind, call_tool, get_tools, validate_arguments
 
@@ -150,10 +151,20 @@ class _Cancelled(Exception):
     """The user pressed Stop; the turn ends at the next event or tool."""
 
 
+@dataclass(frozen=True)
+class TurnOverrides:
+    """Experiment hooks for the evaluation (never set by the app): replace the system
+    prompt and/or offer only some tools, to compare prompt strategies and harnesses."""
+
+    system_prompt: Optional[str] = None
+    tool_names: Optional[FrozenSet[str]] = None  # None = every tool of the mode
+
+
 class Turn:
     """State of one user turn; ``run`` is a generator of UI events."""
 
-    def __init__(self, *, user, conversation: conv_store.Conversation, provider: Provider, ui_context: Dict[str, Any]):
+    def __init__(self, *, user, conversation: conv_store.Conversation, provider: Provider, ui_context: Dict[str, Any],
+                 overrides: Optional[TurnOverrides] = None):
         self.user = user
         self.conv = conversation
         self.provider = provider
@@ -165,8 +176,10 @@ class Turn:
             dashboard_id=ui_context.get("dashboard_id"),
         )
         self.tools = get_tools(conversation.mode)
+        if overrides and overrides.tool_names is not None:
+            self.tools = [t for t in self.tools if t.name in overrides.tool_names]
         self.tool_names = {t.name for t in self.tools}
-        self.system = build_system_prompt(conversation.mode)
+        self.system = (overrides.system_prompt if overrides and overrides.system_prompt else None) or build_system_prompt(conversation.mode)
         self.usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
         self.trace: Dict[str, Any] = {
             "conversation_id": conversation.id,
@@ -400,7 +413,8 @@ class Turn:
         yield {"type": "done", "usage": self.usage, "conversation_id": self.conv.id}
 
 
-def run_turn(*, user, conversation_id: Optional[str], mode: str, text: str, ui_context: Dict[str, Any], provider: Provider) -> Iterator[Dict[str, Any]]:
+def run_turn(*, user, conversation_id: Optional[str], mode: str, text: str, ui_context: Dict[str, Any], provider: Provider,
+             overrides: Optional[TurnOverrides] = None) -> Iterator[Dict[str, Any]]:
     """Run one user turn with conversation locking and persistence."""
     conv = conv_store.load_or_create(user.id, conversation_id, mode)
     # Wait briefly: a turn the user just stopped releases the lock within moments.
@@ -410,7 +424,7 @@ def run_turn(*, user, conversation_id: Optional[str], mode: str, text: str, ui_c
         return
     conv_store.clear_cancel(user.id, conv.id)  # a stale Stop must not end this new turn
     try:
-        yield from Turn(user=user, conversation=conv, provider=provider, ui_context=ui_context).run(text)
+        yield from Turn(user=user, conversation=conv, provider=provider, ui_context=ui_context, overrides=overrides).run(text)
     finally:
         conv_store.save(conv)
         conv_store.clear_cancel(user.id, conv.id)

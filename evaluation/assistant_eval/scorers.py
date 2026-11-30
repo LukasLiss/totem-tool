@@ -47,6 +47,9 @@ def _resolve(value: Value, truth: Any) -> float:
 class Check:
     # Keyword-only so subclasses can take their own fields positionally: Number(value, tol).
     label: str = field(default="", kw_only=True)
+    # False: recorded as a metric (e.g. a strict variant, or the LLM judge next to a
+    # deterministic check, for validating the judge) without deciding pass/fail.
+    gating: bool = field(default=True, kw_only=True)
 
     def run(self, turn: Dict[str, Any], truth: Any) -> Result:  # pragma: no cover - interface
         raise NotImplementedError
@@ -299,9 +302,12 @@ def score_turn(turn: Dict[str, Any], checks: Iterable[Check], truth: Any, defaul
             ok, detail = check.run(turn, truth)
         except Exception as exc:  # a broken check must not hide the rest
             ok, detail = False, f"check crashed: {type(exc).__name__}: {exc}"
-        results.append({"check": check.name(), "passed": bool(ok), "detail": detail})
+        entry = {"check": check.name(), "passed": bool(ok), "detail": detail, "gating": check.gating}
+        if ok is None:  # e.g. the LLM judge when no judge model is configured
+            entry.update(passed=None, skipped=True)
+        results.append(entry)
     return {
-        "passed": all(r["passed"] for r in results),
+        "passed": all(r["passed"] for r in results if r["gating"] and not r.get("skipped")),
         "checks": results,
         "grounded_ratio": grounded_ratio(turn["text"], turn.get("tool_text", "")),
     }
