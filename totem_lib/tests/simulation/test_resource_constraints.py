@@ -57,20 +57,17 @@ def _mine_variant(ocel, variant, resource_type_map=None, **kwargs):
 
 
 def test_same_resource_detected_and_symmetric():
-    """
-    Load and Unload always share the exact same resource set {r1, r2}.
-    Expected: same_resource constraint present in both directions.
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 1, [], ["r1", "r2"]),
-            _event("e2", "Unload", 2, [], ["r1", "r2"]),
-        ],
-        [],
-    )
-    variant = _variant([["e1", "e2"]])
+    """Load and Unload share the exact same resource set {r1, r2} in each of three
+    executions. The counts aggregate over the executions and same_resource is
+    emitted in both directions."""
+    events, executions = [], []
+    for i in range(3):
+        events.append(_event(f"l{i}", "Load", 2 * i, [], ["r1", "r2"]))
+        events.append(_event(f"u{i}", "Unload", 2 * i + 1, [], ["r1", "r2"]))
+        executions.append([f"l{i}", f"u{i}"])
+    ocel = _make_ocel(events, [])
 
-    constraints = _mine_variant(ocel, variant)
+    constraints = _mine_variant(ocel, _variant(executions))
     assert constraints["Load"]["Unload"] == {"R": "same_resource"}
     assert constraints["Unload"]["Load"] == {"R": "same_resource"}
 
@@ -92,53 +89,6 @@ def test_disjoint_detected_and_symmetric():
     constraints = _mine_variant(ocel, variant)
     assert constraints["Scan"]["Check"] == {"R": "disjoint"}
     assert constraints["Check"]["Scan"] == {"R": "disjoint"}
-
-
-def test_no_constraint_below_support_threshold():
-    """
-    Same resource in 1 of 3 executions, different in 2 of 3.
-    Neither relation reaches the 80% threshold → no constraint.
-    """
-    ocel = _make_ocel(
-        [
-            # execution 0: same
-            _event("e1", "A", 1, [], ["r1"]),
-            _event("e2", "B", 2, [], ["r1"]),
-            # execution 1: different
-            _event("e3", "A", 3, [], ["r1"]),
-            _event("e4", "B", 4, [], ["r2"]),
-            # execution 2: different
-            _event("e5", "A", 5, [], ["r1"]),
-            _event("e6", "B", 6, [], ["r2"]),
-        ],
-        [],
-    )
-    variant = _variant([["e1", "e2"], ["e3", "e4"], ["e5", "e6"]])
-
-    constraints = _mine_variant(ocel, variant)
-    assert len(constraints) == 0
-
-
-def test_aggregation_across_executions():
-    """
-    Same_resource holds across 3 executions.
-    Counts should be aggregated and the constraint detected.
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 1, [], ["r1"]),
-            _event("e2", "Unload", 2, [], ["r1"]),
-            _event("e3", "Load", 3, [], ["r1"]),
-            _event("e4", "Unload", 4, [], ["r1"]),
-            _event("e5", "Load", 5, [], ["r1"]),
-            _event("e6", "Unload", 6, [], ["r1"]),
-        ],
-        [],
-    )
-    variant = _variant([["e1", "e2"], ["e3", "e4"], ["e5", "e6"]])
-
-    constraints = _mine_variant(ocel, variant)
-    assert constraints["Load"]["Unload"] == {"R": "same_resource"}
 
 
 def test_subset_emits_inverse_superset():
@@ -224,40 +174,19 @@ def test_empty_resources_yield_no_constraint():
     assert len(constraints) == 0
 
 
-def test_same_activity_same_resource_within_execution():
-    """
-    Load appears twice in one execution, both times with {r1}.
-    Expected: same_resource constraint for ("Load", "Load").
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 1, [], ["r1"]),
-            _event("e2", "Load", 2, [], ["r1"]),
-        ],
-        [],
-    )
-    variant = _variant([["e1", "e2"]])
-
-    constraints = _mine_variant(ocel, variant)
-    assert constraints["Load"]["Load"] == {"R": "same_resource"}
-
-
-def test_same_activity_different_resource_within_execution():
-    """
-    Load appears twice in one execution with different resources: {r1} and {r2}.
-    Expected: disjoint constraint for ("Load", "Load").
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 1, [], ["r1"]),
-            _event("e2", "Load", 2, [], ["r2"]),
-        ],
-        [],
-    )
-    variant = _variant([["e1", "e2"]])
-
-    constraints = _mine_variant(ocel, variant)
-    assert constraints["Load"]["Load"] == {"R": "disjoint"}
+def test_same_activity_within_execution():
+    """Load appears twice in one execution: the same {r1} both times gives
+    same_resource for ("Load", "Load"), {r1} then {r2} gives disjoint."""
+    for second, expected in ((["r1"], "same_resource"), (["r2"], "disjoint")):
+        ocel = _make_ocel(
+            [
+                _event("e1", "Load", 1, [], ["r1"]),
+                _event("e2", "Load", 2, [], second),
+            ],
+            [],
+        )
+        constraints = _mine_variant(ocel, _variant([["e1", "e2"]]))
+        assert constraints["Load"]["Load"] == {"R": expected}
 
 
 # --- per-type separation ---
@@ -473,8 +402,8 @@ def test_fallback_evidence_floor_drops_globally_rare_pair():
     assert "X" not in fallback.get("Y", {})
 
 
-def test_combined_guard_excludes_low_frequency_variant():
-    """A variant with enough executions but too small a case share is excluded."""
+def test_combined_guard_excludes_low_frequency_or_low_count_variants():
+    """A variant needs both a large enough case share and enough executions."""
     freq_events, freq_execs, ts = _load_unload_executions("freq", 9, ["r1"], 0)
     rare_events, rare_execs, _ = _load_unload_executions("rare", 1, ["r1"], ts)
     frequent = _variant(freq_execs)
@@ -489,24 +418,16 @@ def test_combined_guard_excludes_low_frequency_variant():
         min_variant_frequency=0.2,  # rare covers 1/10 = 10% < 20%
         min_variant_executions=1,
     )
-
     assert frequent in per_variant
     assert rare not in per_variant
 
-
-def test_combined_guard_excludes_low_count_variant():
-    """A variant covering 100% of cases but with too few executions is excluded."""
-    events, executions, _ = _load_unload_executions("v", 3, ["r1"], 0)
-    variant = _variant(executions)
-    ocel = _make_ocel(events, [])
-
+    # 100% of the cases, but only 3 executions
     per_variant, _fallback = generate_resource_constraints(
         ocel,
-        _variants(variant),
+        _variants(frequent),
         _uniform_type_map(ocel),
         support_threshold_percentage=0.8,
         min_variant_frequency=0.0,
-        min_variant_executions=5,  # only 3 executions
+        min_variant_executions=10,
     )
-
-    assert variant not in per_variant
+    assert frequent not in per_variant

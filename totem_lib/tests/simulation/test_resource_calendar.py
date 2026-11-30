@@ -469,108 +469,90 @@ def test_shift_patterns_fall_back_to_the_pooled_calendar():
 
 
 def test_pooled_calendar_is_withheld_without_evidence():
-    """A log too short to judge any slot yields no calendar at all. An all-zero
-    calendar would read as permanently unavailable rather than as unknown."""
+    """A log too short to judge any slot, an unobserved type or an empty log
+    yield no calendar at all. An all-zero calendar would read as permanently
+    unavailable rather than as unknown."""
     ocel = _thin_pool(n_resources=2, weeks=1)
     assert pooled_type_calendars(ocel, ["Worker"]) == {}
-
     _, patterns = discover_shift_patterns(ocel, ["Worker"])
     assert patterns["Worker"] == []
 
-
-def test_pooled_calendar_skips_unobserved_types():
     ocel = _thin_pool(n_resources=4, weeks=8)
     assert "Crane" not in pooled_type_calendars(ocel, ["Worker", "Crane"])
     assert pooled_type_calendars(_make_ocel([], []), ["Worker"]) == {}
 
 
 # --- available_seconds_between: working-time content of a span ---
-def test_available_seconds_empty_calendar_is_wallclock():
+def test_available_seconds_without_calendar_or_span():
+    """Without a calendar a span is wall-clock; an empty or reversed span is 0."""
     assert available_seconds_between(None, 0, 3600) == 3600.0
     assert available_seconds_between({}, 100, 700) == 600.0
-
-
-def test_available_seconds_zero_or_negative_span():
     cal = _workday_calendar()
-    assert (
-        available_seconds_between(cal, _ts(weekday=0, hour=9), _ts(weekday=0, hour=9))
-        == 0.0
-    )
-    assert (
-        available_seconds_between(cal, _ts(weekday=0, hour=10), _ts(weekday=0, hour=9))
-        == 0.0
-    )
+    monday_9, monday_10 = _ts(weekday=0, hour=9), _ts(weekday=0, hour=10)
+    assert available_seconds_between(cal, monday_9, monday_9) == 0.0
+    assert available_seconds_between(cal, monday_10, monday_9) == 0.0
 
 
-def test_available_seconds_full_within_working_hours():
+def test_available_seconds_counts_only_working_time():
+    """Inside the window everything counts; overnight and over the weekend only
+    the working hours do, and a fractional slot counts with its probability."""
     cal = _workday_calendar()
     # Monday 09:00 -> 12:00, all inside the working window.
-    got = available_seconds_between(
-        cal, _ts(weekday=0, hour=9), _ts(weekday=0, hour=12)
+    assert (
+        available_seconds_between(cal, _ts(weekday=0, hour=9), _ts(weekday=0, hour=12))
+        == 3 * 3600
     )
-    assert got == 3 * 3600
-
-
-def test_available_seconds_spans_offhours_overnight():
-    cal = _workday_calendar()
     # Monday 17:00 -> Tuesday 09:00: only Mon 17-18 and Tue 08-09 count.
-    got = available_seconds_between(
-        cal, _ts(weekday=0, hour=17), _ts(weekday=1, hour=9)
+    assert (
+        available_seconds_between(cal, _ts(weekday=0, hour=17), _ts(weekday=1, hour=9))
+        == 2 * 3600
     )
-    assert got == 2 * 3600
-
-
-def test_available_seconds_spans_weekend():
-    cal = _workday_calendar()
     # Friday 16:00 -> Monday 09:00: Fri 16-18 (2h) + Mon 08-09 (1h) = 3h.
-    got = available_seconds_between(
-        cal, _ts(weekday=4, hour=16), _ts(week=1, weekday=0, hour=9)
+    assert (
+        available_seconds_between(
+            cal, _ts(weekday=4, hour=16), _ts(week=1, weekday=0, hour=9)
+        )
+        == 3 * 3600
     )
-    assert got == 3 * 3600
-
-
-def test_available_seconds_fractional_probability():
-    cal = {day: [0.0] * 24 for day in WEEKDAYS}
-    cal["Monday"][10] = 0.5
-    got = available_seconds_between(
-        cal, _ts(weekday=0, hour=10), _ts(weekday=0, hour=11)
+    half = {day: [0.0] * 24 for day in WEEKDAYS}
+    half["Monday"][10] = 0.5
+    assert (
+        available_seconds_between(
+            half, _ts(weekday=0, hour=10), _ts(weekday=0, hour=11)
+        )
+        == 0.5 * 3600
     )
-    assert got == 0.5 * 3600
 
 
 # --- wall_clock_end_for_available: inverse of available_seconds_between ---
-def test_wall_clock_end_empty_calendar_is_wallclock():
+def test_wall_clock_end_without_calendar_or_work():
+    """Without a calendar the work is added as wall-clock; no work ends at start."""
     assert wall_clock_end_for_available(None, 0, 3600) == 3600
     assert wall_clock_end_for_available({}, 100, 600) == 700
-
-
-def test_wall_clock_end_zero_or_negative_work_returns_start():
     cal = _workday_calendar()
     start = _ts(weekday=0, hour=9)
     assert wall_clock_end_for_available(cal, start, 0) == start
     assert wall_clock_end_for_available(cal, start, -50) == start
 
 
-def test_wall_clock_end_within_working_hours():
+def test_wall_clock_end_skips_off_hours():
+    """Work inside the window ends after its duration; overnight the closed hours
+    are skipped, and a fractional slot accrues work at its probability."""
     cal = _workday_calendar()
-    # Monday 09:00 + 2h available, all inside the working window -> Monday 11:00.
-    got = wall_clock_end_for_available(cal, _ts(weekday=0, hour=9), 2 * 3600)
-    assert got == _ts(weekday=0, hour=11)
-
-
-def test_wall_clock_end_spans_offhours_overnight():
-    cal = _workday_calendar()
-    # Monday 17:00 + 2h available: Mon 17-18 (1h), then skip to Tue 08-09 (1h).
-    got = wall_clock_end_for_available(cal, _ts(weekday=0, hour=17), 2 * 3600)
-    assert got == _ts(weekday=1, hour=9)
-
-
-def test_wall_clock_end_fractional_probability():
-    cal = {day: [0.0] * 24 for day in WEEKDAYS}
-    cal["Monday"][10] = 0.5
+    # Monday 09:00 + 2h -> Monday 11:00.
+    assert wall_clock_end_for_available(cal, _ts(weekday=0, hour=9), 2 * 3600) == _ts(
+        weekday=0, hour=11
+    )
+    # Monday 17:00 + 2h: Mon 17-18 (1h), then skip to Tue 08-09 (1h).
+    assert wall_clock_end_for_available(cal, _ts(weekday=0, hour=17), 2 * 3600) == _ts(
+        weekday=1, hour=9
+    )
     # 0.5h of available time accrues at rate 0.5 -> a full wall-clock hour.
-    got = wall_clock_end_for_available(cal, _ts(weekday=0, hour=10), 0.5 * 3600)
-    assert got == _ts(weekday=0, hour=11)
+    half = {day: [0.0] * 24 for day in WEEKDAYS}
+    half["Monday"][10] = 0.5
+    assert wall_clock_end_for_available(
+        half, _ts(weekday=0, hour=10), 0.5 * 3600
+    ) == _ts(weekday=0, hour=11)
 
 
 def test_wall_clock_end_roundtrips_available_seconds_between():
@@ -594,15 +576,10 @@ def test_calendar_distance_identical_disjoint_offset():
 
 
 # --- smoothed_calendar_distance: temporal neighbourhood ---
-def test_smoothed_distance_without_smoothing_matches_the_raw_distance():
-    a = _flat(_slots_calendar({"Monday": [7]}))
-    b = _flat(_slots_calendar({"Monday": [8]}))
-    assert calendar_distance(a, b) == 1.0
-    assert smoothed_calendar_distance(a, b, smoothing_hours=0.0) == 1.0
-
-
 def test_smoothed_distance_grows_with_the_temporal_gap():
-    """One hour away is nearer than two, and another weekday stays disjoint.
+    """One hour away is nearer than two, another weekday stays disjoint, and
+    Sunday 23:00 neighbours Monday 00:00 across the week boundary. Without
+    smoothing the distance is the raw slot-wise one.
 
     The default threshold 0.5 separates the neighbouring hour from the rest.
     """
@@ -613,21 +590,17 @@ def test_smoothed_distance_grows_with_the_temporal_gap():
 
     d_next = smoothed_calendar_distance(ref, next_hour)
     d_two = smoothed_calendar_distance(ref, two_hours)
-    assert d_next < d_two
     assert d_next < 0.5 < d_two
     assert smoothed_calendar_distance(ref, other_day) == 1.0
 
-
-def test_smoothed_distance_wraps_around_the_week():
-    """Sunday 23:00 and Monday 00:00 are neighbouring hours, not a week apart."""
-    sunday_late = _flat(_slots_calendar({"Sunday": [23]}))
-    monday_early = _flat(_slots_calendar({"Monday": [0]}))
-    within_day = smoothed_calendar_distance(
-        _flat(_slots_calendar({"Monday": [7]})),
-        _flat(_slots_calendar({"Monday": [8]})),
+    across = smoothed_calendar_distance(
+        _flat(_slots_calendar({"Sunday": [23]})),
+        _flat(_slots_calendar({"Monday": [0]})),
     )
-    across = smoothed_calendar_distance(sunday_late, monday_early)
-    assert abs(across - within_day) < 1e-12
+    assert abs(across - d_next) < 1e-12
+
+    assert calendar_distance(ref, next_hour) == 1.0
+    assert smoothed_calendar_distance(ref, next_hour, smoothing_hours=0.0) == 1.0
 
 
 def test_smoothed_distance_keeps_distinct_shifts_and_levels_apart():
@@ -681,7 +654,8 @@ def test_cluster_two_disjoint_shifts_give_two_patterns():
 
 def test_cluster_offset_shifts_merge_with_fuzzy_edges():
     """08–12 and 09–13 are distance 0.4 < 0.5 -> one pattern whose mean is 0.5
-    at the edge hours and whose spread is non-zero only there."""
+    at the edge hours and whose spread is non-zero only there. A threshold of 0
+    keeps them apart."""
     cals = {"r1": _shift_calendar(8, 12), "r2": _shift_calendar(9, 13)}
     patterns = cluster_shift_patterns(cals, distance_threshold=0.5)
 
@@ -694,29 +668,22 @@ def test_cluster_offset_shifts_merge_with_fuzzy_edges():
     assert p.spread["Monday"][8] == 0.5
     assert p.spread["Monday"][10] == 0.0
 
-
-def test_cluster_threshold_zero_keeps_offset_shifts_apart():
-    cals = {"r1": _shift_calendar(8, 12), "r2": _shift_calendar(9, 13)}
     assert len(cluster_shift_patterns(cals, distance_threshold=0.0)) == 2
 
 
-def test_cluster_merges_neighbouring_hours_only_with_smoothing():
+def test_cluster_neighbouring_hours_merge_without_blurring_the_pattern():
+    """Only the smoothing groups Monday 07:00 with 08:00. The blur decides who
+    groups; the pattern itself is the raw slot-wise mean, so no presence leaks
+    into the hours around the observed ones."""
     cals = {
         "r1": _slots_calendar({"Monday": [7]}),
         "r2": _slots_calendar({"Monday": [8]}),
     }
-    assert len(cluster_shift_patterns(cals)) == 1
     assert len(cluster_shift_patterns(cals, smoothing_hours=0.0)) == 2
 
-
-def test_cluster_pattern_summary_is_free_of_the_blur():
-    """The blur decides who groups; the pattern itself is the raw slot-wise mean,
-    so no presence leaks into the hours around the observed ones."""
-    cals = {
-        "r1": _slots_calendar({"Monday": [7]}),
-        "r2": _slots_calendar({"Monday": [8]}),
-    }
-    p = cluster_shift_patterns(cals)[0]
+    patterns = cluster_shift_patterns(cals)
+    assert len(patterns) == 1
+    p = patterns[0]
     assert p.probability["Monday"][7] == 0.5
     assert p.probability["Monday"][8] == 0.5
     assert p.probability["Monday"][6] == 0.0

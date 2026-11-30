@@ -142,20 +142,26 @@ def test_resource_distribution_ignores_unmapped_resource_ids():
 
 
 def test_delay_is_gap_to_predecessor_and_start_event_is_skipped():
-    """A single object threads A -> B -> C. Each non-start event's delay is the
-    gap to its predecessor; the start event A (no predecessor) contributes nothing.
-    """
+    """Each object threads A -> B (-> C). Each non-start event's delay is the gap
+    to its predecessor, a shared timestamp gives zero, never a negative delay,
+    and the delays of all instances are pooled per activity. Start events (no
+    predecessor) contribute nothing."""
     events = [
         _event("e1", "A", 0, ["o1"]),
         _event("e2", "B", 100, ["o1"]),
         _event("e3", "C", 300, ["o1"]),
+        _event("e4", "A", 1000, ["o2"]),
+        _event("e5", "B", 1500, ["o2"]),
+        _event("e6", "A", 2000, ["o3"]),
+        _event("e7", "B", 2000, ["o3"]),
     ]
-    objects = [_object("o1", "Order")]
+    objects = [_object(o, "Order") for o in ("o1", "o2", "o3")]
 
     delays = activity_delay_distribution(make_ocel(events, objects))
 
-    assert delays == {"B": [100], "C": [200]}
-    assert "A" not in delays  # start events have no enabling predecessor
+    assert sorted(delays["B"]) == [0, 100, 500]
+    assert delays["C"] == [200]
+    assert "A" not in delays
 
 
 def test_enabling_time_is_the_latest_predecessor():
@@ -174,39 +180,6 @@ def test_enabling_time_is_the_latest_predecessor():
     assert delays == {"C": [300]}  # 500 - max(0, 200)
 
 
-def test_simultaneous_events_yield_zero_delay():
-    """An event sharing its predecessor's timestamp has a zero (never negative)
-    delay.
-    """
-    events = [
-        _event("e1", "A", 100, ["o1"]),
-        _event("e2", "B", 100, ["o1"]),
-    ]
-    objects = [_object("o1", "Order")]
-
-    delays = activity_delay_distribution(make_ocel(events, objects))
-
-    assert delays == {"B": [0]}
-
-
-def test_samples_are_pooled_per_activity_across_instances():
-    """Two independent object instances each fire B; both delays land in the same
-    per-activity pool.
-    """
-    events = [
-        _event("e1", "A", 0, ["o1"]),
-        _event("e2", "B", 100, ["o1"]),
-        _event("e3", "A", 1000, ["o2"]),
-        _event("e4", "B", 1500, ["o2"]),
-    ]
-    objects = [_object("o1", "Order"), _object("o2", "Order")]
-
-    delays = activity_delay_distribution(make_ocel(events, objects))
-
-    assert sorted(delays["B"]) == [100, 500]
-    assert "A" not in delays
-
-
 # --- activity_delay_distribution in working time ---
 
 
@@ -221,29 +194,16 @@ def _day_shift(start=8, end=17):
 
 def test_delay_in_working_window_leaves_out_the_night():
     """Enabled Monday 16:30, done Tuesday 08:30 under an 08-17 window: half an
-    hour before closing plus half an hour after opening, not 16 hours."""
+    hour before closing plus half an hour after opening, not 16 hours. Only
+    activities with a window are measured in working time."""
     events = [
         _event("e1", "A", _ts(2024, 1, 1, 16, 30), ["o1"]),
         _event("e2", "B", _ts(2024, 1, 2, 8, 30), ["o1"]),
     ]
     ocel = make_ocel(events, [_object("o1", "Order")])
 
-    delays = activity_delay_distribution(ocel, {"B": _day_shift()})
-
-    assert delays == {"B": [3600]}
-
-
-def test_delay_without_window_stays_wall_clock():
-    """Only activities with a window are measured in working time."""
-    events = [
-        _event("e1", "A", _ts(2024, 1, 1, 16, 30), ["o1"]),
-        _event("e2", "B", _ts(2024, 1, 2, 8, 30), ["o1"]),
-    ]
-    ocel = make_ocel(events, [_object("o1", "Order")])
-
-    delays = activity_delay_distribution(ocel, {"A": _day_shift()})
-
-    assert delays == {"B": [16 * 3600]}
+    assert activity_delay_distribution(ocel, {"B": _day_shift()}) == {"B": [3600]}
+    assert activity_delay_distribution(ocel, {"A": _day_shift()}) == {"B": [16 * 3600]}
 
 
 # --- usual_resource_types ---

@@ -29,166 +29,79 @@ def _workday_calendar() -> dict:
     return cal
 
 
-def test_basic_cooldown_single_resource():
-    """
-    r1 (type Worker) appears at Load (t=0) then at Unload (t=100).
-    Expected: cooldown of 100 seconds attributed to activity "Load".
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 0, ["r1"]),
-            _event("e2", "Unload", 100, ["r1"]),
-        ],
-        [_object("r1", "Worker")],
-    )
-    result = resource_cooldown_distribution(ocel, ["Worker"], ["Load", "Unload"])
-
-    assert "Load" in result
-    assert "Unload" not in result
-    assert "Worker" in result["Load"]
-    assert result["Load"]["Worker"]["min_duration_s"] == 100
-    assert result["Load"]["Worker"]["max_duration_s"] == 100
-    assert result["Load"]["Worker"]["sample_count"] == 1
-
-
-def test_untracked_activity_closes_interval():
-    """
-    r1 appears at Load (t=0), Drive (t=50, not tracked), Unload (t=100).
-    Drive closes the Load interval (duration=50) but does not open a new one.
-    Unload then opens a new interval that is never closed.
-    Expected: Load cooldown = 50s, no entry for Unload (only one open, unclosed interval).
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 0, ["r1"]),
-            _event("e2", "Drive", 50, ["r1"]),
-            _event("e3", "Unload", 100, ["r1"]),
-        ],
-        [_object("r1", "Worker")],
-    )
-    result = resource_cooldown_distribution(ocel, ["Worker"], ["Load", "Unload"])
-
-    assert result["Load"]["Worker"]["min_duration_s"] == 50
-    assert result["Load"]["Worker"]["max_duration_s"] == 50
-    assert "Unload" not in result
-
-
-def test_untracked_object_type_skipped():
-    """
-    r1 is type Forklift (tracked), r2 is type Truck (not in objects_to_analyze).
-    r2 must not appear in the result at all.
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 0, ["r1", "r2"]),
-            _event("e2", "Unload", 100, ["r1", "r2"]),
-        ],
-        [_object("r1", "Forklift"), _object("r2", "Truck")],
-    )
-    result = resource_cooldown_distribution(ocel, ["Forklift"], ["Load", "Unload"])
-
-    assert "Truck" not in result.get("Load", {})
-
-
-def test_events_out_of_order_sorted_correctly():
-    """
-    Events are stored in reverse order in the OCEL.
-    The algorithm must sort by timestamp first so durations are correct.
-    """
+def test_cooldown_is_the_gap_to_the_resources_next_event():
+    """Events are read in timestamp order, whatever their order in the log. A
+    resource's gap is attributed to the activity it left; the same timestamp
+    yields a zero cooldown and a resource seen only once yields none."""
     ocel = _make_ocel(
         [
             _event("e2", "Unload", 200, ["r1"]),
             _event("e1", "Load", 100, ["r1"]),
+            _event("e3", "Load", 500, ["r2"]),
+            _event("e4", "Unload", 500, ["r2"]),
         ],
-        [_object("r1", "Forklift")],
+        [_object("r1", "Worker"), _object("r2", "Worker")],
     )
-    result = resource_cooldown_distribution(ocel, ["Forklift"], ["Load", "Unload"])
+    result = resource_cooldown_distribution(ocel, ["Worker"], ["Load", "Unload"])
 
-    assert result["Load"]["Forklift"]["min_duration_s"] == 100
-    assert result["Load"]["Forklift"]["max_duration_s"] == 100
+    assert "Unload" not in result
+    stats = result["Load"]["Worker"]
+    assert sorted(stats["samples"]) == [0.0, 100.0]
+    assert stats["sample_count"] == 2
+    assert stats["min_duration_s"] == 0
+    assert stats["max_duration_s"] == 100
 
-
-def test_resource_appears_only_once_not_in_result():
-    """
-    r1 appears in only one event — no closed interval.
-    Expected: no entry for r1's type in the result.
-    """
-    ocel = _make_ocel(
-        [_event("e1", "Load", 0, ["r1"])],
-        [_object("r1", "Forklift")],
-    )
-    result = resource_cooldown_distribution(ocel, ["Forklift"], ["Load"])
-
-    assert result.get("Load", {}).get("Forklift") is None
+    single = _make_ocel([_event("e1", "Load", 0, ["r1"])], [_object("r1", "Worker")])
+    assert resource_cooldown_distribution(single, ["Worker"], ["Load"]) == {}
 
 
-def test_multiple_resources_same_type_aggregated():
-    """
-    r1 and r2 are both type Forklift.
-    r1: cooldown 100s, r2: cooldown 200s.
-    Expected: Forklift stats based on both samples → mean=150, sample_count=2.
-    """
+def test_cooldown_intervals_are_closed_by_any_next_event():
+    """r1: Load(0) -> Drive(50) -> Load(200) -> Unload(300) -> Load(600). The
+    untracked Drive closes the first Load interval but opens none; every tracked
+    activity opens one, and the last Load stays open."""
     ocel = _make_ocel(
         [
             _event("e1", "Load", 0, ["r1"]),
+            _event("e2", "Drive", 50, ["r1"]),
+            _event("e3", "Load", 200, ["r1"]),
+            _event("e4", "Unload", 300, ["r1"]),
+            _event("e5", "Load", 600, ["r1"]),
+        ],
+        [_object("r1", "Worker")],
+    )
+    result = resource_cooldown_distribution(ocel, ["Worker"], ["Load", "Unload"])
+
+    assert sorted(result["Load"]["Worker"]["samples"]) == [50.0, 100.0]
+    assert result["Unload"]["Worker"]["samples"] == [300.0]
+    assert "Drive" not in result
+
+
+def test_cooldown_samples_are_pooled_per_resource_type():
+    """Forklifts r1 (100 s) and r2 (200 s) share one entry, the Crane r3 in the
+    same event gets its own, and the untracked Truck r4 is left out."""
+    ocel = _make_ocel(
+        [
+            _event("e1", "Load", 0, ["r1", "r3", "r4"]),
             _event("e2", "Load", 0, ["r2"]),
             _event("e3", "Unload", 100, ["r1"]),
-            _event("e4", "Unload", 200, ["r2"]),
+            _event("e4", "Unload", 120, ["r3", "r4"]),
+            _event("e5", "Unload", 200, ["r2"]),
         ],
-        [_object("r1", "Forklift"), _object("r2", "Forklift")],
-    )
-    result = resource_cooldown_distribution(ocel, ["Forklift"], ["Load", "Unload"])
-
-    stats = result["Load"]["Forklift"]
-    assert stats["sample_count"] == 2
-    assert sorted(stats["samples"]) == [100.0, 200.0]
-    assert stats["min_duration_s"] == 100
-    assert stats["max_duration_s"] == 200
-
-
-def test_multiple_cooldown_intervals_same_resource():
-    """
-    r1 appears three times: Load(t=0) → Unload(t=100) → Load(t=300).
-    Expected:
-      - "Load"   Forklift: one interval of 100s
-      - "Unload" Forklift: one interval of 200s
-    """
-    ocel = _make_ocel(
         [
-            _event("e1", "Load", 0, ["r1"]),
-            _event("e2", "Unload", 100, ["r1"]),
-            _event("e3", "Load", 300, ["r1"]),
+            _object("r1", "Forklift"),
+            _object("r2", "Forklift"),
+            _object("r3", "Crane"),
+            _object("r4", "Truck"),
         ],
-        [_object("r1", "Forklift")],
-    )
-    result = resource_cooldown_distribution(ocel, ["Forklift"], ["Load", "Unload"])
-
-    assert result["Load"]["Forklift"]["min_duration_s"] == 100
-    assert result["Load"]["Forklift"]["max_duration_s"] == 100
-    assert result["Unload"]["Forklift"]["min_duration_s"] == 200
-    assert result["Unload"]["Forklift"]["max_duration_s"] == 200
-
-
-def test_multiple_resources_different_types():
-    """
-    r1 (Forklift) and r2 (Crane) both tracked, both appear in the same events.
-    Expected: separate stats per resource type, both with cooldown 120s.
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 0, ["r1", "r2"]),
-            _event("e2", "Unload", 120, ["r1", "r2"]),
-        ],
-        [_object("r1", "Forklift"), _object("r2", "Crane")],
     )
     result = resource_cooldown_distribution(
         ocel, ["Forklift", "Crane"], ["Load", "Unload"]
     )
 
-    assert result["Load"]["Forklift"]["min_duration_s"] == 120
-    assert result["Load"]["Forklift"]["max_duration_s"] == 120
-    assert result["Load"]["Crane"]["min_duration_s"] == 120
-    assert result["Load"]["Crane"]["max_duration_s"] == 120
+    assert set(result["Load"]) == {"Forklift", "Crane"}
+    assert sorted(result["Load"]["Forklift"]["samples"]) == [100.0, 200.0]
+    assert result["Load"]["Forklift"]["sample_count"] == 2
+    assert result["Load"]["Crane"]["samples"] == [120.0]
 
 
 @pytest.mark.parametrize(
@@ -217,47 +130,6 @@ def test_empty_input_returns_empty(with_events, objects_to_analyze, activities):
         ocel = _make_ocel([], [])
     result = resource_cooldown_distribution(ocel, objects_to_analyze, activities)
     assert dict(result) == {}
-
-
-def test_multiple_intervals_same_activity_aggregated():
-    """
-    Tests that multiple cooldown intervals interrupted by other activities are correctly aggregated.
-    r1 (Forklift) appears at Load two times and Move should not be calculated, but used as end of the interval.
-    Expected: Load cooldown = [100s, 200s], mean=150s, sample_count=2.
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 0, ["r1"]),
-            _event("e2", "Move", 100, ["r1"]),
-            _event("e3", "Load", 200, ["r1"]),
-            _event("e4", "Move", 400, ["r1"]),
-        ],
-        [_object("r1", "Forklift")],
-    )
-    result = resource_cooldown_distribution(ocel, ["Forklift"], ["Load"])
-
-    stats = result["Load"]["Forklift"]
-    assert stats["sample_count"] == 2
-    assert sorted(stats["samples"]) == [100.0, 200.0]
-    assert stats["min_duration_s"] == 100
-    assert stats["max_duration_s"] == 200
-
-
-def test_same_timestamp_results_in_zero_duration():
-    """
-    Test handling of events with the same timestamp for the same resource.
-    Expected: cooldown of 0 seconds attributed to the activity, no errors.
-    """
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 100, ["r1"]),
-            _event("e2", "Unload", 100, ["r1"]),
-        ],
-        [_object("r1", "Worker")],
-    )
-    result = resource_cooldown_distribution(ocel, ["Worker"], ["Load", "Unload"])
-    assert result["Load"]["Worker"]["min_duration_s"] == 0
-    assert result["Load"]["Worker"]["max_duration_s"] == 0
 
 
 # --- start-time estimation: idle time before the next task's enabling ---
@@ -379,23 +251,9 @@ def test_cooldown_discounts_with_resource_own_calendar_over_type():
 # --- empirical samples + bootstrap sampling ---
 
 
-def test_sample_cooldown_single_value_is_constant():
-    """One interval yields one sample and sampling always returns that value."""
-    ocel = _make_ocel(
-        [
-            _event("e1", "Load", 0, ["r1"]),
-            _event("e2", "Unload", 100, ["r1"]),
-        ],
-        [_object("r1", "Worker")],
-    )
-    entry = resource_cooldown_distribution(ocel, ["Worker"], ["Load"])["Load"]["Worker"]
-    assert entry["samples"] == [100.0]
-    rng = random.Random(0)
-    assert all(sample_cooldown(entry, rng) == 100.0 for _ in range(20))
-
-
-def test_sample_cooldown_draws_only_observed_values():
-    """Draws are a bootstrap of the observed samples: only seen values occur."""
+def test_sample_cooldown_bootstraps_the_observed_samples():
+    """Draws are a bootstrap of the observed samples: only seen values occur, a
+    single sample is drawn every time and an entry without samples yields 0."""
     ocel = _make_ocel(
         [
             _event("e1", "Load", 0, ["r1"]),
@@ -408,14 +266,8 @@ def test_sample_cooldown_draws_only_observed_values():
         [_object(f"r{i}", "Worker") for i in (1, 2, 3)],
     )
     entry = resource_cooldown_distribution(ocel, ["Worker"], ["Load"])["Load"]["Worker"]
-    assert entry["sample_count"] == 3
-    assert sorted(entry["samples"]) == [100.0, 300.0, 900.0]
     rng = random.Random(0)
-    draws = {sample_cooldown(entry, rng) for _ in range(200)}
-    assert draws == {100.0, 300.0, 900.0}
-
-
-def test_sample_cooldown_empty_entry_is_zero():
-    """An entry without samples yields no cooldown."""
+    assert {sample_cooldown(entry, rng) for _ in range(200)} == {100.0, 300.0, 900.0}
+    assert all(sample_cooldown({"samples": [100.0]}, rng) == 100.0 for _ in range(20))
     assert sample_cooldown({}) == 0.0
     assert sample_cooldown({"samples": []}) == 0.0

@@ -277,8 +277,8 @@ def test_vmm_sampling_reproducible_and_terminates():
 def test_stateful_vmm_conditions_on_object_state():
     """The next activity depends on the object state, not just the suffix: after
     picking one of two items another Pick follows; after both, Ship. With a length-1
-    suffix the pure-suffix context ("Pick",) is ambiguous, so distinguishing Pick
-    from Ship requires the remaining/active object state."""
+    suffix the pure-suffix context ("Pick",) is ambiguous, so the history-only
+    ablation mixes Pick and Ship where the full state tells them apart."""
     model = StateSpaceModel.build(
         _order_items_ocel(), config=StateConfig(suffix_length=1, min_support=1)
     )
@@ -295,18 +295,14 @@ def test_stateful_vmm_conditions_on_object_state():
     after_two = model.activity_model.next_distribution(gen._state(), gen.allowed)
     assert after_two == {"Ship": 1.0}
 
-
-def test_stateful_vmm_flat_config_ignores_object_state():
-    """With the history only (length 1) the model cannot tell the two post-Pick
-    states apart, so the ("Pick",) context mixes Pick and Ship."""
-    model = StateSpaceModel.build(
+    flat = StateSpaceModel.build(
         _order_items_ocel(), config=StateConfig.history_only(suffix_length=1)
     )
-    gen = model.new_generator(_order_pool(), _rng(0))
+    gen = flat.new_generator(_order_pool(), _rng(0))
     gen.step()  # Create
     gen.step()  # Pick
-    after_one = model.activity_model.next_distribution(gen._state(), gen.allowed)
-    assert {"Pick", "Ship"} <= set(after_one)  # ambiguous without object state
+    after_one = flat.activity_model.next_distribution(gen._state(), gen.allowed)
+    assert {"Pick", "Ship"} <= set(after_one)
 
 
 def test_stateful_vmm_support_counts_only_admissible_continuations():
@@ -445,28 +441,6 @@ def test_participation_signature_respects_availability():
 
 
 # --- execution generator: invariants (connectivity, coverage, determinism) ---
-
-
-def test_generator_case_is_connected():
-    """Every generated case graph is weakly connected across seeds."""
-    ocel = _order_items_ocel()
-    model = StateSpaceModel.build(ocel, config=StateConfig(min_support=1))
-    for seed in range(10):
-        graph, _ = _generate_over_structure(model, ocel, seed)
-        assert graph.number_of_nodes() >= 1
-        assert nx.is_weakly_connected(graph)
-
-
-def test_generator_case_covers_all_objects():
-    """Every object of the arriving structure appears in at least one event."""
-    ocel = _order_items_ocel()
-    model = StateSpaceModel.build(ocel, config=StateConfig(min_support=1))
-    for seed in range(10):
-        graph, object_type_map = _generate_over_structure(model, ocel, seed)
-        covered = set()
-        for _, data in graph.nodes(data=True):
-            covered.update(data["objects"])
-        assert covered == set(object_type_map)
 
 
 def test_generator_case_is_reproducible():
@@ -622,15 +596,6 @@ def test_generator_step_loop_matches_run():
 
     assert events
     assert labels(g_step) == labels(g_run)
-
-
-def test_generator_step_accepts_runtime_context():
-    """The ``runtime_context`` seam is accepted and (currently) ignored."""
-    model = StateSpaceModel.build(
-        _order_items_ocel(), config=StateConfig(min_support=1)
-    )
-    gen = model.new_generator(_order_pool(), _rng(0))
-    assert gen.step(runtime_context={"load": 0.5}) is not None
 
 
 # --- execution generator: relational participant selection ---

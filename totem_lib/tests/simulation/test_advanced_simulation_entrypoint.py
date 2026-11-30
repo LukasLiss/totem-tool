@@ -94,7 +94,9 @@ def _process_area():
 
 def test_for_advanced_simulation_runs_end_to_end():
     """The entrypoint builds a model and completes instances end-to-end, staying
-    within the source log's activity/object vocabulary (resources are not objects)."""
+    within the source log's activity/object vocabulary. With the resource types
+    wired through, the playout allocates Worker resources (the machinery is not
+    inert), and they are no process objects."""
     random.seed(0)
     np.random.seed(0)
     model = OCProcessAreaSimulationModel.for_advanced_simulation(
@@ -108,8 +110,14 @@ def test_for_advanced_simulation_runs_end_to_end():
     assert finished > 0
     assert sim_log.events.height > 0
     assert set(sim_log.events["_activity"].to_list()) <= {"create", "pick", "ship"}
-    # Worker is a resource, not a process object, so it never lands in the objects.
     assert set(sim_log.objects["_objType"].to_list()) <= {"Order", "Item"}
+
+    used_types = set()
+    for attrs in sim_log.events["_attributes"].to_list():
+        if attrs:
+            for rid in json.loads(attrs).get("process_area_resources", []):
+                used_types.add(rid.rsplit("_", 1)[0])
+    assert "Worker" in used_types
 
 
 def test_advanced_cooldowns_and_calendars_keyed_by_resource_type():
@@ -129,21 +137,3 @@ def test_advanced_cooldowns_and_calendars_keyed_by_resource_type():
         assert set(per_type) <= {"Worker"}
     assert any(model.resource_cooldown_distribution.values())  # non-empty discovery
     assert set(model.type_calendars) == {"Worker"}
-
-
-def test_advanced_simulation_actually_allocates_resources():
-    """With resource types wired through, the playout allocates Worker resources
-    (the machinery is not inert)."""
-    random.seed(0)
-    np.random.seed(0)
-    model = OCProcessAreaSimulationModel.for_advanced_simulation(
-        _raw_order_log(), _process_area()
-    )
-    sim_log, _, _ = model.run(sim_duration_s=3 * 24 * HOUR, resource_pool={"Worker": 3})
-
-    used_types = set()
-    for attrs in sim_log.events["_attributes"].to_list():
-        if attrs:
-            for rid in json.loads(attrs).get("process_area_resources", []):
-                used_types.add(rid.rsplit("_", 1)[0])
-    assert "Worker" in used_types

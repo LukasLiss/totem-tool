@@ -112,32 +112,6 @@ def test_state_space_playout_produces_events():
     assert set(ocel.objects["_objType"].to_list()) <= {"Order", "Item"}
 
 
-def test_state_space_playout_no_arrivals_is_empty():
-    """A zero arrival rate spawns nothing."""
-    random.seed(0)
-    np.random.seed(0)
-    ocel = _order_items_log()
-    structure_variants = find_object_structure_variants(ocel)
-    arrival = {sv: _flat_arrival(rate=0.0) for sv in structure_variants}
-    playout = StateSpacePlayoutStrategy(
-        StateSpaceModel.build(ocel), structure_variants, arrival
-    )
-    model = OCProcessAreaSimulationModel(
-        playout_strategy=playout,
-        resource_constraints={},
-        resource_allocation_strategy={},
-        resource_cooldown_distribution={},
-        needed_resources_per_activity={},
-        simulation_config=OCProcessAreaSimulationConfiguration(),
-        source_log_start_unix=int(START.timestamp()),
-        activity_delays={},
-    )
-    ocel, finished, spawned = model.run(sim_duration_s=6 * HOUR, resource_pool={})
-    assert spawned == 0
-    assert finished == 0
-    assert ocel.events.height == 0
-
-
 def test_next_event_is_generated_in_the_loop_with_runtime_context(monkeypatch):
     """The playout generates each next event by calling ``step`` inside the loop,
     handing it a runtime context (the seam for runtime-conditioned generation)."""

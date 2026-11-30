@@ -40,25 +40,13 @@ class _Variant:
 
 
 # --- classification ---
-def test_classify_front_pick_is_fifo():
-    """r1 idle since t=0, r2 since t=10. Picking r1 (idle longest) → FIFO."""
-    events, objects = _workers(2)
-    events.append(_event("e3", "A", 100, [], ["r1"]))
-    assert _evidence(make_ocel(events, objects)) == {"first_seen": 2, "FIFO": 1}
-
-
-def test_classify_back_pick_is_lifo():
-    """Picking r2 (most recently idle) → LIFO."""
-    events, objects = _workers(2)
-    events.append(_event("e3", "A", 100, [], ["r2"]))
-    assert _evidence(make_ocel(events, objects)) == {"first_seen": 2, "LIFO": 1}
-
-
-def test_classify_middle_pick_is_other():
-    """Queue [r1, r2, r3]; picking r2 is neither front nor back → other."""
-    events, objects = _workers(3)
-    events.append(_event("e4", "A", 100, [], ["r2"]))
-    assert _evidence(make_ocel(events, objects)) == {"first_seen": 3, "other": 1}
+def test_classify_pick_by_its_position_in_the_idle_queue():
+    """Queue [r1, r2, r3] (r1 idle longest): the front pick r1 is FIFO, the back
+    pick r3 is LIFO, the middle pick r2 is other."""
+    for pick, label in (("r1", "FIFO"), ("r3", "LIFO"), ("r2", "other")):
+        events, objects = _workers(3)
+        events.append(_event("e4", "A", 100, [], [pick]))
+        assert _evidence(make_ocel(events, objects)) == {"first_seen": 3, label: 1}
 
 
 def test_classify_single_candidate_is_no_choice():
@@ -222,25 +210,17 @@ def test_calendar_per_resource_cooldown_reinflation():
 
 
 # --- multiple resources of one type per event ---
-def test_multi_front_positions_score_fifo():
-    """Queue [r1, r2, r3, r4]; the event takes the two idle longest → FIFO."""
-    events, objects = _workers(4)
-    events.append(_event("e5", "A", 100, [], ["r1", "r2"]))
-    assert _evidence(make_ocel(events, objects)) == {"first_seen": 4, "FIFO": 1}
-
-
-def test_multi_back_positions_score_lifo():
-    """Queue [r1, r2, r3, r4]; the event takes the two most recent → LIFO."""
-    events, objects = _workers(4)
-    events.append(_event("e5", "A", 100, [], ["r3", "r4"]))
-    assert _evidence(make_ocel(events, objects)) == {"first_seen": 4, "LIFO": 1}
-
-
-def test_multi_mixed_positions_score_other():
-    """Queue [r1, r2, r3, r4]; taking r1 and r3 is neither block → other."""
-    events, objects = _workers(4)
-    events.append(_event("e5", "A", 100, [], ["r1", "r3"]))
-    assert _evidence(make_ocel(events, objects)) == {"first_seen": 4, "other": 1}
+def test_multi_pick_by_its_block_in_the_idle_queue():
+    """Queue [r1, r2, r3, r4]: taking the two idle longest is FIFO, the two most
+    recent LIFO, and r1 with r3 neither block → other."""
+    for picks, label in (
+        (["r1", "r2"], "FIFO"),
+        (["r3", "r4"], "LIFO"),
+        (["r1", "r3"], "other"),
+    ):
+        events, objects = _workers(4)
+        events.append(_event("e5", "A", 100, [], picks))
+        assert _evidence(make_ocel(events, objects)) == {"first_seen": 4, label: 1}
 
 
 def test_multi_taking_all_candidates_is_no_choice():
@@ -385,34 +365,24 @@ def test_select_supported_strategy():
     assert select_allocation_strategy({"FIFO": 1, "LIFO": 6, "other": 1}) == "LIFO"
 
 
-def test_select_below_absolute_support_is_random():
+def test_select_without_clear_support_is_random():
+    """Too few hits (absolute or relative), a tie, an ``other`` majority or no
+    informative evidence at all leave the strategy random."""
     assert select_allocation_strategy({"FIFO": 4}) == "random"
     assert select_allocation_strategy({"FIFO": 4}, min_absolute_support=4) == "FIFO"
-
-
-def test_select_below_relative_support_is_random():
-    """6 of 11 informative assignments (55%) is below the 60% default."""
+    # 6 of 11 informative assignments (55%) is below the 60% default.
     assert select_allocation_strategy({"FIFO": 6, "LIFO": 5}) == "random"
     assert (
         select_allocation_strategy({"FIFO": 6, "LIFO": 5}, min_relative_support=0.5)
         == "FIFO"
     )
-
-
-def test_select_tie_is_random():
     assert (
         select_allocation_strategy(
             {"FIFO": 6, "LIFO": 6}, min_absolute_support=1, min_relative_support=0.0
         )
         == "random"
     )
-
-
-def test_select_other_majority_is_random():
     assert select_allocation_strategy({"FIFO": 5, "other": 10}) == "random"
-
-
-def test_select_no_evidence_is_random():
     assert select_allocation_strategy({}) == "random"
     assert select_allocation_strategy({"first_seen": 3, "no_choice": 9}) == "random"
 
@@ -424,24 +394,16 @@ def test_select_excluded_assignments_do_not_dilute_support():
 
 
 # --- end to end ---
-def test_strategy_alternating_workers_is_fifo():
-    """Two workers take turns, so each pick is the one idle longest → 7× FIFO."""
-    events, objects = _workers(2)
-    for i in range(7):
-        events.append(_event(f"x{i}", "A", 100 * (i + 1), [], [f"r{i % 2 + 1}"]))
-    ocel = make_ocel(events, objects)
-    assert _evidence(ocel) == {"first_seen": 2, "FIFO": 7}
-    assert calculate_resource_allocation_strategy(ocel) == {"Worker": "FIFO"}
-
-
-def test_strategy_same_worker_reused_is_lifo():
-    """r2 is picked again and again while r1 stays idle → 7× LIFO."""
-    events, objects = _workers(2)
-    for i in range(7):
-        events.append(_event(f"x{i}", "A", 100 * (i + 1), [], ["r2"]))
-    ocel = make_ocel(events, objects)
-    assert _evidence(ocel) == {"first_seen": 2, "LIFO": 7}
-    assert calculate_resource_allocation_strategy(ocel) == {"Worker": "LIFO"}
+def test_strategy_from_a_log_of_alternating_or_reused_workers():
+    """Two workers taking turns are each picked when idle longest → 7× FIFO;
+    r2 picked again and again while r1 stays idle → 7× LIFO."""
+    for pick, label in ((lambda i: f"r{i % 2 + 1}", "FIFO"), (lambda i: "r2", "LIFO")):
+        events, objects = _workers(2)
+        for i in range(7):
+            events.append(_event(f"x{i}", "A", 100 * (i + 1), [], [pick(i)]))
+        ocel = make_ocel(events, objects)
+        assert _evidence(ocel) == {"first_seen": 2, label: 7}
+        assert calculate_resource_allocation_strategy(ocel) == {"Worker": label}
 
 
 def test_strategy_without_support_falls_back_to_random():

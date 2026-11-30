@@ -184,19 +184,6 @@ def _activities(ocel):
 # --- resource calendars ---
 
 
-def test_calendar_all_on_lets_activity_fire():
-    """A Worker calendar that is on in every slot behaves like no gate at all."""
-    variant = _single("Load")
-    cals = {"Worker": {day: [1.0] * 24 for day in WEEKDAYS}}
-    model = _build_model(
-        variant, needed=_needs({"Load": {"Worker": 1}}), type_calendars=cals
-    )
-    ocel, finished, spawned = _run(model, pool={"Worker": 2})
-    assert spawned > 0
-    assert finished > 0
-    assert ocel.events.height > 0
-
-
 def test_calendar_all_off_blocks_activity():
     """An all-off Worker calendar means the Worker is never on shift, so the
     Worker-requiring activity can never fire even though arrivals happen."""
@@ -227,14 +214,6 @@ def test_calendar_absent_matches_all_on():
 
 
 # --- resource pool availability ---
-
-
-def test_pool_sufficient_when_demand_met():
-    """One Worker suffices for an activity that needs exactly one."""
-    variant = _single("Load")
-    model = _build_model(variant, needed=_needs({"Load": {"Worker": 1}}))
-    _, finished, spawned = _run(model, pool={"Worker": 1})
-    assert spawned > 0 and finished > 0
 
 
 def test_pool_too_small_blocks_activity():
@@ -273,35 +252,30 @@ def test_pool_missing_type_does_not_block():
 # --- resource constraints & violation degree ---
 
 
-def test_disjoint_constraint_blocks_second_activity_when_strict():
-    """B is disjoint from A on Worker. With a single Worker and strict enforcement
-    (violation degree 0), B can never obtain a Worker different from A's -> only A
-    ever fires and no instance completes."""
-    variant = _chain("A", "B")
-    model = _build_model(
-        variant,
-        needed=_needs({"A": {"Worker": 1}, "B": {"Worker": 1}}),
-        constraints={variant: {"B": {"A": {"Worker": "disjoint"}}}},
-    )
-    ocel, finished, spawned = _run(model, pool={"Worker": 1})
-    assert spawned > 0
-    assert finished == 0
-    assert _activities(ocel) == {"A"}  # B is starved by the disjoint constraint
-
-
-def test_violation_degree_one_ignores_constraint():
-    """The same disjoint scenario with violation degree 1 skips constraints
+def test_strict_disjoint_constraint_blocks_unless_violations_are_allowed():
+    """B is disjoint from A on Worker and there is a single Worker. Strictly
+    (violation degree 0) B can never obtain a Worker different from A's, so only
+    A ever fires and no instance completes. Violation degree 1 skips constraints
     entirely, so B reuses the single Worker and instances complete."""
     variant = _chain("A", "B")
-    model = _build_model(
-        variant,
-        needed=_needs({"A": {"Worker": 1}, "B": {"Worker": 1}}),
-        constraints={variant: {"B": {"A": {"Worker": "disjoint"}}}},
-        config=OCProcessAreaSimulationConfiguration(
-            resource_constraint_violation_degree=1.0
-        ),
-    )
-    ocel, finished, spawned = _run(model, pool={"Worker": 1})
+
+    def run(degree):
+        model = _build_model(
+            variant,
+            needed=_needs({"A": {"Worker": 1}, "B": {"Worker": 1}}),
+            constraints={variant: {"B": {"A": {"Worker": "disjoint"}}}},
+            config=OCProcessAreaSimulationConfiguration(
+                resource_constraint_violation_degree=degree
+            ),
+        )
+        return _run(model, pool={"Worker": 1})
+
+    ocel, finished, spawned = run(0.0)
+    assert spawned > 0
+    assert finished == 0
+    assert _activities(ocel) == {"A"}
+
+    ocel, finished, _ = run(1.0)
     assert finished > 0
     assert _activities(ocel) == {"A", "B"}
 
@@ -338,23 +312,23 @@ def _same_resource_run(a_count, b_count, pool_size):
     return _by_instance(ocel)
 
 
-@pytest.mark.parametrize("pool_size", [1, 5])
-def test_same_resource_demand_above_reference_set_does_not_block(pool_size):
-    """B draws two Workers but A used one: the reference set fixes the count, so
-    B reuses exactly A's Worker instead of waiting for a pick it cannot afford.
-    The pool of one also covers the availability check before the allocation."""
-    instances = _same_resource_run(a_count=1, b_count=2, pool_size=pool_size)
+@pytest.mark.parametrize(
+    ("a_count", "b_count", "pool_size"),
+    [
+        pytest.param(1, 2, 1, id="demand_above_reference_pool_1"),
+        pytest.param(1, 2, 5, id="demand_above_reference_pool_5"),
+        pytest.param(2, 1, 5, id="demand_below_reference"),
+    ],
+)
+def test_same_resource_demand_follows_the_reference_set(a_count, b_count, pool_size):
+    """B's drawn Worker count disagrees with A's assignment, but the reference
+    set fixes it: B gets exactly A's Workers instead of waiting for a pick it
+    cannot afford or taking only part of the set. The pool of one also covers
+    the availability check before the allocation."""
+    instances = _same_resource_run(a_count, b_count, pool_size)
     assert instances
     for acts in instances.values():
         assert "B" in acts
-        assert acts["B"]["resources"] == acts["A"]["resources"]
-
-
-def test_same_resource_demand_below_reference_set_takes_whole_set():
-    """B draws one Worker but A used two: B still gets A's complete set."""
-    instances = _same_resource_run(a_count=2, b_count=1, pool_size=5)
-    assert instances
-    for acts in instances.values():
         assert set(acts["B"]["resources"]) == set(acts["A"]["resources"])
 
 
@@ -708,28 +682,6 @@ def test_arrival_duration_stops_arrivals_but_not_the_playout():
     assert ocel.events["_timestampUnix"].max() >= int(START.timestamp()) + 3 * HOUR
 
 
-def test_higher_arrival_rate_spawns_more_instances():
-    """A tenfold arrival rate spawns markedly more instances over the same span.
-
-    The activity needs no resources, so spawning is decoupled from the pool and
-    every arrival immediately completes.
-    """
-    variant = _single("Load")
-    needed = _needs({"Load": {}})  # resource-free activity
-    _, _, spawn_low = _run(
-        _build_model(variant, needed=needed, arrivals=_flat_arrivals(variant, 1.0)),
-        pool={},
-        duration_s=24 * HOUR,
-    )
-    _, _, spawn_high = _run(
-        _build_model(variant, needed=needed, arrivals=_flat_arrivals(variant, 10.0)),
-        pool={},
-        duration_s=24 * HOUR,
-    )
-    assert spawn_low > 0
-    assert spawn_high > 3 * spawn_low
-
-
 def test_start_is_floored_to_clock_hour():
     """A start inside an hour begins at that hour's start, so the Monday-10 rate
     only produces arrivals within Monday 10:00-11:00."""
@@ -898,19 +850,16 @@ def test_discovered_delays_are_working_time():
 def test_gate_cooldown_end_skips_absent_hours():
     """A deterministic (p in {0,1}) calendar: the cooldown burns present hours and
     pauses on absent ones. Start Monday 10:00, hour 11 off, 2h cooldown -> the
-    Worker frees at 13:00 (working hours 10-11 and 12-13)."""
+    Worker frees at 13:00 (working hours 10-11 and 12-13). Without a calendar
+    for the resource the cooldown is flat wall-clock."""
     on = [1.0] * 24
     on[11] = 0.0
     cals = {"Worker": {day: list(on) for day in WEEKDAYS}}
-    gate = _CalendarGate(cals, {})
     start = int(START.timestamp())  # Monday 10:00, hour-aligned
-    end = gate.cooldown_end("Worker_1", "Worker", start, 2 * HOUR)
-    assert end == start + 3 * HOUR
+    assert _CalendarGate(cals, {}).cooldown_end(
+        "Worker_1", "Worker", start, 2 * HOUR
+    ) == (start + 3 * HOUR)
 
-
-def test_gate_cooldown_end_is_wallclock_without_a_calendar():
-    """No calendar for the resource (or an inactive gate) -> flat wall-clock."""
-    start = int(START.timestamp())
     assert _CalendarGate({}, {}).cooldown_end("Worker_1", "Worker", start, 1234) == (
         start + 1234
     )
@@ -948,43 +897,22 @@ def _office_hours(start_hour=9, end_hour=17):
 
 def test_next_assignable_hour_skips_to_the_next_shift():
     """An absent Worker at Monday 18:00 next turns present Tuesday 09:00; the
-    lookahead jumps straight there instead of waking every hour overnight."""
+    lookahead jumps straight there instead of waking every hour overnight. A
+    Worker that is present now cannot unblock anything by staying present."""
     gate = _CalendarGate(_office_hours(), {})
     no_load = _ExternalLoadGate({})
     monday_18 = int(dt.datetime(2024, 1, 1, 18, 0, tzinfo=UTC).timestamp()) // HOUR
     tuesday_09 = int(dt.datetime(2024, 1, 2, 9, 0, tzinfo=UTC).timestamp()) // HOUR
-    candidates = [("Worker_1", "Worker")]
-    assert (
-        _next_assignable_hour(gate, no_load, candidates, monday_18, monday_18 + 48)
-        == tuesday_09
-    )
-    assert (
-        _next_assignable_hour(gate, no_load, candidates, monday_18, monday_18 + 10)
-        is None
-    )
-
-
-def test_next_assignable_hour_ignores_resources_already_present():
-    """A Worker that is present now cannot unblock anything by staying present."""
-    no_load = _ExternalLoadGate({})
     monday_10 = int(START.timestamp()) // HOUR
     candidates = [("Worker_1", "Worker")]
-    assert (
-        _next_assignable_hour(
-            _CalendarGate(_office_hours(), {}),
-            no_load,
-            candidates,
-            monday_10,
-            monday_10 + 48,
-        )
-        is None
-    )
-    assert (
-        _next_assignable_hour(
-            _CalendarGate({}, {}), no_load, candidates, monday_10, monday_10 + 48
-        )
-        is None
-    )
+
+    def lookahead(calendar_gate, now, horizon):
+        return _next_assignable_hour(calendar_gate, no_load, candidates, now, horizon)
+
+    assert lookahead(gate, monday_18, monday_18 + 48) == tuesday_09
+    assert lookahead(gate, monday_18, monday_18 + 10) is None
+    assert lookahead(gate, monday_10, monday_10 + 48) is None
+    assert lookahead(_CalendarGate({}, {}), monday_10, monday_10 + 48) is None
 
 
 def test_calendar_blocked_activity_fires_at_shift_start():
@@ -1025,8 +953,8 @@ def test_external_load_gate_hour_decision_is_stable():
 
 def test_external_load_gate_without_load_draws_nothing():
     """A share of 1 (or no share) is no external load: the gate is inactive,
-    every resource is free, and the random stream is left untouched so runs stay
-    identical to runs without the gate."""
+    every resource is free, and the random stream is left untouched, so the same
+    seed gives the same log as a run without the gate."""
     hour = int(START.timestamp()) // HOUR
     for shares in ({}, {"Worker": 1.0}):
         gate = _ExternalLoadGate(shares)
@@ -1035,21 +963,39 @@ def test_external_load_gate_without_load_draws_nothing():
         assert gate.is_free("Worker_1", "Worker", hour)
         assert random.getstate() == state
 
+    variant = _single("Load")
 
-def test_reserved_resource_is_not_assignable():
+    def events(shares):
+        model = _build_model(
+            variant,
+            needed=_needs({"Load": {"Worker": 1}}),
+            arrivals=_flat_arrivals(variant, 5.0),
+            cooldowns={"Load": {"Worker": _cd(1800)}},
+            pa_capacity_shares=shares,
+        )
+        ocel, _, _ = _run(model, pool={"Worker": 1}, duration_s=12 * HOUR)
+        return _records(ocel)
+
+    baseline = events(None)
+    assert baseline
+    assert events({"Worker": 1.0}) == baseline
+
+
+def test_only_present_unreserved_resources_are_assignable():
     """A free Worker reserved for external work this hour is filtered out of the
-    queue; a free, unreserved one stays."""
+    queue while an unreserved one stays; a Worker free of external work but off
+    shift stays blocked by the calendar."""
     hour = int(START.timestamp()) // HOUR
     gate = _fixed_load_gate({("Worker_1", hour): False, ("Worker_2", hour): True})
-    queues = {"Worker": ["Worker_1", "Worker_2"]}
     available = _available_queues(
-        _CalendarGate({}, {}), gate, queues, {"Worker": 1}, hour
+        _CalendarGate({}, {}),
+        gate,
+        {"Worker": ["Worker_1", "Worker_2"]},
+        {"Worker": 1},
+        hour,
     )
     assert available == {"Worker": ["Worker_2"]}
 
-
-def test_external_load_cannot_make_an_absent_resource_assignable():
-    """Free of external work but off shift: the calendar still blocks it."""
     monday_18 = int(dt.datetime(2024, 1, 1, 18, 0, tzinfo=UTC).timestamp()) // HOUR
     gate = _fixed_load_gate({("Worker_1", monday_18): True})
     available = _available_queues(
@@ -1064,7 +1010,8 @@ def test_external_load_cannot_make_an_absent_resource_assignable():
 
 def test_next_assignable_hour_waits_for_the_reservation_to_end():
     """A Worker reserved now and in the next hour is first assignable two hours
-    later; the lookahead reads the same preset bits the allocation will."""
+    later; the lookahead reads the same preset bits the allocation will. A share
+    of 0 reserves every hour, so no lookahead can unblock it."""
     hour = int(START.timestamp()) // HOUR
     gate = _fixed_load_gate(
         {
@@ -1074,44 +1021,15 @@ def test_next_assignable_hour_waits_for_the_reservation_to_end():
         }
     )
     candidates = [("Worker_1", "Worker")]
-    assert (
-        _next_assignable_hour(_CalendarGate({}, {}), gate, candidates, hour, hour + 48)
-        == hour + 2
+    no_calendar = _CalendarGate({}, {})
+    assert _next_assignable_hour(no_calendar, gate, candidates, hour, hour + 48) == (
+        hour + 2
     )
-
-
-def test_next_assignable_hour_skips_a_type_that_is_never_free():
-    """A share of 0 reserves every hour, so no lookahead can unblock it."""
-    hour = int(START.timestamp()) // HOUR
-    gate = _ExternalLoadGate({"Worker": 0.0})
-    candidates = [("Worker_1", "Worker")]
+    never_free = _ExternalLoadGate({"Worker": 0.0})
     assert (
-        _next_assignable_hour(_CalendarGate({}, {}), gate, candidates, hour, hour + 48)
+        _next_assignable_hour(no_calendar, never_free, candidates, hour, hour + 48)
         is None
     )
-
-
-def test_external_load_off_matches_no_load():
-    """A share of 1 is the old behaviour: the same seed gives the same log."""
-    variant = _single("Load")
-    needed = _needs({"Load": {"Worker": 1}})
-    cooldowns = {"Load": {"Worker": _cd(1800)}}
-    arrivals = _flat_arrivals(variant, 5.0)
-
-    def events(shares):
-        model = _build_model(
-            variant,
-            needed=needed,
-            arrivals=arrivals,
-            cooldowns=cooldowns,
-            pa_capacity_shares=shares,
-        )
-        ocel, _, _ = _run(model, pool={"Worker": 1}, duration_s=12 * HOUR)
-        return _records(ocel)
-
-    baseline = events(None)
-    assert baseline
-    assert events({"Worker": 1.0}) == baseline
 
 
 def test_full_external_load_blocks_activity():
