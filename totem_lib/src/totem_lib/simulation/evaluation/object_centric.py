@@ -19,6 +19,7 @@ Implemented measures:
 from collections import Counter, defaultdict
 
 import networkx as nx
+import polars as pl
 from scipy.stats import wasserstein_distance
 
 from totem_lib.simulation.evaluation._eval_utils import (
@@ -29,12 +30,26 @@ from totem_lib.simulation.evaluation._eval_utils import (
 
 def object_count(ocel) -> dict[str, int]:
     """
-    Number of generated objects per object type.
+    Number of objects per object type that take part in at least one event.
+
+    Objects that only appear in the objects table, e.g. because the events
+    that referenced them were filtered out, are not counted.
 
     Returns:
         Dict mapping object type to count.
     """
-    rows = ocel.objects.group_by("_objType").len().sort("_objType").iter_rows()
+    in_events = (
+        ocel.events.select(pl.col("_objects").explode().alias("_objId"))
+        .drop_nulls()
+        .unique()
+    )
+    rows = (
+        ocel.objects.join(in_events, on="_objId", how="semi")
+        .group_by("_objType")
+        .len()
+        .sort("_objType")
+        .iter_rows()
+    )
     return {ot: int(n) for ot, n in rows}
 
 
@@ -265,8 +280,19 @@ def _directed_ged_coverage(source_variants, target_variants, timeout_s: float) -
     return weighted_sum / total_weight if total_weight > 0 else 0.0
 
 
+def most_frequent_variants(variants, max_variants: int | None) -> list:
+    """The ``max_variants`` variants with the highest support (all if ``None``)."""
+    variants = list(variants)
+    if max_variants is None:
+        return variants
+    return sorted(variants, key=lambda v: v.support, reverse=True)[:max_variants]
+
+
 def object_graph_edit_distance(
-    actual_ocel, simulated_ocel, timeout_s: float = 10.0
+    actual_ocel,
+    simulated_ocel,
+    timeout_s: float = 10.0,
+    max_variants: int | None = None,
 ) -> float:
     """
     Symmetric, support-weighted graph edit distance between the variant
@@ -278,9 +304,11 @@ def object_graph_edit_distance(
 
     Args:
         timeout_s: per-pair timeout forwarded to networkx.
+        max_variants: compare only the most frequent variants of each log; the
+            pair count grows with the product of both variant counts.
     """
-    actual_variants = list(get_variants(actual_ocel))
-    sim_variants = list(get_variants(simulated_ocel))
+    actual_variants = most_frequent_variants(get_variants(actual_ocel), max_variants)
+    sim_variants = most_frequent_variants(get_variants(simulated_ocel), max_variants)
 
     actual_to_sim = _directed_ged_coverage(actual_variants, sim_variants, timeout_s)
     sim_to_actual = _directed_ged_coverage(sim_variants, actual_variants, timeout_s)

@@ -14,18 +14,29 @@ def resource_cooldown_distribution(
     calendars: dict[str, dict] | None = None,
 ) -> dict:
     """
-    For each activity in the list and each resource type in the list, computes the distribution of how long
-    a resource of that type is occupied after performing that activity.
+    For each activity in the list and each resource type in the list, computes the
+    distribution of the reuse distance of a resource of that type after performing
+    that activity: how long it is blocked before it can take part in another event.
+    A cooldown is not the processing time of the activity; events are points in
+    time and the cooldown only limits the next use of the resource.
 
-    Duration is measured as the gap between the current event's timestamp and the
-    next event in which the same resource appears. To end an interval all activites are considered, not only the tracked ones.
+    The distance is measured from the current event to the next event in which the
+    same resource appears. To end an interval all activites are considered, not only the tracked ones.
     Although the simulation mainly uses filtered logs, this function considers the entire log to accurately capture resource cooldowns.
+
+    Only the part of that gap that the missing preconditions of the next event do
+    not explain is attributed to the resource: the interval starts no earlier than
+    the next event's enabling time, i.e. the latest preceding event of any of its
+    objects that are not of an analysed resource type. Before that, the next event
+    was not yet possible for process reasons. An event without such predecessors
+    keeps the full gap. Since the result never exceeds the observed gap, the
+    source log itself respects every sampled reuse distance.
 
     When ``calendars`` is given, an interval's duration is the resource's
     *available* (working) time in the gap rather than the raw wall-clock span:
     the time the resource is simply not present (nights, weekends) is discounted.
     The gap is discounted against the calendar of the resource that produced it,
-    so the samples become calendar-free occupation time that is comparable across
+    so the samples become calendar-free working time that is comparable across
     resources with different shifts.
 
     Args:
@@ -50,6 +61,7 @@ def resource_cooldown_distribution(
     """
 
     open_cooldowns: dict[str, tuple[int, str]] = {}
+    last_seen: dict[str, int] = {}
     finished_intervals: dict[tuple[str, str], list[float]] = defaultdict(list)
 
     activities_set = set(activities)
@@ -67,6 +79,12 @@ def resource_cooldown_distribution(
         timestamp = row["_timestampUnix"]
         activity = row["_activity"]
         objects = row["_objects"]
+        others = [
+            o for o in objects if ocel.obj_type_map.get(o) not in objects_to_analyze
+        ]
+        enabling = max((last_seen[o] for o in others if o in last_seen), default=None)
+        for obj_id in others:
+            last_seen[obj_id] = timestamp
 
         for obj_id in objects:
             resource_type = ocel.obj_type_map.get(obj_id)
@@ -76,6 +94,8 @@ def resource_cooldown_distribution(
             if obj_id in open_cooldowns:
                 # Any event closes an open interval, regardless of whether its activity is tracked
                 start_ts, start_act = open_cooldowns.pop(obj_id)
+                if enabling is not None:
+                    start_ts = max(start_ts, enabling)
                 calendar = calendars.get(obj_id) or calendars.get(resource_type)
                 duration = (
                     available_seconds_between(calendar, start_ts, timestamp)

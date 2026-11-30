@@ -981,8 +981,8 @@ class OCProcessAreaSimulationModel:
         Individual calendars are mined per resource object and clustered into
         shift patterns per type; the type calendar is the share-weighted mean of
         those patterns. Cooldown gaps are discounted against the calendar of the
-        resource that produced them, so the samples are calendar-free occupation
-        time.
+        resource that produced them, so the samples are calendar-free reuse
+        distances in working time.
 
         Args:
             ocel: Unfiltered ObjectCentricEventLog.

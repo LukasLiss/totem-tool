@@ -35,6 +35,14 @@ def test_object_count_and_distance():
     assert d["Order"]["rel_diff"] == 0.0
 
 
+def test_object_count_ignores_objects_without_events():
+    log = make_ocel(
+        [event("e1", "Create", 0, ["o1", "i1"])],
+        [obj("o1", "Order"), obj("o2", "Order"), obj("i1", "Item")],
+    )
+    assert object_count(log) == {"Item": 1, "Order": 1}
+
+
 def test_cardinality_distribution_and_distance():
     card = cardinality_distribution(_order_with_items(2))
     assert card[("Order", "Item")] == {2: 1}  # the one Order co-occurs with 2 Items
@@ -126,3 +134,21 @@ def test_graph_edit_distance_symmetric():
 
     assert object_graph_edit_distance(actual, simulated) == pytest.approx(0.25)
     assert object_graph_edit_distance(simulated, actual) == pytest.approx(0.25)
+
+
+def test_graph_edit_distance_max_variants_compares_only_frequent_variants():
+    """Variant A occurs twice, B once; with one variant per log B is ignored."""
+    actual = make_ocel(
+        [
+            event("e1", "A", 0, ["o1"]),
+            event("e2", "A", 10, ["o2"]),
+            event("e3", "B", 20, ["o3"]),
+        ],
+        [obj("o1", "T"), obj("o2", "T"), obj("o3", "T")],
+    )
+    simulated = make_ocel([event("e1", "A", 0, ["o1"])], [obj("o1", "T")])
+
+    assert object_graph_edit_distance(actual, simulated) > 0
+    assert object_graph_edit_distance(
+        actual, simulated, max_variants=1
+    ) == pytest.approx(0.0)

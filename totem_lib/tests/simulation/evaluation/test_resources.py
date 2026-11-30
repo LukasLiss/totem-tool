@@ -2,6 +2,8 @@
 
 from tests.assets.ocel_helpers import event, make_ocel, obj
 from totem_lib.simulation.evaluation.resources import (
+    active_hour_share_distance,
+    resource_active_hour_share,
     resource_distribution,
     resource_distribution_distance,
     resource_utilization_rate,
@@ -118,3 +120,47 @@ def test_resource_partial_utilization():
     assert util["per_resource"]["r1"]["utilization"] == 0.5
     assert util["per_resource"]["r2"]["utilization"] == 1.0
     assert util["per_type"]["Worker"]["mean_utilization"] == 0.75
+
+
+H = 3600
+
+
+def _shift_log(times_r1, times_r2=()):
+    """Worker r1 (and optionally r2) active at the given timestamps."""
+    events = [
+        event(f"a{i}", "A", t, ["o1"], resources=["r1"]) for i, t in enumerate(times_r1)
+    ] + [
+        event(f"b{i}", "A", t, ["o1"], resources=["r2"]) for i, t in enumerate(times_r2)
+    ]
+    return make_ocel(
+        events, [obj("o1", "Order"), obj("r1", "Worker"), obj("r2", "Worker")]
+    )
+
+
+def test_active_hour_share_counts_distinct_hours_of_the_window():
+    # Window covers hours 0..3 (4 hours). r1 is active in hours 0 and 2; two
+    # events in hour 0 count once.
+    log = _shift_log([0, 10, 2 * H + 5])
+    shares = resource_active_hour_share(log, 0, 3 * H + 1)
+    assert shares == {"Worker": {"r1": 0.5}}
+
+
+def test_active_hour_share_ignores_events_outside_the_window():
+    log = _shift_log([0, 5 * H])
+    shares = resource_active_hour_share(log, 0, 3 * H + 1)
+    assert shares["Worker"]["r1"] == 0.25
+
+
+def test_active_hour_share_only_considers_resources_with_events():
+    log = _shift_log([0], [10 * H])
+    shares = resource_active_hour_share(log, 0, 3 * H + 1)
+    assert shares == {"Worker": {"r1": 0.25}}
+
+
+def test_active_hour_share_distance_compares_distributions_per_type():
+    actual = _shift_log([0, H], [0])  # r1: 2/4, r2: 1/4
+    simulated = _shift_log([0, H], [0, H])  # r1: 2/4, r2: 2/4
+    result = active_hour_share_distance(actual, simulated, 0, 3 * H + 1)
+    assert result["Worker"]["mean_actual"] == 0.375
+    assert result["Worker"]["mean_simulated"] == 0.5
+    assert result["Worker"]["share_1wd"] == 0.125

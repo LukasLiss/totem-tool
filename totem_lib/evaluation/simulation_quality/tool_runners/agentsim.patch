@@ -1,0 +1,12 @@
+diff --git a/source/train_test_split.py b/source/train_test_split.py
+index 2876548..5015e40 100644
+--- a/source/train_test_split.py
++++ b/source/train_test_split.py
+@@ -77,6 +77,7 @@ def split_data(PATH_LOG, column_names, PATH_LOG_test=None):
+             df_test = pm4py.read_xes(PATH_LOG_test)
+         df_train = df_train.rename(columns=column_names)
+         df_test = df_test.rename(columns=column_names)
++        df_train_big = df_train  # eval patch: variable was unset in the train/test branch
+ 
+     # inform about number of cases
+     print(f"The train log conisists of {len(set(df_train_big['case_id']))} cases")

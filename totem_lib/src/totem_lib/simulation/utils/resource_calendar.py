@@ -75,8 +75,8 @@ def available_seconds_between(prob_by_weekday, start_s: int, end_s: int) -> floa
     This is the working-time content of a wall-clock span: it discounts the
     time a resource is simply not present (nights, weekends) rather than busy.
 
-    Used to discount a discovered cooldown gap to its expected occupation. The
-    playout then re-realizes that occupation stochastically (Bernoulli presence
+    Used to discount a discovered cooldown gap to its expected working time. The
+    playout then re-realizes that working time stochastically (Bernoulli presence
     per hour in ``_CalendarGate``), so the round trip holds in expectation.
 
     Args:

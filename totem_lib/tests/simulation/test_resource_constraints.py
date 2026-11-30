@@ -161,6 +161,51 @@ def test_subset_emits_inverse_superset():
     assert constraints["B"]["A"] == {"R": "superset"}
 
 
+def test_superset_detected_when_later_activity_is_subset():
+    """
+    A (first event) uses {r1, r2}, B uses {r1} → B ⊆ A. The pair (A, B) is
+    evaluated first, so the reverse direction must be checked as well.
+    Expected: superset for (A, B) and subset for (B, A).
+    """
+    ocel = _make_ocel(
+        [
+            _event("e1", "A", 1, [], ["r1", "r2"]),
+            _event("e2", "B", 2, [], ["r1"]),
+        ],
+        [],
+    )
+    variant = _variant([["e1", "e2"]])
+
+    constraints = _mine_variant(ocel, variant)
+    assert constraints["A"]["B"] == {"R": "superset"}
+    assert constraints["B"]["A"] == {"R": "subset"}
+
+
+def test_no_subset_if_supported_in_both_directions():
+    """
+    7 x same, 1 x A ⊊ B, 1 x B ⊊ A, 1 x disjoint (θ = 0.8):
+    same = 0.7 < θ, subset(A,B) = subset(B,A) = 0.8 ≥ θ, disjoint = 0.1.
+    The direction is ambiguous, so no constraint is assigned.
+    """
+    events, executions = [], []
+    pairs = (
+        [(["r1"], ["r1"])] * 7
+        + [(["r1"], ["r1", "r2"])]
+        + [(["r1", "r2"], ["r1"])]
+        + [(["r1"], ["r2"])]
+    )
+    for i, (res_a, res_b) in enumerate(pairs):
+        events.append(_event(f"a{i}", "A", 2 * i, [], res_a))
+        events.append(_event(f"b{i}", "B", 2 * i + 1, [], res_b))
+        executions.append([f"a{i}", f"b{i}"])
+    ocel = _make_ocel(events, [])
+    variant = _variant(executions)
+
+    constraints = _mine_variant(ocel, variant)
+    assert "B" not in constraints.get("A", {})
+    assert "A" not in constraints.get("B", {})
+
+
 def test_empty_resources_yield_no_constraint():
     """
     Events with no resources have no resource type in common, so per-type mining
@@ -269,9 +314,11 @@ def test_type_used_by_only_one_activity_carries_no_constraint():
 # --- support-threshold boundary ---
 
 _BOUNDARY_CASES = [
+    # The non-satisfying A event must break subset in both directions as well:
+    # with ["r1", "r2"] B ⊆ A would hold in every pair and superset is correct.
     pytest.param(
         ["r1"],
-        ["r1", "r2"],
+        ["r2"],
         ["r1"],
         "same_resource",
         "same_resource",

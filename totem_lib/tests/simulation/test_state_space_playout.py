@@ -214,6 +214,45 @@ def test_resource_demand_is_drawn_once_per_pending_event(monkeypatch):
     assert len(draws) == len(generated)
 
 
+def test_delay_starts_at_the_latest_event_of_the_own_objects(monkeypatch):
+    """The delay of an event starts at the latest previous event of its objects
+    (its EOG predecessor), not at the previous event of the instance. After
+    create(order, item), pick(item) waits 2 h; ship(order) only depends on create
+    and is due 1 h after it, so it fires right after pick instead of 1 h later."""
+    from totem_lib.simulation.utils import state_space as ss
+
+    def scripted_step(self, runtime_context=None):
+        order = next(o for o, t in self.object_type_map.items() if t == "Order")
+        item = next(o for o, t in self.object_type_map.items() if t == "Item")
+        script = [("create", [order, item]), ("pick", [item]), ("ship", [order])]
+        if len(self.events) == len(script):
+            return None
+        event = script[len(self.events)]
+        self.events.append(event)
+        return event
+
+    monkeypatch.setattr(ss.ExecutionGenerator, "step", scripted_step)
+
+    random.seed(0)
+    np.random.seed(0)
+    model = _advanced_model(_order_items_log())
+    model.activity_delays = {"pick": [2 * HOUR], "ship": [HOUR]}
+    ocel, finished, _ = model.run(sim_duration_s=6 * HOUR, resource_pool={})
+
+    assert finished > 0
+    times = defaultdict(dict)
+    for row in ocel.events.iter_rows(named=True):
+        instance = row["_eventId"].split("_")[2]
+        times[instance][row["_activity"]] = row["_timestampUnix"]
+    complete = [t for t in times.values() if len(t) == 3]
+    assert complete
+    for t in complete:
+        assert t["pick"] - t["create"] == 2 * HOUR
+        # Counted from pick (the previous event of the instance), ship would
+        # fire at pick + 1 h.
+        assert t["ship"] - t["pick"] < HOUR
+
+
 def test_same_resource_fixes_the_drawn_demand():
     """ship draws two Workers but create used one: a strict same_resource relation
     makes ship reuse create's Worker instead of blocking its instance forever."""

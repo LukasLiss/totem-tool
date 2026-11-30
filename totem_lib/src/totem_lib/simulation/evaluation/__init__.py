@@ -25,6 +25,8 @@ from .object_centric import (
     object_lifecycle_distribution,
 )
 from .resources import (
+    active_hour_share_distance,
+    resource_active_hour_share,
     resource_distribution,
     resource_distribution_distance,
     resource_utilization_rate,
@@ -55,6 +57,8 @@ __all__ = [
     "object_graph_edit_distance",
     "object_lifecycle_distance",
     "object_lifecycle_distribution",
+    "active_hour_share_distance",
+    "resource_active_hour_share",
     "resource_distribution",
     "resource_distribution_distance",
     "resource_utilization_rate",

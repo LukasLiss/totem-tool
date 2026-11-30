@@ -1,0 +1,117 @@
+diff --git a/backend/app.py b/backend/app.py
+index aed2ff4..05f5e7a 100644
+--- a/backend/app.py
++++ b/backend/app.py
+@@ -59,6 +59,8 @@ def upload_ocel():
+         ocel_preprocessor.load_ocel(file_path)
+         ocel_preprocessor.preprocess()
+         ocel_preprocessor.write_state()
++        # eval patch: the upload route never stored the input path (the default route does)
++        ProcessConfig.update_raw_ocel_path(session_path, file_path)
+         return {
+             "sessionKey": session_key,
+             "otypes": ocel_preprocessor.get_otypes(),
+diff --git a/backend/object_model_generation/object_model_generator.py b/backend/object_model_generation/object_model_generator.py
+index 07f28f7..848bdb0 100644
+--- a/backend/object_model_generation/object_model_generator.py
++++ b/backend/object_model_generation/object_model_generator.py
+@@ -101,7 +101,12 @@ class ObjectModelGenerator:
+         for otype in self.otypes:
+             card_params = self.generatorParametrization.get_parameters(otype, ParameterType.CARDINALITY.value)
+             for path, card_param in card_params.items():
+-                simulated_data = self.simulatedSchemaFrequencies[otype][path]
++                # eval patch: a rare original path may be missing in the generated
++                # model, i.e. every generated object has cardinality 0 there; these
++                # frequencies only feed the UI statistics.
++                simulated_data = self.simulatedSchemaFrequencies[otype].get(path) or {
++                    0: max(1, len(self.generatedModel.objectsByType.get(otype, [])))
++                }
+                 card_param : AttributeParameterization
+                 card_param.update_simulated_data(simulated_data)
+ 
+@@ -161,11 +166,11 @@ class ObjectModelGenerator:
+                     ObjectInstance.merge(selected_neighbor, current_obj, merge_map)
+                     if selected_neighbor not in total_objects[predicted_type]:
+                         total_objects[predicted_type].append(selected_neighbor)
++                    # eval patch: restored the paper-era (7c8797c) buffer handling; the
++                    # merge in 24f4460 also kept two duplicating insertions
+                     if selected_neighbor not in buffer:
+-                        buffer = buffer + [selected_neighbor]
+                         buffer.insert(random.randrange(len(buffer) + 1), selected_neighbor)
+                     buffer.insert(random.randrange(len(buffer) + 1), current_obj)
+-                    buffer = [current_obj] + buffer
+                 else:
+                     open_objects[current_otype] = list(
+                         set([x for x in open_objects[current_otype] if not x == current_obj]))
+diff --git a/backend/ocel_processing/ocel_file_format.py b/backend/ocel_processing/ocel_file_format.py
+index 61e4efc..1557fe2 100644
+--- a/backend/ocel_processing/ocel_file_format.py
++++ b/backend/ocel_processing/ocel_file_format.py
+@@ -3,4 +3,5 @@ from enum import Enum
+ 
+ class OcelFileFormat(Enum):
+     XML = "XML"
+-    JSONOCEL = "JSONOCEL"
+\ No newline at end of file
++    JSONOCEL = "JSONOCEL"
++    SQLITE = "SQLITE"  # eval patch: app.py references this member on every upload
+diff --git a/backend/ocel_processing/preprocessor.py b/backend/ocel_processing/preprocessor.py
+index fbdcc5d..50653d6 100644
+--- a/backend/ocel_processing/preprocessor.py
++++ b/backend/ocel_processing/preprocessor.py
+@@ -20,7 +20,8 @@ class InputOCELPreprocessor:
+     def store_file_format(self, file_format):
+         file_format_path = os.path.join(self.sessionPath, "file_format")
+         with open(file_format_path, "w") as wf:
+-            wf.write(file_format)
++            # eval patch: uploads pass the enum member, the default route a string
++            wf.write(getattr(file_format, "value", file_format))
+ 
+     def load_ocel(self, file_path):
+         self.ocel = load_ocel(file_path)
+diff --git a/backend/simulation/simulation_net.py b/backend/simulation/simulation_net.py
+index ad1156c..18b39e0 100644
+--- a/backend/simulation/simulation_net.py
++++ b/backend/simulation/simulation_net.py
+@@ -46,6 +46,9 @@ class SimulationNet:
+             success = False
+             while not success and sys.getrecursionlimit() < 20000:
+                 try:
++                    # eval patch: discard the partial pickle of a failed attempt
++                    write_file.seek(0)
++                    write_file.truncate()
+                     pickle.dump(self, write_file)
+                     success = True
+                 except RecursionError:
+diff --git a/backend/simulation/simulator.py b/backend/simulation/simulator.py
+index ffb2488..8f45bc4 100644
+--- a/backend/simulation/simulator.py
++++ b/backend/simulation/simulator.py
+@@ -143,13 +143,15 @@ class Simulator:
+                 new_execution_models = []
+                 for execution_model in execution_models:
+                     new_execution_model = execution_model
+-                    new_execution_model[any_otype] = list(leading_obj.objectModel[any_otype])
++                    # eval patch: a missing entry means no related objects of that type
++                    new_execution_model[any_otype] = list(leading_obj.objectModel.get(any_otype, []))
+                     new_execution_models.append(new_execution_model)
+                 execution_models = new_execution_models
+             else:
+                 new_execution_models = []
+                 for execution_model in execution_models:
+-                    related_objs = list(leading_obj.objectModel[any_otype])
++                    # eval patch: a missing entry means no related objects of that type
++                    related_objs = list(leading_obj.objectModel.get(any_otype, []))
+                     if len(related_objs) == 0:
+                         return []
+                     for any_obj in related_objs:
+@@ -307,7 +309,8 @@ class Simulator:
+             rescheduled_objects.add(sim_obj)
+             total_om = []
+             for otype in self.processConfig.otypes:
+-                total_om += list(obj_instance.objectModel[otype])
++                # eval patch: a missing entry means no related objects of that type
++                total_om += list(obj_instance.objectModel.get(otype, []))
+             for any_obj in total_om:
+                 if any_obj in self.terminatedObjects:
+                     continue

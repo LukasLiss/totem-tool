@@ -4,8 +4,11 @@ Resource-oriented evaluation measures.
 - ``resource_distribution`` — per resource type: number of distinct resources
   used and the count of event participations per individual resource.
 - ``resource_distribution_distance`` — per-type participation-count 1WD.
-- ``resource_utilization_rate`` — busy-time / available-time per resource and
-  per type.
+- ``resource_utilization_rate`` — span between first and last event per
+  resource relative to the log span (used by the interactive tool).
+- ``resource_active_hour_share`` / ``active_hour_share_distance`` — share of
+  the hours of a window in which a resource takes part in an event, compared
+  per resource type (used by the evaluation).
 """
 
 import statistics
@@ -14,6 +17,8 @@ from collections import defaultdict
 from scipy.stats import wasserstein_distance
 
 from ..utils.event_resources import event_resource_ids
+
+SECONDS_PER_HOUR = 3600
 
 
 def _events_with_resources(ocel, obj_type_map: dict | None = None) -> list[dict]:
@@ -216,3 +221,90 @@ def resource_utilization_rate(
         "per_resource": per_resource,
         "per_type": per_type,
     }
+
+
+def resource_active_hour_share(
+    ocel,
+    t_start: int,
+    t_end: int,
+    obj_type_map: dict | None = None,
+) -> dict[str, dict[str, float]]:
+    """
+    Active-hour share per resource: the share of the hours of the window
+    ``[t_start, t_end]`` in which the resource takes part in at least one event.
+
+    Unlike a utilization, this needs no busy time and can therefore be computed
+    from single event timestamps in the same way for a source and a simulated
+    log. Only resources with at least one event in the window are considered.
+
+    Args:
+        ocel:         log to evaluate.
+        t_start:      start of the window (Unix seconds).
+        t_end:        end of the window (Unix seconds).
+        obj_type_map: optional resource-id -> type map (see
+                      ``_events_with_resources``); defaults to
+                      ``ocel.obj_type_map``.
+
+    Returns:
+        ``{res_type: {rid: share}}`` with shares in [0, 1].
+    """
+    first_hour = t_start // SECONDS_PER_HOUR
+    n_hours = t_end // SECONDS_PER_HOUR - first_hour + 1
+    if n_hours <= 0:
+        return {}
+
+    active_hours: dict[str, set[int]] = defaultdict(set)
+    type_of_resource: dict[str, str] = {}
+    for ev in _events_with_resources(ocel, obj_type_map):
+        if not t_start <= ev["timestamp"] <= t_end:
+            continue
+        for rid, rtype in ev["resources"]:
+            if rtype is None:
+                continue
+            type_of_resource[rid] = rtype
+            active_hours[rid].add(ev["timestamp"] // SECONDS_PER_HOUR)
+
+    result: dict[str, dict[str, float]] = defaultdict(dict)
+    for rid, hours in active_hours.items():
+        result[type_of_resource[rid]][rid] = len(hours) / n_hours
+    return dict(result)
+
+
+def active_hour_share_distance(
+    actual_ocel,
+    simulated_ocel,
+    t_start: int,
+    t_end: int,
+    actual_obj_type_map: dict | None = None,
+    simulated_obj_type_map: dict | None = None,
+) -> dict[str, dict]:
+    """
+    Per resource type, the 1-Wasserstein distance between the active-hour
+    shares of the resources in the actual and the simulated log.
+
+    Returns:
+        ``{res_type: {
+            "mean_actual":    float,   # mean share over the actual resources
+            "mean_simulated": float,   # mean share over the simulated resources
+            "share_1wd":      float,   # distance between the two distributions
+        }}``. A type present in only one log gets ``inf`` as distance.
+    """
+    actual = resource_active_hour_share(
+        actual_ocel, t_start, t_end, actual_obj_type_map
+    )
+    sim = resource_active_hour_share(
+        simulated_ocel, t_start, t_end, simulated_obj_type_map
+    )
+
+    result = {}
+    for rtype in sorted(set(actual) | set(sim)):
+        a = list(actual.get(rtype, {}).values())
+        s = list(sim.get(rtype, {}).values())
+        result[rtype] = {
+            "mean_actual": float(statistics.mean(a)) if a else float("nan"),
+            "mean_simulated": float(statistics.mean(s)) if s else float("nan"),
+            "share_1wd": (
+                float(wasserstein_distance(a, s)) if a and s else float("inf")
+            ),
+        }
+    return result

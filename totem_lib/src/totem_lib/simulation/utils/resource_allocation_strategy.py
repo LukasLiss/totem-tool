@@ -200,10 +200,10 @@ def count_allocation_evidence(
 
     Afterwards every assigned resource re-enters the queue after a busy time,
     whether or not the assignment was counted. The log does not show when a
-    resource was released, only when it was used again: a cooldown sample is the
-    gap until the next use. The busy time is therefore a high quantile of the
-    activity's samples, so a resource only counts as idle — as a candidate and as
-    a pick — once it almost certainly was. This trades evidence for correct
+    resource was released: a cooldown sample is the reuse distance until the next
+    use, with the time before that use was possible removed. The busy time is
+    therefore a high quantile of the activity's samples, so a resource only counts
+    as idle — as a candidate and as a pick — once it almost certainly was. This trades evidence for correct
     candidate sets: under load, a shorter busy time makes resources that were
     still occupied look idle and invents alternatives that did not exist. When
     ``calendars`` is given, the busy time is calendar-discounted working time and

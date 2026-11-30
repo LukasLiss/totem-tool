@@ -260,6 +260,32 @@ def test_same_timestamp_results_in_zero_duration():
     assert result["Load"]["Worker"]["max_duration_s"] == 0
 
 
+# --- start-time estimation: idle time before the next task's enabling ---
+
+
+@pytest.mark.parametrize(
+    ("enabled_at", "expected"),
+    [
+        pytest.param(300, 100.0, id="enabled_after_previous_end"),
+        pytest.param(50, 300.0, id="enabled_before_previous_end"),
+    ],
+)
+def test_cooldown_starts_at_next_task_enabling(enabled_at, expected):
+    """r1 takes part in Load for case c1 at t=100 and Unload for case c2 at t=400.
+    Unload became possible with c2's previous event: the reuse distance only
+    counts from max(100, enabling), the rest is explained by the process."""
+    ocel = _make_ocel(
+        [
+            _event("e1", "Load", 100, ["r1", "c1"]),
+            _event("e2", "Register", enabled_at, ["c2"]),
+            _event("e3", "Unload", 400, ["r1", "c2"]),
+        ],
+        [_object("r1", "Worker"), _object("c1", "Case"), _object("c2", "Case")],
+    )
+    result = resource_cooldown_distribution(ocel, ["Worker"], ["Load"])
+    assert result["Load"]["Worker"]["samples"] == [expected]
+
+
 # --- calendar-aware cooldowns: off hours discounted from occupation ---
 
 

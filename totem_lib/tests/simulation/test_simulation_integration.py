@@ -467,6 +467,56 @@ def test_blocked_instance_wakes_at_the_release_of_its_own_type():
     assert all(gap == 900 for gap in gaps)
 
 
+@pytest.mark.parametrize(
+    ("cooldown_s", "delay_s"),
+    [
+        pytest.param(1800, 600, id="cooldown_binds"),
+        pytest.param(600, 1800, id="delay_binds"),
+    ],
+)
+def test_cooldown_and_delay_compose_as_maximum(cooldown_s, delay_s):
+    """B reuses A's Worker: it fires once its delay has passed AND the Worker's
+    reuse distance after A has elapsed. Both run from A in parallel, so the
+    A->B gap is the larger of the two, not their sum."""
+    variant = _chain("A", "B")
+    model = _build_model(
+        variant,
+        needed=_needs({"A": {"Worker": 1}, "B": {"Worker": 1}}),
+        constraints={variant: {"B": {"A": {"Worker": "same_resource"}}}},
+        cooldowns={"A": {"Worker": _cd(cooldown_s)}},
+        delays={"B": [delay_s]},
+    )
+    ocel, _, _ = _run(model, pool={"Worker": 50}, duration_s=2 * HOUR)
+    gaps = [
+        acts["B"]["ts"] - acts["A"]["ts"]
+        for acts in _by_instance(ocel).values()
+        if "A" in acts and "B" in acts
+    ]
+    assert gaps
+    assert all(gap == max(cooldown_s, delay_s) for gap in gaps)
+
+
+def test_cooldown_does_not_delay_successors_without_the_resource():
+    """A cooldown blocks only the next use of the resource; it is not a processing
+    time of A. B needs no Worker, so it follows A after its own delay although
+    A's Worker is still blocked."""
+    variant = _chain("A", "B")
+    model = _build_model(
+        variant,
+        needed=_needs({"A": {"Worker": 1}, "B": {}}),
+        cooldowns={"A": {"Worker": _cd(2 * HOUR)}},
+        delays={"B": [600]},
+    )
+    ocel, _, _ = _run(model, pool={"Worker": 50}, duration_s=2 * HOUR)
+    gaps = [
+        acts["B"]["ts"] - acts["A"]["ts"]
+        for acts in _by_instance(ocel).values()
+        if "A" in acts and "B" in acts
+    ]
+    assert gaps
+    assert all(gap == 600 for gap in gaps)
+
+
 def test_cooldown_burns_only_during_available_hours():
     """A calendar off block *inside* a cooldown extends the wall-clock block.
 
