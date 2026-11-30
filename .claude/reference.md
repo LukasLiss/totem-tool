@@ -117,6 +117,8 @@ Subclasses (each adds component-specific config fields):
 | `GET /api/jobs/?ids=a,b` | `jobs_status` | `IsAuthenticated` — progress of cancellable computations (see §5) |
 | `POST /api/jobs/<job_id>/cancel/` | `job_cancel` | `IsAuthenticated` |
 | `GET /api/files/<pk>/suggested_time_window/?max_events=` | `EventLogViewSet.suggested_time_window` | `IsAuthenticated` — time range of the first N events (large-log auto filter) |
+| `GET /api/files/<pk>/filter_options/?kind=` | `EventLogViewSet` action (mixin in `views/filter_options.py`) | `IsAuthenticated` — choices for the advanced filter dialogs (attributes, values, relations, lifespans, first/last activities) |
+| `POST /api/files/<pk>/filter_rule_preview/` | `EventLogViewSet` action (mixin in `views/filter_options.py`) | `IsAuthenticated` — what one advanced filter rule keeps; 400 when it cannot be applied |
 
 ---
 
@@ -295,6 +297,7 @@ return Response({"error": f"Invalid iso '{iso}'. Allowed: {sorted(_VALID_ISOS)}"
 - `docs/MODEL_ASSETS.md` — canonical TOTeM v1 / OCCN v1 model-asset JSON formats, `/api/assets/` behavior, and the 7-step checklist for adding a new asset type.
 - `docs/MODEL_EDITORS.md` — the three visual editors (TOTeM, OCCN, OCPN) and their **editor-side** JSON formats (`format: "totem-model" | "occn" | "ocpn"`) — these are what `/api/playout/` receives in `model`, distinct from the canonical asset-store format.
 - `docs/OC_ALIGNMENTS.md` — object-centric alignments (Liß 2023): search, heuristics, limits, endpoints, dashboard widget.
+- `docs/FILTERS.md` — filter rule types (basic + advanced), the `filter_rules` query parameter, where the backend applies rules (filter shadow, statistics, SQL sandbox), dialog endpoints.
 - `docs/RESOURCE_AWARE_VARIANTS.md` — resource-aware extraction, stored process-execution columns, OCCN conformance on stored columns, process-area filter action.
 - `docs/PLAYOUT.md` — playout semantics (canonical ordering, exact vs. lower/upper-bound counts, silent-transition budgets), backend request/response contract, and where the engine lives in `totem_lib/playout/`.
 - `docs/OCCN_PRECISION.md` — math behind the OCCN context-based precision metric.
