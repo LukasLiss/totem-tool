@@ -125,6 +125,8 @@ const parseField = (spec: FieldSpec<string>, raw: string): number | string => {
   return v;
 };
 
+const FIELD_CELL = "grid grid-rows-subgrid row-span-3 gap-y-0";
+
 const NumberField: React.FC<{
   id: string;
   spec: FieldSpec<string>;
@@ -132,8 +134,8 @@ const NumberField: React.FC<{
   defaultValue?: number | null;
   onChange: (v: string) => void;
 }> = ({ id, spec, value, defaultValue, onChange }) => (
-  <div>
-    <Label htmlFor={id} className="text-xs">
+  <div className={FIELD_CELL}>
+    <Label htmlFor={id} className="text-xs items-start">
       {spec.label}
       {spec.symbol && <span className="text-muted-foreground font-normal"> ({spec.symbol})</span>}
     </Label>
@@ -329,8 +331,8 @@ export const PlayoutParametersDialog: React.FC<{
               value={drafts[VIOLATION_DEGREE.key] ?? ""}
               defaultValue={defaults?.resource_constraint_violation_degree}
               onChange={(v) => setDrafts((d) => ({ ...d, [VIOLATION_DEGREE.key]: v }))} />
-            <div>
-              <Label htmlFor="pp-lookback" className="text-xs">
+            <div className={FIELD_CELL}>
+              <Label htmlFor="pp-lookback" className="text-xs items-start">
                 {LOOKBACK.label}
                 <span className="text-muted-foreground font-normal"> ({LOOKBACK.symbol})</span>
               </Label>
