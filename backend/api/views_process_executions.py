@@ -19,6 +19,12 @@ Two endpoints below the event-log resource:
     the connected components of that sub-log as process executions, group
     them into variants and (optionally) store both ids in two event columns.
 
+``GET /api/files/<pk>/stored_variants/``
+    Variants stored together with their columns by the two POST endpoints
+    above, so the explorer can show them again without recomputing. Without
+    ``?variant_column=`` it lists what is stored; with it, it returns that
+    result (404 when there is none, 409 when the columns changed since).
+
 Computation is delegated to ``totem_lib`` (``extract_process_executions``,
 ``find_variants``, ``write_event_columns_to_file``); this module only parses
 requests, guards the shared DuckDB connection and shapes responses. It is a
@@ -43,8 +49,11 @@ from totem_lib.ocel.event_columns import (
 from totem_lib.variants import (
     extract_process_executions,
     find_variants,
+    list_stored_variants,
     partition_events,
+    read_stored_variants,
     variant_assignment,
+    write_stored_variants_to_file,
 )
 
 from .models import EventLog
@@ -67,6 +76,15 @@ from .views import (
     _rewrite_ocel_db_file,
     _with_ocel_db,
 )
+
+
+STORED_KIND_CUSTOM = "custom"
+STORED_KIND_PROCESS_AREAS = "process_areas"
+
+
+def _filter_key(fp):
+    """The global filter in a canonical, JSON-friendly shape for comparison."""
+    return {k: sorted(v) if isinstance(v, list) else v for k, v in sorted(fp.items())}
 
 
 def _user_event_log(request, pk):
@@ -229,9 +247,49 @@ def process_executions(request, pk):
                     variant_assignment(partition, variants) if variants is not None else {}
                 )
             job.report(None, "Storing event columns")
-            written = _rewrite_ocel_db_file(
-                user_file, lambda db_path: write_event_columns_to_file(db_path, columns)
-            )
+            total_events = int(total_events)
+            assigned = len(partition.assignment)
+            ambiguous = len(partition.ambiguous_event_ids)
+            result = {
+                "file_id": user_file.pk,
+                "extraction": resolved.extraction if resolved else settings["params"].extraction,
+                "leading_type": resolved.leading_type if resolved else None,
+                "business_object_types": list(resolved.business_object_types) if resolved else [],
+                "business_activities": (
+                    None if resolved is None or resolved.business_activities is None
+                    else list(resolved.business_activities)
+                ),
+                "execution_column": settings["execution_column"],
+                "variant_column": settings["variant_column"],
+                "execution_count": len(case_events),
+                "total_event_count": total_events,
+                "assigned_event_count": assigned,
+                "ambiguous_event_count": ambiguous,
+                "unassigned_event_count": total_events - assigned - ambiguous,
+                "variant_count": None if serialized_variants is None else len(serialized_variants),
+                "variants": serialized_variants,
+                "object_types": obj_types,
+            }
+
+            def store(db_path):
+                written = write_event_columns_to_file(db_path, columns)
+                # Only a stored variant column lets the variants be shown again.
+                if settings["variant_column"] is not None and serialized_variants is not None:
+                    write_stored_variants_to_file(
+                        db_path,
+                        execution_column=settings["execution_column"],
+                        variant_column=settings["variant_column"],
+                        kind=STORED_KIND_CUSTOM,
+                        payload=result,
+                        metadata={
+                            **resolved.cache_params(),
+                            "iso": settings["iso"],
+                            "filter": _filter_key(fp),
+                        },
+                    )
+                return written
+
+            _rewrite_ocel_db_file(user_file, store)
     except JobCancelled:
         return cancelled_response()
     except TimeoutError as exc:
@@ -251,31 +309,7 @@ def process_executions(request, pk):
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
-    assigned = written.get(settings["execution_column"], 0)
-    ambiguous = len(partition.ambiguous_event_ids)
-    return Response(
-        {
-            "file_id": user_file.pk,
-            "extraction": resolved.extraction if resolved else settings["params"].extraction,
-            "leading_type": resolved.leading_type if resolved else None,
-            "business_object_types": list(resolved.business_object_types) if resolved else [],
-            "business_activities": (
-                None if resolved is None or resolved.business_activities is None
-                else list(resolved.business_activities)
-            ),
-            "execution_column": settings["execution_column"],
-            "variant_column": settings["variant_column"],
-            "execution_count": len(case_events),
-            "total_event_count": int(total_events),
-            "assigned_event_count": int(assigned),
-            "ambiguous_event_count": ambiguous,
-            "unassigned_event_count": int(total_events) - int(assigned) - ambiguous,
-            "variant_count": None if serialized_variants is None else len(serialized_variants),
-            "variants": serialized_variants,
-            "object_types": obj_types,
-        },
-        status=status.HTTP_200_OK,
-    )
+    return Response(result, status=status.HTTP_200_OK)
 
 
 # ---------------------------------------------------------------------------
@@ -461,7 +495,22 @@ def process_area_variants(request, pk):
                 result["variants"] = serialized
 
             partition = partition_events(all_case_events)
-            written = {}
+            assigned = len(partition.assignment)
+            ambiguous = len(partition.ambiguous_event_ids)
+            result = {
+                "file_id": user_file.pk,
+                "stored": settings["store"],
+                "execution_column": settings["execution_column"],
+                "variant_column": settings["variant_column"],
+                "execution_count": len(all_case_events),
+                "variant_count": sum(a["variant_count"] for a in area_results),
+                "total_event_count": int(total_events),
+                "assigned_event_count": assigned,
+                "ambiguous_event_count": ambiguous,
+                "unassigned_event_count": int(total_events) - assigned - ambiguous,
+                "areas": area_results,
+                "object_types": obj_types,
+            }
             if settings["store"]:
                 variant_values = {
                     event_id: case_variant[case_id]
@@ -472,10 +521,28 @@ def process_area_variants(request, pk):
                     settings["execution_column"]: partition.assignment,
                     settings["variant_column"]: variant_values,
                 }
+
+                def store(db_path):
+                    written = write_event_columns_to_file(db_path, columns)
+                    write_stored_variants_to_file(
+                        db_path,
+                        execution_column=settings["execution_column"],
+                        variant_column=settings["variant_column"],
+                        kind=STORED_KIND_PROCESS_AREAS,
+                        payload=result,
+                        metadata={
+                            "areas": [
+                                {"label": a["label"], "object_types": a["object_types"]}
+                                for a in settings["areas"]
+                            ],
+                            "iso": settings["iso"],
+                            "filter": _filter_key(fp),
+                        },
+                    )
+                    return written
+
                 job.report(None, "Storing event columns")
-                written = _rewrite_ocel_db_file(
-                    user_file, lambda db_path: write_event_columns_to_file(db_path, columns)
-                )
+                _rewrite_ocel_db_file(user_file, store)
     except JobCancelled:
         return cancelled_response()
     except TimeoutError as exc:
@@ -494,22 +561,69 @@ def process_area_variants(request, pk):
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
-    assigned = len(partition.assignment)
-    ambiguous = len(partition.ambiguous_event_ids)
-    return Response(
-        {
-            "file_id": user_file.pk,
-            "stored": settings["store"],
-            "execution_column": settings["execution_column"],
-            "variant_column": settings["variant_column"],
-            "execution_count": len(all_case_events),
-            "variant_count": sum(a["variant_count"] for a in area_results),
-            "total_event_count": int(total_events),
-            "assigned_event_count": int(written.get(settings["execution_column"], assigned)),
-            "ambiguous_event_count": ambiguous,
-            "unassigned_event_count": int(total_events) - assigned - ambiguous,
-            "areas": area_results,
-            "object_types": obj_types,
-        },
-        status=status.HTTP_200_OK,
-    )
+    return Response(result, status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
+# Stored variants
+# ---------------------------------------------------------------------------
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def stored_variants(request, pk):
+    """
+    Variants stored by ``process_executions`` / ``process_area_variants``.
+
+    Without ``?variant_column=``: a list of summaries (no payloads), newest
+    first, each with ``valid`` (columns unchanged since storing) and
+    ``filter_matches`` (stored under the same global filter as this request).
+
+    With ``?variant_column=<name>``: that summary plus ``payload`` -- the
+    response of the endpoint that stored it, ready to render. 404 when nothing
+    is stored for the column, 409 when its columns changed since, so a client
+    never shows variants of executions that no longer exist.
+    """
+    user_file, error = _user_event_log(request, pk)
+    if error is not None:
+        return error
+    if not os.path.exists(user_file.file.path):
+        return Response(
+            {"error": f"Path does not exist: {user_file.file.path}"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    current_filter = _filter_key(_parse_filter_params(request))
+    variant_column = request.query_params.get("variant_column")
+
+    def annotate(entry):
+        entry["filter_matches"] = entry["metadata"].get("filter", {}) == current_filter
+        return entry
+
+    try:
+        with _with_ocel_db(user_file) as db:
+            if not variant_column:
+                entries = [annotate(e) for e in list_stored_variants(db.conn)]
+                return Response(entries, status=status.HTTP_200_OK)
+            entry = read_stored_variants(db.conn, variant_column)
+    except Exception as exc:
+        return Response(
+            {"error": f"Failed to read stored variants: {exc}"},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+    if entry is None:
+        return Response(
+            {"error": f"No variants are stored for column '{variant_column}'."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    if not entry["valid"]:
+        return Response(
+            {
+                "error": (
+                    f"The columns '{entry['execution_column']}' / '{variant_column}' "
+                    "changed since the variants were stored. Recompute them."
+                ),
+                "code": "stale",
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
+    return Response(annotate(entry), status=status.HTTP_200_OK)

@@ -6,6 +6,7 @@ import {
   matchingProcessAreaId,
   processAreaOptionLabel,
   settingsBlocker,
+  storedMatchesSettings,
   summarizeSettings,
   toAdvancedSettings,
 } from "./settings";
@@ -133,5 +134,61 @@ describe("summaries and persistence", () => {
       business_activities: ["place order"],
       process_area_asset: null,
     });
+  });
+});
+
+describe("storedMatchesSettings", () => {
+  const areaStored = {
+    kind: "process_areas" as const,
+    metadata: {
+      iso: "wl+vf2" as const,
+      areas: [
+        { label: "order", object_types: ["order", "item"] },
+        { label: "worker", object_types: ["worker"] },
+      ],
+    },
+  };
+  const areaRequests = [
+    { label: "worker", object_types: ["worker"], activities: [] },
+    { label: "Orders", object_types: ["item", "order"], activities: ["place order"] },
+  ];
+
+  it("accepts process-area results with the same grouping and areas", () => {
+    expect(storedMatchesSettings(areaStored, "process_areas", leading, "wl+vf2", areaRequests)).toBe(true);
+    // Unknown areas (not computed yet) are not held against the stored result.
+    expect(storedMatchesSettings(areaStored, "process_areas", leading, "wl+vf2", null)).toBe(true);
+  });
+
+  it("rejects process-area results with other grouping, areas or kind", () => {
+    expect(storedMatchesSettings(areaStored, "process_areas", leading, "trace", null)).toBe(false);
+    expect(
+      storedMatchesSettings(areaStored, "process_areas", leading, "wl+vf2", areaRequests.slice(1)),
+    ).toBe(false);
+    expect(storedMatchesSettings(areaStored, "custom", leading, "wl+vf2")).toBe(false);
+  });
+
+  it("compares the extraction parameters in custom mode", () => {
+    const stored = {
+      kind: "custom" as const,
+      metadata: {
+        iso: "wl+vf2" as const,
+        extraction: "resource_aware" as const,
+        business_object_types: ["order", "item"],
+        business_activities: ["place order"],
+      },
+    };
+    expect(storedMatchesSettings(stored, "custom", resourceAware, "wl+vf2")).toBe(true);
+    expect(
+      storedMatchesSettings(stored, "custom", { ...resourceAware, businessActivities: [] }, "wl+vf2"),
+    ).toBe(false);
+    expect(storedMatchesSettings(stored, "custom", leading, "wl+vf2")).toBe(false);
+    expect(
+      storedMatchesSettings(
+        { kind: "custom", metadata: { iso: "wl+vf2", extraction: "leading_1hop", leading_type: "order" } },
+        "custom",
+        leading,
+        "wl+vf2",
+      ),
+    ).toBe(true);
   });
 });
