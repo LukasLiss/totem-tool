@@ -6,10 +6,13 @@ Pure functions shared by the event-log endpoints; the only state is the
 
 import json
 import logging
+import re
 
 from totem_lib.ocel import FilterRuleError, normalize_rule
 
 logger = logging.getLogger(__name__)
+
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 # Every key `_parse_filter_params` may produce. `rules` holds the advanced
 # filter rules (attribute, relation, lifespan, variant, SQL, …) as a list of
@@ -102,12 +105,40 @@ def _parse_filter_params(request):
             result["before"] = int(raw_before)
         except (ValueError, TypeError):
             pass
+    rules = []
     raw_rules = request.query_params.get("filter_rules")
     if raw_rules:
-        rules = _parse_filter_rules(raw_rules)
-        if rules:
-            result["rules"] = rules
+        rules.extend(_parse_filter_rules(raw_rules))
+    raw_ref = request.query_params.get("filter_rules_ref")
+    if raw_ref:
+        rules.extend(_referenced_filter_rules(request, raw_ref))
+    if rules:
+        result["rules"] = rules
     return result
+
+
+def _referenced_filter_rules(request, key):
+    """The rules registered under ``key`` by this user (see ``filter_rule_sets``).
+
+    A large filter is sent by reference because its rules would not fit into
+    a request line. An unknown key is dropped and logged, like a malformed
+    rule: keys are only ever handed out by the registration endpoint and the
+    rows live as long as the user.
+    """
+    from ..models import FilterRuleSet
+
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated or not _HEX64.match(key):
+        return []
+    stored = (
+        FilterRuleSet.objects.filter(user=user, key=key).values_list("rules", flat=True).first()
+    )
+    if stored is None:
+        logger.warning("Ignoring unknown filter_rules_ref %s", key[:12])
+        return []
+    # Stored rules were normalized on registration; normalizing again keeps
+    # rows written by an older build in today's canonical form.
+    return _parse_filter_rules(json.dumps(stored))
 
 
 def _event_filter_base(fp):

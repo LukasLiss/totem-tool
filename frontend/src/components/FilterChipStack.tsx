@@ -6,12 +6,13 @@
  * values, relations, start/end activity, lifespan, variants, SQL), and an
  * Apply button while there are changes. Clicking a basic chip opens the
  * type's dialog (FilterConfigDialog); the More chip opens a menu of the set
- * advanced rules and the ones to add (AdvancedFilterDialog). On narrow
- * windows only the summary shows, with the chips in a popover.
+ * advanced rules and the ones to add (AdvancedFilterDialog). Whenever the bar
+ * does not fit its space (a narrow window, many filters), only the summary
+ * shows, with the chips in a popover.
  *
  * Applying stays explicit: every view reloads its data on it.
  */
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import axios from "axios";
 import { Calendar, CheckCheck, ChevronDown, Filter, Layers, Plus, SlidersHorizontal, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ import {
   advancedRuleSummary,
   isAdvancedRule,
   isAdvancedType,
+  largestRuleMessage,
 } from "@/lib/filterRules";
 import { useFilterStore, type FilterStats } from "@/store/filterStore";
 import {
@@ -314,6 +316,24 @@ export default function FilterChipStack() {
   const projectId: number | undefined = selectedFile?.project as number | undefined;
   const isMobile = useIsMobile();
 
+  // The full bar is used while it fits; otherwise the compact one (summary +
+  // popover). Whether it fits is measured, not guessed from the window width:
+  // it depends on the filters set, the numbers shown and the sidebar.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const [rootWidth, setRootWidth] = useState(0);
+  const [overflowing, setOverflowing] = useState(false);
+  // Width the full bar needed when it was last shown, to know when it fits again.
+  const fullWidthRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    setRootWidth(root.clientWidth);
+    const observer = new ResizeObserver(() => setRootWidth(root.clientWidth));
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
   const [dialogOpen,    setDialogOpen]    = useState(false);
   const [activeType,    setActiveType]    = useState<FilterType>("object_types");
   const [editingRule,   setEditingRule]   = useState<FilterRule | undefined>();
@@ -503,9 +523,19 @@ export default function FilterChipStack() {
           projectId,
           GLOBAL_FILTER_KEY,
           filters.length > 0 ? { rules: filters } : null,
-        ).catch(() => {
+        ).catch((err) => {
           // The filter is applied either way; only its persistence failed.
-          toast.error("The filter was applied but could not be saved to the project");
+          const code = axios.isAxiosError(err)
+            ? (err.response?.data as { code?: string } | undefined)?.code
+            : undefined;
+          if (code === "too_large") {
+            toast.error("The filter was applied but is too large to save with the project", {
+              description: largestRuleMessage(filters),
+              duration: 10000,
+            });
+          } else {
+            toast.error("The filter was applied but could not be saved to the project");
+          }
         });
       }
     } catch (err) {
@@ -595,50 +625,77 @@ export default function FilterChipStack() {
     />
   );
 
-  if (isMobile) {
-    // Narrow: the summary (with the number of filters) opens the chips in a popover.
-    return (
-      <div className="flex items-center gap-2">
+  const compact = isMobile || overflowing;
+
+  // Anything that changes the full bar's width: measure it afresh.
+  const fitKey = JSON.stringify([filters, stats, dirty, applying, !!fileId]);
+  useLayoutEffect(() => {
+    fullWidthRef.current = null;
+    setOverflowing(false);
+  }, [fitKey]);
+  // Runs before the browser paints, so a bar that does not fit is never shown.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || isMobile) return;
+    const available = root.clientWidth;
+    if (!overflowing) {
+      const needed = barRef.current?.offsetWidth ?? 0;
+      fullWidthRef.current = needed;
+      if (needed > available) setOverflowing(true);
+    } else if (fullWidthRef.current != null && fullWidthRef.current <= available) {
+      setOverflowing(false);
+    }
+  }, [rootWidth, overflowing, isMobile, fitKey]);
+
+  // One root for both layouts, so the size observer keeps watching it.
+  return (
+    <div ref={rootRef} className="flex w-full min-w-0 items-center py-1">
+      {compact ? (
+        // The summary (with the number of filters) opens the chips in a popover.
         <Popover>
           <PopoverTrigger asChild>
             <button
               type="button"
-              className={cn(CHIP, "relative min-w-0 border border-border bg-background hover:bg-muted")}
+              className={cn(CHIP, "relative min-w-0 max-w-full border border-border bg-background hover:bg-muted")}
               title="Filters"
+              data-testid="filter-bar-compact"
             >
-              <FilterSummary stats={stats} hasFile={!!fileId} filterCount={filters.length} />
+              <span className="min-w-0 overflow-hidden">
+                <FilterSummary stats={stats} hasFile={!!fileId} filterCount={filters.length} />
+              </span>
               {dirty && (
                 <span aria-hidden className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" />
               )}
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="flex w-auto flex-col items-start gap-2 p-3">
+          <PopoverContent align="start" className="flex w-auto max-w-[calc(100vw-2rem)] flex-col items-start gap-2 p-3">
             {chips}
             {applyButton}
           </PopoverContent>
         </Popover>
-        {dialog}
-      </div>
-    );
-  }
-
-  // One frame around the whole filter (label, summary, chips, Apply), so it
-  // reads as one control: the global filter of every view.
-  return (
-    <div className="py-1">
-      <div className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-muted/40 py-1 pl-3 pr-1">
-        <span className="flex shrink-0 items-center gap-1.5 text-xs font-semibold">
-          <Filter className="size-3.5 shrink-0" />
-          Filters
-        </span>
-        <div className="mx-1.5 h-5 w-px shrink-0 bg-border" />
-        <span className="shrink-0 text-xs">
-          <FilterSummary stats={stats} hasFile={!!fileId} showIcon={false} />
-        </span>
-        <div className="mx-1.5 h-5 w-px shrink-0 bg-border" />
-        {chips}
-        {applyButton}
-      </div>
+      ) : (
+        // One frame around the whole filter (label, summary, chips, Apply), so
+        // it reads as one control: the global filter of every view. `w-max`
+        // keeps every chip inside the frame; when that is wider than the space,
+        // the compact layout takes over.
+        <div
+          ref={barRef}
+          className="inline-flex h-10 w-max shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/40 py-1 pl-3 pr-1"
+          data-testid="filter-bar"
+        >
+          <span className="flex shrink-0 items-center gap-1.5 text-xs font-semibold">
+            <Filter className="size-3.5 shrink-0" />
+            Filters
+          </span>
+          <div className="mx-1.5 h-5 w-px shrink-0 bg-border" />
+          <span className="shrink-0 text-xs">
+            <FilterSummary stats={stats} hasFile={!!fileId} showIcon={false} />
+          </span>
+          <div className="mx-1.5 h-5 w-px shrink-0 bg-border" />
+          {chips}
+          {applyButton}
+        </div>
+      )}
       {dialog}
     </div>
   );
