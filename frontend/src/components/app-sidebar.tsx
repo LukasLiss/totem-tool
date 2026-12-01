@@ -21,6 +21,7 @@ import { NavOverview } from "./nav-overview";
 import { NavAnalysis } from "./nav-analysis";
 import { NavProject } from "./nav-project";
 import { NavConformance } from "./nav-conformance";
+import { NavPrediction } from "./nav-prediction";
 import { NavEditor } from "./nav-editor";
 import { NavPlayout } from "./nav-playout";
 import { getDashboards } from "@/api/dashboardApi";
@@ -88,6 +89,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
         <NavProject />
         <NavAnalysis />
         <NavConformance />
+        <NavPrediction />
         <NavDashboard
           dashboards={dashboards}
           refreshDashboards={async () => {

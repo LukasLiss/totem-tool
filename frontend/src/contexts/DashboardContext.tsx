@@ -33,6 +33,7 @@ export type ViewMode =
   // `openAssetId` opens a stored composition in the Process Area view.
   | { type: "analysis"; component: AnalysisComponent; openAssetId?: number }
   | { type: "conformance"; component: ConformanceComponent; assetId?: number }
+  | { type: "prediction" }
   | { type: "editor"; component: EditorComponent; openAssetId?: number }
   | { type: "playout" }
   | { type: "dashboard"; id: number };

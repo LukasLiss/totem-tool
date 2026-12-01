@@ -17,6 +17,7 @@ import { ModelAssetsView } from "./components/ModelAssetsView";
 import { ImageAssetsView } from "./components/ImageAssetsView";
 import { QueryAssetsView } from "./components/QueryAssetsView";
 import { ProcessAreaAssetsView } from "./components/ProcessAreaAssetsView";
+import { PredictionView } from "./components/prediction/PredictionView";
 import { EditorView } from "./editors/EditorView";
 import { PlayoutView } from "./playout/PlayoutView";
 import Grid from './components/grid';
@@ -65,6 +66,8 @@ export function ProcessOverview() {
           return <OCAlignmentView initialAssetId={viewMode.assetId} />;
         }
         return <OccnConformanceView initialAssetId={viewMode.assetId} />;
+      case 'prediction':
+        return <PredictionView />;
       case 'editor':
         return <EditorView />;
       case 'playout':
