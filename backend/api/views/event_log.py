@@ -112,11 +112,16 @@ from ._ocel_db import (
 )
 from ._filters import (
     _effective_object_types,
+    _excluded_objects_sql,
     _filtered_event_counts,
     _filtered_object_counts,
     _filtered_timestamp_range,
+    _fp_from_filter_rules,
+    _inline_params,
+    _is_filtered,
     _optional_int,
     _parse_filter_params,
+    _shadow_filter_stats,
     _should_use_cache,
 )
 from ._process_view import (
@@ -220,6 +225,14 @@ def _filtered_events_view_sql(fp: dict) -> str | None:
             "SELECT eo.event_id FROM log.main.event_object eo "
             "JOIN log.main.objects o ON eo.obj_id = o.obj_id "
             f"WHERE o.obj_type IN ({_sql_string_list(fp['object_types'])})"
+            ")"
+        )
+    if fp.get("object_rules"):
+        excluded_sql, excluded_params = _excluded_objects_sql(fp["object_rules"], schema="log.main")
+        conditions.append(
+            "event_id NOT IN ("
+            "SELECT x.event_id FROM log.main.event_object x "
+            f"WHERE x.obj_id IN ({_inline_params(excluded_sql, excluded_params)})"
             ")"
         )
     if not conditions:
@@ -820,7 +833,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
         # an unfiltered request would share one entry and serve each other's
         # results.
         fp = _parse_filter_params(request)
-        is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+        is_filtered = _is_filtered(fp)
         cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
         if _should_use_cache(request):
@@ -968,10 +981,20 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
         except (ValueError, KeyError, TypeError) as e:
             return Response({"error": f"Invalid filters: {e}"}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Object-level conditions are beyond the library's filter stack; count
+        # those in the same filter shadow the analyses read.
+        has_object_rules = any(
+            isinstance(f, dict) and f.get("enabled", True) and f.get("type") == "object_rules"
+            for f in filters_data
+        )
+
         try:
             with job_scope(request, "Applying filter") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting filtered events and objects")
-                _, stats = apply_filter_stack(db, filter_stack, stats_only=True)
+                if has_object_rules:
+                    stats = _shadow_filter_stats(db, _fp_from_filter_rules(filters_data))
+                else:
+                    _, stats = apply_filter_stack(db, filter_stack, stats_only=True)
         except JobCancelled:
             return cancelled_response()
         except Exception as e:
@@ -997,7 +1020,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
         try:
             fp = _parse_filter_params(request)
-            is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+            is_filtered = _is_filtered(fp)
             filter_cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
             if _should_use_cache(request):
@@ -1476,7 +1499,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
         try:
             fp = _parse_filter_params(request)
-            is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+            is_filtered = _is_filtered(fp)
 
             # `discover_mlpa` keys on the file alone — it takes no parameters.
             # A filtered request bypasses the cache entirely so it never serves
@@ -1536,7 +1559,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
         try:
             fp = _parse_filter_params(request)
-            is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+            is_filtered = _is_filtered(fp)
 
             # Every parameter is part of the key. Filter params are included so
             # filtered and unfiltered results occupy separate cache entries.
@@ -1652,7 +1675,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
             timeout_s = 30.0
 
         fp = _parse_filter_params(request)
-        is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+        is_filtered = _is_filtered(fp)
 
         raw_object_types = request.query_params.get("object_types")
         object_type_filter = None
@@ -1965,7 +1988,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
         try:
             fp = _parse_filter_params(request)
-            is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+            is_filtered = _is_filtered(fp)
             filter_cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
             if _should_use_cache(request):

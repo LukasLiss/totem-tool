@@ -10,7 +10,7 @@
  */
 import React, { useContext, useEffect, useState } from "react";
 import axios from "axios";
-import { Calendar, CheckCheck, Filter, Layers, Plus, X, Zap } from "lucide-react";
+import { Boxes, Calendar, CheckCheck, Filter, Layers, Plus, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -19,12 +19,16 @@ import {
   type TimeRangeParams,
   type ObjectTypesParams,
   type ActivityParams,
+  type ObjectCondition,
+  type ObjectRulesParams,
 } from "@/contexts/FilterStackContext";
 import { useFilterStack } from "@/contexts/filterStackHooks";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { FilterConfigDialog } from "./FilterConfigDialog";
+import { ObjectConditionsDialog } from "./ObjectConditionsDialog";
+import { describeCondition } from "@/lib/objectConditions";
 import { useFilterStore, type FilterStats } from "@/store/filterStore";
 import {
   applyGlobalFilterRules,
@@ -38,12 +42,13 @@ import {
   putProjectViewSetting,
 } from "@/api/projectApi";
 
-const FILTER_TYPE_ORDER: FilterType[] = ["time_range", "object_types", "activity"];
+const FILTER_TYPE_ORDER: FilterType[] = ["time_range", "object_types", "activity", "object_rules"];
 
 const TYPE_CONFIG: Record<FilterType, { icon: React.ReactElement; label: string }> = {
   time_range:   { icon: <Calendar className="size-3.5 shrink-0" />, label: "Time range"   },
   object_types: { icon: <Layers   className="size-3.5 shrink-0" />, label: "Object types" },
   activity:     { icon: <Zap      className="size-3.5 shrink-0" />, label: "Activities"   },
+  object_rules: { icon: <Boxes    className="size-3.5 shrink-0" />, label: "Object conditions" },
 };
 
 /** The chips' shared shape: 32 px tall, round, small text (the height of the other bar controls). */
@@ -72,12 +77,23 @@ function getSlotLabel(rule: FilterRule): string {
       const { include } = rule.params as ActivityParams;
       return include.length === 0 ? "No activities" : `Activities (${include.length})`;
     }
+    case "object_rules": {
+      const { rules } = rule.params as ObjectRulesParams;
+      return rules.length === 1 ? describeCondition(rules[0]) : `Object conditions (${rules.length})`;
+    }
   }
 }
 
 /** What a rule does, without its id: two rules that filter alike compare equal. */
 const ruleKey = (rule: FilterRule | undefined) =>
   rule ? JSON.stringify({ type: rule.type, enabled: rule.enabled, params: rule.params }) : "";
+
+/** Chip tooltip; object conditions list every condition, one per line. */
+function getSlotTitle(rule: FilterRule): string {
+  if (rule.type !== "object_rules") return `Edit: ${getSlotLabel(rule)}`;
+  const { rules } = rule.params as ObjectRulesParams;
+  return ["Edit object conditions:", ...rules.map((r) => `• ${describeCondition(r)}`)].join("\n");
+}
 
 const fmtStat = (n: number) => n.toLocaleString();
 
@@ -185,7 +201,7 @@ function FilterChip({
       <button
         type="button"
         onClick={onOpen}
-        title={`Edit: ${text}`}
+        title={getSlotTitle(rule)}
         className="flex h-full min-w-0 items-center gap-1.5 rounded-l-full pl-3"
       >
         {icon}
@@ -282,7 +298,7 @@ export default function FilterChipStack() {
       if (stale) return;
 
       if (rules) {
-        replaceFilters(["time_range", "object_types", "activity"], rules);
+        replaceFilters(FILTER_TYPE_ORDER, rules);
         applyGlobalFilterRules(fileId, rules).catch(() => {});
         return;
       }
@@ -347,6 +363,13 @@ export default function FilterChipStack() {
     setActiveType(type);
     setEditingRule(existing);
     setDialogOpen(true);
+  }
+
+  function handleObjectRulesSubmit(rules: ObjectCondition[]) {
+    if (editingRule) removeFilter(editingRule.id);
+    if (rules.length > 0) {
+      addFilter({ type: "object_rules", enabled: true, params: { rules } });
+    }
   }
 
   function handleSubmit(params: FilterRule["params"]) {
@@ -432,19 +455,30 @@ export default function FilterChipStack() {
   );
 
   const dialog = (
-    <FilterConfigDialog
-      open={dialogOpen}
-      onClose={() => setDialogOpen(false)}
-      filterType={activeType}
-      existingRule={editingRule}
-      availableObjectTypes={objectTypes}
-      availableActivities={activities}
-      onSubmit={handleSubmit}
-      icon={TYPE_CONFIG[activeType].icon}
-      titleLabel={TYPE_CONFIG[activeType].label}
-      hasFile={!!fileId}
-      fileId={fileId}
-    />
+    <>
+      <ObjectConditionsDialog
+        open={dialogOpen && activeType === "object_rules"}
+        onClose={() => setDialogOpen(false)}
+        existing={editingRule ? (editingRule.params as ObjectRulesParams).rules : undefined}
+        objectTypes={objectTypes}
+        activities={activities}
+        hasFile={!!fileId}
+        onSubmit={handleObjectRulesSubmit}
+      />
+      <FilterConfigDialog
+        open={dialogOpen && activeType !== "object_rules"}
+        onClose={() => setDialogOpen(false)}
+        filterType={activeType}
+        existingRule={editingRule}
+        availableObjectTypes={objectTypes}
+        availableActivities={activities}
+        onSubmit={handleSubmit}
+        icon={TYPE_CONFIG[activeType].icon}
+        titleLabel={TYPE_CONFIG[activeType].label}
+        hasFile={!!fileId}
+        fileId={fileId}
+      />
+    </>
   );
 
   if (isMobile) {

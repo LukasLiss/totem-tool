@@ -4,6 +4,20 @@ Pure functions shared by the event-log endpoints; the only state is the
 ``db`` handle passed in.
 """
 
+import json
+import math
+
+# Every key `_parse_filter_params` can produce. A request is filtered when
+# any of them is present.
+FILTER_KEYS = ("after", "before", "activities", "object_types", "object_rules")
+
+OBJECT_RULE_KINDS = ("duration", "event_count", "activity", "endpoints", "follows")
+_MAX_OBJECT_RULES = 20
+
+
+def _is_filtered(fp) -> bool:
+    return any(k in fp for k in FILTER_KEYS)
+
 
 def _should_use_cache(request) -> bool:
     """Check if the request should use cache (default: True).
@@ -59,7 +73,207 @@ def _parse_filter_params(request):
             result["before"] = int(raw_before)
         except (ValueError, TypeError):
             pass
+    rules = _parse_object_rules(request.query_params.get("object_rules"))
+    if rules:
+        result["object_rules"] = rules
     return result
+
+
+def _parse_object_rules(raw) -> list[dict]:
+    """Decode the JSON ``object_rules`` param; unusable conditions are dropped."""
+    if not raw:
+        return []
+    try:
+        decoded = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return []
+    if not isinstance(decoded, list):
+        return []
+    rules = (_normalize_object_rule(r) for r in decoded[:_MAX_OBJECT_RULES])
+    return [r for r in rules if r is not None]
+
+
+def _str_list(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return sorted({v for v in value if isinstance(v, str) and v})
+
+
+def _bound(value, integer: bool):
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError("not a number")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError("bound must be a finite, non-negative number")
+    return int(number) if integer else number
+
+
+def _normalize_object_rule(raw) -> dict | None:
+    """Canonical form of one object-level condition, or None when unusable.
+
+    The canonical form doubles as part of cache keys, so its keys are always
+    built in the same order and its lists are sorted.
+    """
+    if not isinstance(raw, dict):
+        return None
+    kind = raw.get("kind")
+    object_type = raw.get("object_type")
+    if kind not in OBJECT_RULE_KINDS or not isinstance(object_type, str) or not object_type:
+        return None
+    rule = {"kind": kind, "object_type": object_type}
+    try:
+        if kind in ("duration", "event_count"):
+            integer = kind == "event_count"
+            lo, hi = _bound(raw.get("min"), integer), _bound(raw.get("max"), integer)
+            if lo is None and hi is None:
+                return None
+            rule["min"], rule["max"] = lo, hi
+        elif kind == "activity":
+            mode, activities = raw.get("mode"), _str_list(raw.get("activities"))
+            if mode not in ("any", "all", "none") or not activities:
+                return None
+            rule["mode"], rule["activities"] = mode, activities
+        elif kind == "endpoints":
+            start, end = _str_list(raw.get("start")), _str_list(raw.get("end"))
+            if not start and not end:
+                return None
+            rule["start"], rule["end"] = start, end
+        else:  # follows
+            source, target = raw.get("from"), raw.get("to")
+            if not isinstance(source, str) or not source or not isinstance(target, str) or not target:
+                return None
+            rule["from"], rule["to"] = source, target
+            rule["negate"] = bool(raw.get("negate", False))
+    except (TypeError, ValueError):
+        return None
+    return rule
+
+
+def _placeholders(values) -> str:
+    return ",".join("?" for _ in values)
+
+
+def _object_rule_passing_sql(rule: dict, schema: str) -> tuple[str, list]:
+    """SELECT of the ids of ``rule['object_type']`` objects satisfying ``rule``.
+
+    Judged on each object's complete history in the log (``schema`` tables,
+    never the filter shadows), so e.g. a duration means the object's whole
+    lifecycle, not the part left by a time-range filter. Events of one object
+    are ordered by timestamp, ties broken by event id.
+    """
+    trace = (
+        "(SELECT eo.obj_id, e.event_id, e.activity, e.timestamp_unix "
+        f"FROM {schema}.event_object eo "
+        f"JOIN {schema}.events e ON e.event_id = eo.event_id "
+        f"JOIN {schema}.objects o ON o.obj_id = eo.obj_id "
+        "WHERE o.obj_type = ?) tr"
+    )
+    params: list = [rule["object_type"]]
+    kind = rule["kind"]
+
+    if kind in ("duration", "event_count"):
+        measure = (
+            "MAX(timestamp_unix) - MIN(timestamp_unix)" if kind == "duration" else "COUNT(*)"
+        )
+        conditions = []
+        if rule["min"] is not None:
+            conditions.append(f"{measure} >= ?")
+            params.append(rule["min"])
+        if rule["max"] is not None:
+            conditions.append(f"{measure} <= ?")
+            params.append(rule["max"])
+        return f"SELECT obj_id FROM {trace} GROUP BY obj_id HAVING {' AND '.join(conditions)}", params
+
+    if kind == "activity":
+        activities = rule["activities"]
+        ph = _placeholders(activities)
+        params.extend(activities)
+        if rule["mode"] == "any":
+            return f"SELECT DISTINCT obj_id FROM {trace} WHERE activity IN ({ph})", params
+        if rule["mode"] == "all":
+            params.append(len(activities))
+            return (
+                f"SELECT obj_id FROM {trace} GROUP BY obj_id "
+                f"HAVING COUNT(DISTINCT activity) FILTER (WHERE activity IN ({ph})) = ?"
+            ), params
+        return (
+            f"SELECT obj_id FROM {trace} GROUP BY obj_id "
+            f"HAVING COUNT(*) FILTER (WHERE activity IN ({ph})) = 0"
+        ), params
+
+    if kind == "endpoints":
+        ends = (
+            "SELECT obj_id, "
+            "arg_min(activity, (timestamp_unix, event_id)) AS first_act, "
+            "arg_max(activity, (timestamp_unix, event_id)) AS last_act "
+            f"FROM {trace} GROUP BY obj_id"
+        )
+        conditions = []
+        if rule["start"]:
+            conditions.append(f"first_act IN ({_placeholders(rule['start'])})")
+            params.extend(rule["start"])
+        if rule["end"]:
+            conditions.append(f"last_act IN ({_placeholders(rule['end'])})")
+            params.extend(rule["end"])
+        return f"SELECT obj_id FROM ({ends}) ends WHERE {' AND '.join(conditions)}", params
+
+    # follows: `from` directly followed by `to` somewhere in the object's trace.
+    pairs = (
+        "SELECT obj_id, activity, "
+        "LEAD(activity) OVER (PARTITION BY obj_id ORDER BY timestamp_unix, event_id) AS next_act "
+        f"FROM {trace}"
+    )
+    params.extend([rule["from"], rule["to"]])
+    has_pair = f"SELECT DISTINCT obj_id FROM ({pairs}) p WHERE activity = ? AND next_act = ?"
+    if not rule["negate"]:
+        return has_pair, params
+    # Negated: objects with a trace that lacks the pair. The trace appears
+    # twice, so its object-type parameter does too, ahead of the pair's.
+    return (
+        f"SELECT DISTINCT obj_id FROM {trace} WHERE obj_id NOT IN ({has_pair})",
+        [rule["object_type"], *params],
+    )
+
+
+def _excluded_objects_sql(rules: list[dict], schema: str = "main") -> tuple[str, list]:
+    """SELECT of the ids of every object some object-level condition rejects.
+
+    A condition only judges objects of its own type: those that fail it are
+    excluded, objects of other types are left alone.
+    """
+    parts, params = [], []
+    for rule in rules:
+        passing, passing_params = _object_rule_passing_sql(rule, schema)
+        parts.append(
+            f"SELECT obj_id FROM {schema}.objects "
+            f"WHERE obj_type = ? AND obj_id NOT IN ({passing})"
+        )
+        params.extend([rule["object_type"], *passing_params])
+    return " UNION ".join(parts), params
+
+
+def _sql_literal(value) -> str:
+    if isinstance(value, bool):
+        raise TypeError("unexpected bool parameter")
+    if isinstance(value, (int, float)):
+        return repr(value)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _inline_params(sql: str, params: list) -> str:
+    """Substitute ``?`` placeholders with escaped literals, for SQL that
+    cannot take bound parameters (views). Only for SQL built in this module,
+    which contains no other question marks."""
+    pieces = sql.split("?")
+    if len(pieces) != len(params) + 1:
+        raise ValueError("placeholder/parameter count mismatch")
+    out = [pieces[0]]
+    for value, piece in zip(params, pieces[1:]):
+        out.append(_sql_literal(value))
+        out.append(piece)
+    return "".join(out)
 
 
 def _event_filter_base(fp):
@@ -111,8 +325,69 @@ def _event_filter_base(fp):
     return from_where, params, uses_join
 
 
+def _in_filter_shadow(fp, db, count):
+    """Run ``count({}, db)`` inside the filter shadow of ``fp``.
+
+    For object-level conditions, which the plain WHERE clauses below cannot
+    express: in the shadow the unqualified tables already hold the filtered
+    log, so the unfiltered code path counts it.
+    """
+    from ._ocel_db import _filter_shadow
+
+    with _filter_shadow(db, fp):
+        return count({}, db)
+
+
+def _fp_from_filter_rules(filters) -> dict:
+    """The parsed-filter dict for a list of FilterRule dicts, mirroring how the
+    frontend turns its rules into query params (``buildFilterParams``)."""
+    fp: dict = {}
+    for rule in filters or []:
+        if not isinstance(rule, dict) or not rule.get("enabled", True):
+            continue
+        params = rule.get("params") or {}
+        kind = rule.get("type")
+        if kind == "time_range":
+            for key in ("after", "before"):
+                if params.get(key) is not None:
+                    fp[key] = int(params[key])
+        elif kind in ("object_types", "activity"):
+            include = _str_list(params.get("include"))
+            if include:
+                fp["object_types" if kind == "object_types" else "activities"] = include
+        elif kind == "object_rules":
+            rules = _parse_object_rules(params.get("rules"))
+            if rules:
+                fp["object_rules"] = rules
+    return fp
+
+
+def _shadow_filter_stats(db, fp) -> dict:
+    """Before/after event and object counts of the log under ``fp``, counted in
+    the same filter shadow the analyses read."""
+    from ._ocel_db import _filter_shadow
+
+    n_events, n_objects = db.conn.execute(
+        "SELECT (SELECT COUNT(*) FROM main.events), (SELECT COUNT(*) FROM main.objects)"
+    ).fetchone()
+    with _filter_shadow(db, fp):
+        events_after, objects_after = db.conn.execute(
+            "SELECT (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM objects)"
+        ).fetchone()
+    return {
+        "event_count_before": n_events,
+        "event_count_after": events_after,
+        "event_percentage": events_after / n_events if n_events else 0.0,
+        "object_count_before": n_objects,
+        "object_count_after": objects_after,
+        "object_percentage": objects_after / n_objects if n_objects else 0.0,
+    }
+
+
 def _filtered_event_counts(fp, db):
     """Return (num_events, num_unique_activities) respecting all active filters."""
+    if "object_rules" in fp:
+        return _in_filter_shadow(fp, db, _filtered_event_counts)
     from_where, params, uses_join = _event_filter_base(fp)
     if uses_join:
         n_events = db.conn.execute(f"SELECT COUNT(DISTINCT e.event_id) {from_where}", params).fetchone()[0]
@@ -125,6 +400,8 @@ def _filtered_event_counts(fp, db):
 
 def _filtered_timestamp_range(fp, db):
     """Return (earliest_timestamp, newest_timestamp) respecting all active filters."""
+    if "object_rules" in fp:
+        return _in_filter_shadow(fp, db, _filtered_timestamp_range)
     from_where, params, uses_join = _event_filter_base(fp)
     if uses_join:
         ts_sql = f"SELECT MIN(e.timestamp_unix), MAX(e.timestamp_unix) {from_where}"
@@ -142,6 +419,8 @@ def _filtered_object_counts(fp, db):
     event_object join table.  Object-type filters narrow by obj_type in both
     cases.
     """
+    if "object_rules" in fp:
+        return _in_filter_shadow(fp, db, _filtered_object_counts)
     has_event_filter = "after" in fp or "before" in fp or "activities" in fp
     has_type_filter = "object_types" in fp
 

@@ -1,5 +1,7 @@
 import { create } from "zustand";
-import type { FilterRule, TimeRangeParams, ObjectTypesParams, ActivityParams } from "@/contexts/FilterStackContext";
+import type {
+  FilterRule, TimeRangeParams, ObjectTypesParams, ActivityParams, ObjectRulesParams,
+} from "@/contexts/FilterStackContext";
 
 /** How much of the log survives the applied global filter. */
 export type FilterStats = {
@@ -74,6 +76,9 @@ export function buildFilterParams(rules: FilterRule[]): Record<string, string> {
     } else if (rule.type === "activity") {
       const p = rule.params as ActivityParams;
       if (p.include.length > 0) params.activities = p.include.join(",");
+    } else if (rule.type === "object_rules") {
+      const p = rule.params as ObjectRulesParams;
+      if (p.rules.length > 0) params.object_rules = JSON.stringify(p.rules);
     }
   }
   return params;

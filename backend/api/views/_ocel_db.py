@@ -13,6 +13,7 @@ from totem_lib.ocel import OcelDuckDB, import_ocel_db
 from totem_lib.ocel.validation import OCELValidationException, validate_ocel
 
 from ..jobs import watch_connection
+from ._filters import _excluded_objects_sql, _is_filtered
 
 
 def _build_ocel_db_from_path(path: str, strict_mode: bool = False) -> OcelDuckDB:
@@ -305,12 +306,12 @@ def _filter_shadow(db, fp):
     ``db.conn`` once a filter is actually active, so an unfiltered request
     never needs a live connection.
     """
-    has_filter = any(k in fp for k in ("after", "before", "activities", "object_types"))
-    if not has_filter:
+    if not _is_filtered(fp):
         yield
         return
 
     conn = db.conn
+    object_rules = fp.get("object_rules")
 
     # Event-level predicates (time window / activity set). These decide which
     # *events* survive and are independent of the object-type predicate.
@@ -341,18 +342,40 @@ def _filter_shadow(db, fp):
     # slow one on a large log) must not leave the shadows created so far in
     # place, or they would filter every later request on this connection.
     try:
+        # Object-level conditions (lifecycle duration, event count, contained
+        # activities, ...) reject whole objects of their type, judged on the
+        # complete log. A rejected object goes, and so does every event it
+        # takes part in, so no fragment of a rejected case survives through
+        # another object that shares its events.
+        if object_rules:
+            excluded_sql, excluded_params = _excluded_objects_sql(object_rules)
+            conn.execute(
+                f"CREATE OR REPLACE TEMP TABLE _shadow_excluded AS {excluded_sql}",
+                excluded_params,
+            )
+            object_exclusion = "AND obj_id NOT IN (SELECT obj_id FROM _shadow_excluded)"
+            relation_exclusion = (
+                "AND eo.event_id NOT IN ("
+                "SELECT x.event_id FROM main.event_object x "
+                "WHERE x.obj_id IN (SELECT obj_id FROM _shadow_excluded))"
+            )
+        else:
+            object_exclusion = relation_exclusion = ""
+
         if "object_types" in fp:
             placeholders = ",".join("?" for _ in fp["object_types"])
             conn.execute(
                 f"""
                 CREATE OR REPLACE TEMP TABLE objects AS
-                SELECT * FROM main.objects WHERE obj_type IN ({placeholders})
+                SELECT * FROM main.objects
+                WHERE obj_type IN ({placeholders}) {object_exclusion}
                 """,
                 list(fp["object_types"]),
             )
         else:
             conn.execute(
-                "CREATE OR REPLACE TEMP TABLE objects AS SELECT * FROM main.objects"
+                "CREATE OR REPLACE TEMP TABLE objects AS "
+                f"SELECT * FROM main.objects WHERE TRUE {object_exclusion}"
             )
 
         if event_conditions:
@@ -373,6 +396,7 @@ def _filter_shadow(db, fp):
             CREATE OR REPLACE TEMP TABLE event_object AS
             SELECT eo.* FROM main.event_object eo
             WHERE eo.obj_id IN (SELECT obj_id FROM objects) {event_restriction}
+            {relation_exclusion}
         """)
 
         # An event survives if it passes the event-level predicates *and* still has
@@ -385,6 +409,9 @@ def _filter_shadow(db, fp):
         """)
         if event_conditions:
             conn.execute("DROP TABLE IF EXISTS _shadow_events_pre")
+        if object_rules:
+            conn.execute("DROP TABLE IF EXISTS _shadow_excluded")
+        if event_conditions or object_rules:
             # Objects may be left with no relation at all once events are gone.
             conn.execute("""
                 CREATE OR REPLACE TEMP TABLE objects AS
@@ -413,7 +440,7 @@ def _filter_shadow(db, fp):
         _drop_filter_shadow(conn)
 
 
-_SHADOW_TABLES = ("objects", "event_object", "events", "_shadow_events_pre")
+_SHADOW_TABLES = ("objects", "event_object", "events", "_shadow_events_pre", "_shadow_excluded")
 # A cancelled job keeps interrupting its connection until the view has unwound
 # (see `api.jobs`), and an interrupt can hit a DROP here. A retry right after
 # it goes through; the bound only keeps a broken connection from looping.
