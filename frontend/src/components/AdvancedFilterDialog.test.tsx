@@ -145,4 +145,30 @@ describe("AdvancedFilterDialog", () => {
     await waitFor(() => expect(screen.getByTestId("advanced-filter-preview").textContent).toContain("1 of 3 objects of type order"));
     expect(screen.getByRole("button", { name: "Done" })).toHaveProperty("disabled", true);
   });
+
+  it("refuses a selection too large to store, saying why", async () => {
+    // A few very long values: past the per-rule budget without rendering thousands of rows.
+    const values = Array.from({ length: 40 }, (_, i) => ({ name: `customer-${i}-${"x".repeat(7000)}`, count: 1 }));
+    get.mockImplementation(async (_url: string, config?: { params?: Record<string, string> }) =>
+      config?.params?.kind === "attributes"
+        ? { data: { total: 40, attributes: [{ name: "customer", non_null_count: 40, distinct_count: 40, numeric: false }] } }
+        : {
+            data: {
+              values, truncated: false, total: 40, non_null_count: 40, null_count: 0,
+              distinct_count: 40, numeric: false, min: null, max: null,
+            },
+          },
+    );
+    const { onSubmit } = renderDialog({ filterType: "event_attribute" });
+    await waitFor(() => expect(screen.getByText(/^customer-0-/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /^Select all/ }));
+    await waitFor(() =>
+      expect(screen.getByTestId("advanced-filter-preview").textContent).toContain("Too many values selected (40)."),
+    );
+    const done = screen.getByRole("button", { name: "Done" });
+    expect(done).toHaveProperty("disabled", true);
+    fireEvent.click(done);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
 });

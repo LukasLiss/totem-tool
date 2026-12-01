@@ -46,7 +46,7 @@ import type {
   StartEndActivityParams,
   VariantParams,
 } from "@/contexts/FilterStackContext";
-import { ADVANCED_TYPE_META, formatDuration } from "@/lib/filterRules";
+import { ADVANCED_TYPE_META, formatDuration, ruleSizeProblem } from "@/lib/filterRules";
 
 type OptionItem = { name: string; count: number };
 
@@ -858,9 +858,13 @@ function AdvancedFilterForm({
     }
   })();
 
-  const preview = useRulePreview(fileId, filterType, params);
+  // A selection too large to send and store is refused here, with the reason,
+  // rather than failing later when the filter is applied or saved.
+  const sizeProblem = ruleSizeProblem(filterType, params);
+  const preview = useRulePreview(fileId, filterType, sizeProblem ? null : params);
   const unchanged = existingRule != null && JSON.stringify(existingRule.params) === JSON.stringify(params);
-  const canSubmit = params != null && !preview.error && !preview.loading && !!fileId && !unchanged;
+  const canSubmit =
+    params != null && !sizeProblem && !preview.error && !preview.loading && !!fileId && !unchanged;
 
   function submit() {
     if (!params || !canSubmit) return;
@@ -1263,7 +1267,9 @@ function AdvancedFilterForm({
   // -- the preview line ----------------------------------------------------------
   const share = (p: PreviewPart) => (p.total > 0 ? ` (${Math.round((p.matched / p.total) * 100)}%)` : "");
   let previewLine: React.ReactNode = null;
-  if (preview.error) {
+  if (sizeProblem) {
+    previewLine = <span className="text-destructive">{sizeProblem}</span>;
+  } else if (preview.error) {
     previewLine = <span className="text-destructive">{preview.error}</span>;
   } else if (preview.loading) {
     previewLine = <span className="text-muted-foreground">Checking…</span>;
