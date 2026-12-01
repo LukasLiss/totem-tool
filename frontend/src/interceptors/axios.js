@@ -1,5 +1,6 @@
 import axios from "axios";
 import { useFilterStore, buildFilterParams } from "@/store/filterStore";
+import { shortenFilterRules } from "@/lib/filterRuleRefs";
 import {
   computationFileId,
   computationLabel,
@@ -241,6 +242,17 @@ function finishTrackedJob(config) {
   const id = config && config._totemJobId;
   if (id) useComputationStore.getState().finish(id);
 }
+
+/**
+ * Large filters by reference
+ * --------------------------
+ * A long `filter_rules` parameter (a filter selecting hundreds of variants or
+ * values) is swapped for `filter_rules_ref`, the key of the rules registered
+ * with the backend, so the request line stays short (see
+ * `lib/filterRuleRefs.ts`). Registered before the filter injection below and
+ * therefore run after it: axios runs request interceptors in reverse order.
+ */
+axios.interceptors.request.use((config) => shortenFilterRules(config));
 
 axios.interceptors.request.use((config) => {
   if (config._skipGlobalFilter) return config;

@@ -645,6 +645,26 @@ class ProjectComponentFilter(models.Model):
     class Meta:
         unique_together = [("user", "project", "component_key")]
 
+class FilterRuleSet(models.Model):
+    """A list of advanced filter rules, stored so requests can name it by key.
+
+    Filters travel as query parameters on every data request. A variant or
+    value selection can list thousands of ids, far more than a request line
+    holds (gunicorn refuses lines over 4 KiB, Django's dev server over 64 KiB),
+    so the frontend registers a large rule list once and sends
+    ``filter_rules_ref=<key>`` instead. The key is a hash of the normalized
+    rules, so the same filter always maps to the same row.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="filter_rule_sets")
+    key = models.CharField(max_length=64)
+    rules = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("user", "key")]
+
+
 class SeedState(models.Model):
     """Records one-off provisioning that must never run twice.
 

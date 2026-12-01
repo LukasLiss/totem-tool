@@ -73,6 +73,10 @@ GLOBAL_FILTER_KEY = "global-filter"
 # What an import reports when it had to drop the filter.
 WARN_GLOBAL_FILTER_DROPPED = "global_filter_dropped"
 
+# All view settings of an imported project together: the filter's budget plus
+# room for the layout preferences (16 KiB each).
+MAX_VIEW_SETTINGS_BYTES = 1024 * 1024 + 512 * 1024
+
 PROJECT_BUNDLE_SCHEMA = "totem-project"
 PROJECT_BUNDLE_VERSION = 1
 
@@ -435,8 +439,10 @@ def clean_view_settings(raw):
     Returns ``(settings, warnings)``. A bundle is a file, so the blob is not
     stored verbatim the way the view-settings endpoint's own writes are:
 
-    * the whole thing is held to ``preferences_error``, the same size and shape
-      rule ``PUT /api/projects/<id>/view-settings/<key>/`` enforces;
+    * every entry is held to the size budget
+      ``PUT /api/projects/<id>/view-settings/<key>/`` gives its key (the
+      global filter gets a larger one than layout preferences); an entry over
+      it is left out on its own, the others are kept;
     * the global filter is parsed with ``FilterStack.from_dict`` — the very
       call ``apply_filters`` makes — because unlike every other entry here it
       decides which events a user is shown.
@@ -454,27 +460,42 @@ def clean_view_settings(raw):
     # duckdb, and this module is imported by the viewset at startup.
     from totem_lib.ocel import FilterStack
 
-    from .view_preferences import preferences_error
+    from .view_preferences import max_bytes_for_key
 
     warnings = []
     if not isinstance(raw, dict):
         return {}, warnings
 
-    if preferences_error(raw) is not None:
-        # Too large, or not JSON-serialisable. Keep the import, drop the lot:
-        # view settings are preferences, not content.
-        return {}, [
+    # Too large or not JSON-serialisable: leave that entry out and keep the
+    # import going, view settings are preferences, not content. Entries are
+    # judged one by one so a large filter does not cost the layouts, and the
+    # sum is bounded so a file cannot bloat the project with many entries.
+    settings, dropped, total = {}, [], 0
+    for key, value in raw.items():
+        try:
+            size = len(json.dumps(value))
+        except (TypeError, ValueError):
+            size = None
+        if not isinstance(key, str) or size is None or size > max_bytes_for_key(key):
+            dropped.append(str(key))
+            continue
+        settings[key] = value
+        total += size
+    if total > MAX_VIEW_SETTINGS_BYTES:
+        dropped, settings = list(raw), {}
+    if dropped:
+        warnings.append(
             {
                 "code": WARN_GLOBAL_FILTER_DROPPED,
                 "component_name": None,
                 "detail": (
-                    "The project's saved view settings were too large to store "
-                    "and were left out. Everything else was imported."
+                    "Some of the project's saved view settings were too large to "
+                    f"store and were left out ({', '.join(sorted(dropped))}). "
+                    "Everything else was imported."
                 ),
             }
-        ]
+        )
 
-    settings = dict(raw)
     stored = settings.get(GLOBAL_FILTER_KEY)
     if stored is None:
         return settings, warnings
