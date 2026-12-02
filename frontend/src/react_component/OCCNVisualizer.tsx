@@ -537,6 +537,14 @@ function OCCNVisualizer({
         [data-occn-readonly] .react-flow__edge.inactive {
           pointer-events: auto;
         }
+        /* The net's layer moves as one (as on the OC Petri net): otherwise the
+           browser repaints its nodes on every frame of panning or zooming
+           beside the arcs' own layers (index.css), and the glass of the pill
+           and the legend above is rendered unreliably — stale, unblurred or
+           stuttering. As its own layer the net is only shifted. */
+        [data-occn-readonly] .react-flow__viewport {
+          will-change: transform;
+        }
       `}</style>
       <OccnRenderContext.Provider value={renderContext}>
         <ReactFlow

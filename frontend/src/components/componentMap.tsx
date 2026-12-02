@@ -1764,25 +1764,26 @@ export const OCPNComponent: React.FC<ComponentProps> = ({
     );
   }
 
-  // VIEW MODE: Render the OCPN visualizer with stored settings
+  // VIEW MODE: Render the OCPN visualizer with stored settings; like the
+  // other graph canvases, its title (with the filters) sits on the canvas.
   return (
-    <div className="w-full h-full flex flex-col bg-white">
-      <WidgetHeader label="OC Petri Net" filterEnabled={filterEnabled} onToggleFilter={() => setFilterEnabled(p => !p)} fileId={selectedFile?.id} onLocalFilterChange={handleLocalFilterChange} localFilterParams={localFilterParams} />
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <OCPNVisualizer
-          height="100%"
-          fileId={selectedFile?.id}
-          autoStart={automaticLoading}
-          defaultTimeoutS={timeoutS}
-          showControls={true}
-          filterEnabled={filterEnabled}
-          localFilterParams={localFilterParams}
-          onTimeoutSChange={(t) => {
-            setTimeoutS(t);
-            onUpdate?.({ timeout_s: t } as Partial<typeof node>);
-          }}
-        />
-      </div>
+    <div className="w-full h-full bg-white">
+      <OCPNVisualizer
+        height="100%"
+        fileId={selectedFile?.id}
+        autoStart={automaticLoading}
+        defaultTimeoutS={timeoutS}
+        showControls={true}
+        showTitle
+        filterEnabled={filterEnabled}
+        onToggleFilter={() => setFilterEnabled(p => !p)}
+        localFilterParams={localFilterParams}
+        onLocalFilterChange={handleLocalFilterChange}
+        onTimeoutSChange={(t) => {
+          setTimeoutS(t);
+          onUpdate?.({ timeout_s: t } as Partial<typeof node>);
+        }}
+      />
     </div>
   );
 };
