@@ -362,7 +362,7 @@ export function NavDashboard({
                         if (next) setDashboardname("");
                       }}
                     >
-                      <SidebarMenuSubButton asChild className="cursor-pointer">
+                      <SidebarMenuSubButton asChild>
                         <DialogTrigger>
                           <Plus className="w-4 h-4 shrink-0" />
                           <span className="truncate">Add Dashboard</span>
@@ -418,7 +418,6 @@ export function NavDashboard({
                       own menu. The file picker is the dialog. */}
                   <SidebarMenuSubItem>
                     <SidebarMenuSubButton
-                      className="cursor-pointer"
                       aria-disabled={isSubmitting}
                       onClick={() => {
                         if (!isSubmitting) handleImport();

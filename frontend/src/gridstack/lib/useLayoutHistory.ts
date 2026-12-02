@@ -128,9 +128,17 @@ export function useLayoutHistory({
     // another part's handler.
     const el = grid.el;
     LAYOUT_EVENTS.forEach((name) => el.addEventListener(name, record));
+    // A resize does not reliably end in a "change" event on the dashboard
+    // (GridStack can reset its "before" position mid-gesture, and then sees
+    // nothing to report), so the end of every pointer gesture records too.
+    // Harmless when nothing moved: record() keeps no step for an unchanged
+    // layout. Capture phase on the document, so a release outside the grid
+    // counts as well.
+    document.addEventListener("pointerup", record, true);
     return () => {
       window.clearTimeout(timer);
       LAYOUT_EVENTS.forEach((name) => el.removeEventListener(name, record));
+      document.removeEventListener("pointerup", record, true);
     };
   }, [grid, active, take, reset, publish]);
 

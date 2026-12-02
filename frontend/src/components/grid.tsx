@@ -265,11 +265,15 @@ const GridContent: React.FC = () => {
     document.addEventListener("pointermove", onPointerMove, true);
     document.addEventListener("pointerup", hideDropRows, true);
     return () => {
-      grid.off("dragstart resizestart");
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("pointermove", onPointerMove, true);
       document.removeEventListener("pointerup", hideDropRows, true);
       stopAutoScroll();
+      // Leaving the dashboard while editing: the provider has destroyed the
+      // grid already (its cleanup runs before this one), and touching it then
+      // threw, which blanked the whole page. Nothing is left to reset.
+      if (!grid.el) return;
+      grid.off("dragstart resizestart");
       grid.updateOptions({ minRow: 0 });
     };
   }, [isEditMode, grid]);
@@ -357,10 +361,11 @@ const GridContent: React.FC = () => {
     // Only a different dashboard should tear the grid down and rebuild it.
   }, [selectedDashboard]);
 
-  const handleSave = async () => {
+  /** Saves what is on screen; resolves to whether it was saved. */
+  const handleSave = async (): Promise<boolean> => {
     if (!selectedDashboard) {
       toast.error("No dashboard selected!");
-      return;
+      return false;
     }
     const layout = getGridLayout();
     const fingerprint = layoutFingerprint(layout);
@@ -380,11 +385,12 @@ const GridContent: React.FC = () => {
     const pending = { fingerprint, done };
     pendingSaveRef.current = pending;
     setIsSaving(true);
-    await done;
+    const saved = await done;
     if (pendingSaveRef.current === pending) {
       pendingSaveRef.current = null;
       setIsSaving(false);
     }
+    return saved;
   };
 
   /**
@@ -442,6 +448,24 @@ const GridContent: React.FC = () => {
       return;
     }
     void reloadSavedLayout();
+  };
+
+  /**
+   * Save, then leave: to the page that was clicked, or out of edit mode. If
+   * the save fails the dialog stays open (the error toast says so) and the
+   * changes stay on screen.
+   */
+  const saveAndLeave = async () => {
+    if (!(await handleSave())) return;
+    setIsConfirmingDiscard(false);
+    setIsEditMode(false);
+    const next = pendingNavigation;
+    setPendingNavigation(null);
+    if (next) {
+      allowNavigationRef.current = true;
+      setViewMode(next);
+      allowNavigationRef.current = false;
+    }
   };
 
   return (
@@ -534,18 +558,23 @@ const GridContent: React.FC = () => {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Discard layout changes?</DialogTitle>
+            <DialogTitle>Save layout changes?</DialogTitle>
             <DialogDescription>
               This dashboard has layout changes that have not been saved.
-              Leaving edit mode now loses them.
+              {pendingNavigation
+                ? " Save them before you go, or leave without them."
+                : " Save them before leaving edit mode, or discard them."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={keepEditing}>
+            <Button variant="outline" onClick={keepEditing} disabled={isSaving}>
               Keep editing
             </Button>
-            <Button variant="destructive" onClick={discardChanges}>
+            <Button variant="destructive" onClick={discardChanges} disabled={isSaving}>
               Discard changes
+            </Button>
+            <Button onClick={() => void saveAndLeave()} disabled={isSaving}>
+              {isSaving ? "Saving…" : "Save and leave"}
             </Button>
           </DialogFooter>
         </DialogContent>

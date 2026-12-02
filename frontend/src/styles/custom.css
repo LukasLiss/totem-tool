@@ -159,6 +159,22 @@
   body {
     @apply bg-background text-foreground;
   }
+
+  /* Everything clickable shows the hand, everywhere in the tool. Tailwind 4
+     gives buttons the arrow; custom clickable rows and chips already used the
+     hand, so the two looked mixed. Disabled controls keep the arrow. A
+     component's own cursor class (grab, resize, …) still wins over this. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not(:disabled),
+  [role="checkbox"]:not(:disabled),
+  [role="radio"]:not(:disabled),
+  [role="combobox"]:not(:disabled),
+  [role="slider"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
 }
 
 /* Thin scrollbar for OrgaMining node tooltip and all scrollable children */
