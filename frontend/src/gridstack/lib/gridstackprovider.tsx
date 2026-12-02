@@ -15,6 +15,8 @@ import { DashboardContext } from "../../contexts/DashboardContext";
 import { GridContext, GridModeContext, type GridLayoutItem } from "./gridContext";
 import { toast } from "sonner";
 import { resolveTextBoxFormat } from "../../components/text-box/textBoxFormat";
+import { PillStartCollapsedContext } from "../../components/canvas/pillContext";
+import { LegendStartCollapsedContext } from "../../components/canvas/legendStart";
 
 /** Widest window that still gets the one-column dashboard (matches useIsMobile). */
 const MOBILE_MAX_WIDTH = 767;
@@ -67,6 +69,13 @@ interface GridProviderProps {
   options?: GridStackOptions;
   selectedFile?: SelectedFile | null;
   dashboardId?: number;
+  /**
+   * The dashboard's setting: its graph widgets' control pills start
+   * collapsed. Handed into every widget's root (context does not cross it).
+   */
+  pillsCollapsed?: boolean;
+  /** The dashboard's setting: its graph widgets' legends start collapsed (handed in like pillsCollapsed). */
+  legendsCollapsed?: boolean;
 }
 
 export const GridProvider: React.FC<GridProviderProps> = ({
@@ -74,6 +83,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
   options,
   selectedFile,
   dashboardId = 0,
+  pillsCollapsed,
+  legendsCollapsed,
 }) => {
   // Every widget is mounted in its own `ReactDOM.createRoot`, and React
   // context does not cross a root boundary — a `useContext` inside a widget
@@ -164,6 +175,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
         el.innerHTML = '';
         const root = ReactDOM.createRoot(el);
         root.render(
+          <PillStartCollapsedContext.Provider value={pillsCollapsed}>
+          <LegendStartCollapsedContext.Provider value={legendsCollapsed}>
           <Component
             node={w as ComponentProps['node']}
             isEditMode={isEditMode}
@@ -181,6 +194,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
               gridRef.current?.update(itemEl, updates);
             }}
           />
+          </LegendStartCollapsedContext.Provider>
+          </PillStartCollapsedContext.Provider>
         );
         (el as GridWidgetElement)._reactRoot = root;
         (el as GridWidgetElement).gridstackNode = w; // Store node for re-rendering
@@ -231,6 +246,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
         const Component = componentMap[component_name];
         if (root && Component && node) {
           root.render(
+            <PillStartCollapsedContext.Provider value={pillsCollapsed}>
+            <LegendStartCollapsedContext.Provider value={legendsCollapsed}>
             <Component
               node={node as ComponentProps['node']}
               isEditMode={isEditMode}
@@ -242,6 +259,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
                 gridRef.current?.update(item as HTMLElement, updates);
               }}
             />
+            </LegendStartCollapsedContext.Provider>
+            </PillStartCollapsedContext.Provider>
           );
         }
       });
@@ -252,7 +271,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
       }
     }
     // `openDashboard` is stable, so listing it never re-runs this.
-  }, [isEditMode, grid, selectedFile, dashboardId, openDashboard]);
+  }, [isEditMode, grid, selectedFile, dashboardId, openDashboard, pillsCollapsed, legendsCollapsed]);
 
   // Implement addWidget to add new widgets with generated component_id
   const addWidget = (content: string = "", componentName: string = "TextBoxComponent") => {

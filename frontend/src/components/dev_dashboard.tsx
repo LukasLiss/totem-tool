@@ -16,6 +16,7 @@ import { useProjectLayoutStorage } from "@/react_component/ocdfg-layout/useLayou
 import LogStatistics from "@/components/LogStatistics";
 import { usePersistedLocalFilter } from "@/hooks/usePersistedLocalFilter";
 import { usePageTransitionDone } from "@/lib/pageTransition";
+import { PillStartCollapsedContext } from "@/components/canvas/pillContext";
 
 /**
  * The Overview page: a first look at the selected event log.
@@ -41,6 +42,8 @@ export function DevDashboard() {
   const transitionDone = usePageTransitionDone();
 
   return (
+    // A first look: the graphs' control pills start collapsed, out of the way.
+    <PillStartCollapsedContext.Provider value={true}>
     <div>
       <div className="flex min-w-0 flex-1 flex-col gap-4 p-4 pt-4">
         <LogStatistics
@@ -55,7 +58,10 @@ export function DevDashboard() {
           initialLocalFilterParams={processAreaFilter}
           onLocalFilterChange={setProcessAreaFilter}
         />
-        <Card className="@container/card" data-testid="overview-dfg-card">
+        {/* No padding below the canvas: it runs to the card's edge (the card
+            clips it at the rounded corners), so the pill sits at the bottom
+            of the card and its shadow isn't cut off above an empty strip. */}
+        <Card className="@container/card overflow-hidden pb-0" data-testid="overview-dfg-card">
           <CardHeader className="items-center relative z-10 justify-between">
             <div className="flex flex-wrap items-center gap-2">
               <CardTitle>Object-Centric Directly-Follows Graph</CardTitle>
@@ -83,6 +89,7 @@ export function DevDashboard() {
         </Card>
       </div>
     </div>
+    </PillStartCollapsedContext.Provider>
   )
 }
 

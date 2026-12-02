@@ -1,8 +1,10 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { GlobalFilterToggle } from '@/components/ui/GlobalFilterToggle';
+import { LocalFilterDropdown } from '@/components/ui/LocalFilterDropdown';
 import { Button } from '@/components/ui/button';
-import { WidgetHeader } from '@/components/ui/WidgetTitle';
+import { WidgetTitle } from '@/components/ui/WidgetTitle';
 import { Slider } from '@/components/ui/slider';
 import { Label } from '@/components/ui/label';
 import {
@@ -17,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Layers, Pencil, RefreshCcw, Save, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Layers, Loader2, Pencil, RefreshCcw, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import TotemVisualizer, {
   type ProcessAreaDiscoveryInfo,
@@ -87,6 +89,13 @@ export type ProcessAreaProps = {
   initialCompositionAssetId?: number | null;
   /** Fired when the user switches between the discovery and a stored composition. */
   onCompositionAssetChange?: (assetId: number | null) => void;
+  /**
+   * `analysis` (default): the Analysis view, with the choice of areas,
+   * algorithm and parameters (chip under the title) and Adjust, Save and
+   * Reload in the pill. `dashboard`: title, filters and the diagram only;
+   * the widget's settings set the rest.
+   */
+  variant?: 'analysis' | 'dashboard';
 };
 
 const DISCOVERED = '__discovered__';
@@ -116,6 +125,7 @@ export default function ProcessArea({
   onLocalFilterChange,
   initialCompositionAssetId,
   onCompositionAssetChange,
+  variant = 'analysis',
 }: ProcessAreaProps) {
   const [totemControls, setTotemControls] = useState<TotemVisualizerControls | null>(null);
   const [reloadSignal, setReloadSignal] = useState(0);
@@ -299,57 +309,43 @@ export default function ProcessArea({
   // the start, so nothing shifts. Only the moment it mounts changes.
   const transitionDone = usePageTransitionDone();
 
-  const visualizerContent = !transitionDone ? null : (
-    <ReactFlowProvider>
-      <TotemVisualizer
-        eventLogId={fileId}
-        height="100%"
-        backendBaseUrl={backendBaseUrl}
-        reloadSignal={reloadSignal}
-        title="Totem Visualizer"
-        embedded={true}
-        onControlsReady={handleControlsReady}
-        filterEnabled={filterEnabled}
-        localFilterParams={localFilterParams}
-        initialAlgorithm={initialAlgorithm}
-        initialParams={initialParams}
-        onSettingsChange={onSettingsChange}
-        compositionLayers={compositionLayers}
-        onDiscoveryLoaded={handleDiscoveryLoaded}
-      />
-    </ReactFlowProvider>
-  );
+  const isAnalysis = variant === 'analysis';
 
-  if (embedded) {
-    return (
-      <div style={{ height: heightStyle }}>
-        {visualizerContent}
-      </div>
-    );
-  }
+  // What the areas on screen are, for the chip: the discovery (with its
+  // algorithm) or a composition (stored, edited or not saved yet).
+  const sourceLabel = composition
+    ? `${composition.name || 'Adjusted'}${
+        !activeAssetId ? ' (not saved)' : dirty ? ' (edited)' : ''
+      }`
+    : `Discovered${totemControls ? ` · ${PROCESS_AREA_ALGORITHM_LABELS[totemControls.algorithm]}` : ''}`;
 
-  return (
-    <Card
-      className={`@container/card w-full flex flex-col gap-0 py-0 overflow-hidden ${fillContainer ? 'h-full rounded-none' : ''}`}
-    >
-      <WidgetHeader
-        label="Process Area Visualizer"
-        fileId={fileId}
-        filterEnabled={filterEnabled}
-        onToggleFilter={() => setFilterEnabled(prev => !prev)}
-        localFilterParams={localFilterParams}
-        onLocalFilterChange={(params) => {
-          setLocalFilterParams(params);
-          onLocalFilterChange?.(params);
-        }}
-      >
+  const handleLocalFilter = (params: Record<string, string>) => {
+    setLocalFilterParams(params);
+    onLocalFilterChange?.(params);
+  };
+
+  // What the areas on screen are, in the card header's top right: the chip
+  // opens the choice of shown areas, algorithm and parameters (pages only;
+  // on a dashboard the widget settings do this).
+  const sourceChip = (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background/90 px-2.5 text-xs text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground"
+          aria-label="Shown process areas, algorithm and parameters"
+          title="Which process areas are shown: the discovery (with its algorithm and parameters) or a composition stored in the project assets"
+        >
+          <Layers className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{sourceLabel}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[320px] max-w-[calc(100vw-2rem)] space-y-4">
+        <div className="space-y-2">
+          <Label className="text-xs">Shown areas</Label>
           <Select value={sourceValue} onValueChange={handleSourceChange}>
-            <SelectTrigger
-              className="h-8 w-[220px]"
-              aria-label="Shown process areas"
-              title="Show the discovered process areas or a composition stored in the project assets"
-            >
-              <Layers className="h-3.5 w-3.5 shrink-0 opacity-60" />
+            <SelectTrigger className="h-8 w-full" aria-label="Shown process areas">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -372,43 +368,20 @@ export default function ProcessArea({
               ) : null}
             </SelectContent>
           </Select>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setEditorOpen(true)}
-            disabled={!editorSeed}
-            title={
-              editorSeed
-                ? 'Move object types between process areas and levels, name the areas and choose their activities'
-                : 'Waiting for the discovery to finish'
-            }
-          >
-            <Pencil className="h-4 w-4" />
-            Adjust
-          </Button>
-          {composition && (dirty || !activeAssetId) ? (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => void saveDirectly()}
-              disabled={saving || !projectId}
-              title={activeAssetId ? 'Store the changes in the project assets' : 'Store this composition in the project assets'}
-            >
-              <Save className="h-4 w-4" />
-              {saving ? 'Saving…' : 'Save'}
-            </Button>
-          ) : null}
-          <div className="w-px h-6 bg-border" />
-          {totemControls && !composition && (
-            <>
+        </div>
+        {/* Algorithm and parameters belong to the discovery; a composition
+            is shown as it was put together. */}
+        {totemControls && !composition && (
+          <>
+            <div className="space-y-2">
+              <Label className="text-xs">Discovery algorithm</Label>
               <Select
                 value={totemControls.algorithm}
                 onValueChange={(value) =>
                   totemControls.onAlgorithmChange(value as ProcessAreaAlgorithm)
                 }
               >
-                <SelectTrigger className="h-8 w-[230px] max-w-full" aria-label="Discovery algorithm">
+                <SelectTrigger className="h-8 w-full" aria-label="Discovery algorithm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -421,73 +394,167 @@ export default function ProcessArea({
                   )}
                 </SelectContent>
               </Select>
-              {/* The parameters only exist for the advanced algorithm; showing
-                  them next to MLPA would suggest they do something. */}
-              {totemControls.algorithm === 'advanced' && (
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="rounded-full h-8 w-8"
-                      title="Indicator weights and layering parameters"
-                    >
-                      <SlidersHorizontal className="h-4 w-4" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent align="end" className="w-[320px] max-w-[calc(100vw-2rem)] space-y-4">
-                    <div className="space-y-1">
-                      <p className="text-sm font-medium">Resource indicators</p>
-                      <p className="text-xs text-muted-foreground">
-                        Which signals decide what counts as a resource, and how strongly
-                        the hierarchy is pulled apart.
-                      </p>
+            </div>
+            {/* The parameters only exist for the advanced algorithm; showing
+                them next to MLPA would suggest they do something. */}
+            {totemControls.algorithm === 'advanced' && (
+              <div className="space-y-3 border-t pt-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">Resource indicators</p>
+                  <p className="text-xs text-muted-foreground">
+                    Which signals decide what counts as a resource, and how strongly
+                    the hierarchy is pulled apart.
+                  </p>
+                </div>
+                {PARAM_CONTROLS.map(({ key, label, hint }) => (
+                  <div key={key} className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs">{label}</Label>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {totemControls.params[key].toFixed(2)}
+                      </span>
                     </div>
-                    {PARAM_CONTROLS.map(({ key, label, hint }) => (
-                      <div key={key} className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <Label className="text-xs">{label}</Label>
-                          <span className="text-xs tabular-nums text-muted-foreground">
-                            {totemControls.params[key].toFixed(2)}
-                          </span>
-                        </div>
-                        <Slider
-                          {...PROCESS_AREA_PARAM_RANGES[key]}
-                          value={[totemControls.params[key]]}
-                          onValueChange={(values) =>
-                            totemControls.onParamChange(key, values?.[0] ?? 0)
-                          }
-                        />
-                        <p className="text-[11px] text-muted-foreground">{hint}</p>
-                      </div>
-                    ))}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="w-full"
-                      onClick={totemControls.onParamsReset}
-                    >
-                      Reset to defaults
-                    </Button>
-                  </PopoverContent>
-                </Popover>
-              )}
-              <div className="w-px h-6 bg-border" />
-            </>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleReload}
-            disabled={!fileId}
-            className="flex items-center gap-2"
-          >
-            <RefreshCcw className="h-4 w-4" />
-            Reload
-          </Button>
-      </WidgetHeader>
+                    <Slider
+                      {...PROCESS_AREA_PARAM_RANGES[key]}
+                      value={[totemControls.params[key]]}
+                      onValueChange={(values) =>
+                        totemControls.onParamChange(key, values?.[0] ?? 0)
+                      }
+                    />
+                    <p className="text-[11px] text-muted-foreground">{hint}</p>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="w-full"
+                  onClick={totemControls.onParamsReset}
+                >
+                  Reset to defaults
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+
+  // Top left on the canvas, dashboards only: the title with the filters, as
+  // on the other dashboard widgets. On the pages the title is in the card
+  // header, like the other components' there.
+  const overlay = isAnalysis ? undefined : (
+    <WidgetTitle
+      label="Process Area Visualizer"
+      fileId={fileId}
+      filterEnabled={filterEnabled}
+      onToggleFilter={() => setFilterEnabled((prev) => !prev)}
+      localFilterParams={localFilterParams}
+      onLocalFilterChange={handleLocalFilter}
+    />
+  );
+
+  // The Analysis view's own actions, in the control pill: adjust the areas,
+  // store an adjusted composition, run the discovery again.
+  const pillExtras = isAnalysis ? (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="icon"
+        className="rounded-full h-9 w-9"
+        onClick={() => setEditorOpen(true)}
+        disabled={!editorSeed}
+        title={
+          editorSeed
+            ? 'Adjust: move object types between process areas and levels, name the areas and choose their activities'
+            : 'Waiting for the discovery to finish'
+        }
+        aria-label="Adjust the process areas"
+      >
+        <Pencil className="h-4 w-4" />
+      </Button>
+      {composition && (dirty || !activeAssetId) ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="rounded-full h-9 w-9"
+          onClick={() => void saveDirectly()}
+          disabled={saving || !projectId}
+          title={activeAssetId ? 'Store the changes in the project assets' : 'Store this composition in the project assets'}
+          aria-label={saving ? 'Saving…' : 'Save'}
+        >
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        variant="outline"
+        size="icon"
+        className="rounded-full h-9 w-9"
+        onClick={handleReload}
+        disabled={!fileId}
+        title="Reload: run the discovery again"
+        aria-label="Reload"
+      >
+        <RefreshCcw className="h-4 w-4" />
+      </Button>
+    </>
+  ) : null;
+
+  const visualizerContent = !transitionDone ? null : (
+    <ReactFlowProvider>
+      <TotemVisualizer
+        eventLogId={fileId}
+        height="100%"
+        backendBaseUrl={backendBaseUrl}
+        reloadSignal={reloadSignal}
+        title="Totem Visualizer"
+        embedded={true}
+        onControlsReady={handleControlsReady}
+        filterEnabled={filterEnabled}
+        localFilterParams={localFilterParams}
+        initialAlgorithm={initialAlgorithm}
+        initialParams={initialParams}
+        onSettingsChange={onSettingsChange}
+        compositionLayers={compositionLayers}
+        onDiscoveryLoaded={handleDiscoveryLoaded}
+        overlay={embedded ? undefined : overlay}
+        pillExtras={embedded ? undefined : pillExtras}
+        compactLegend={!isAnalysis}
+      />
+    </ReactFlowProvider>
+  );
+
+  if (embedded) {
+    return (
+      <div style={{ height: heightStyle }}>
+        {visualizerContent}
+      </div>
+    );
+  }
+
+  // On the pages (Overview, Analysis): the card header the other components
+  // there have (title, filters, a line on what it shows).
+  // No padding below the canvas (see AnalysisView): it runs to the card's edge.
+  const card = isAnalysis ? 'w-full @container/card overflow-hidden pb-0' : `@container/card w-full flex flex-col gap-0 py-0 overflow-hidden ${fillContainer ? 'h-full rounded-none' : ''}`;
+
+  return (
+    <Card className={card}>
+      {isAnalysis && (
+        <CardHeader className="relative z-10">
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle>Process Area Visualizer</CardTitle>
+            <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={() => setFilterEnabled((prev) => !prev)} />
+            <LocalFilterDropdown fileId={fileId} onFilterChange={handleLocalFilter} value={localFilterParams} />
+          </div>
+          <CardDescription>Object types grouped into process areas and levels, with the temporal relations between them</CardDescription>
+          {/* Top right: what is shown, and the choice of it. */}
+          <CardAction>{sourceChip}</CardAction>
+        </CardHeader>
+      )}
       <CardContent
         className={`p-0 ${fillContainer ? 'flex-1 min-h-0' : ''}`}
         style={fillContainer ? undefined : { height: heightStyle }}

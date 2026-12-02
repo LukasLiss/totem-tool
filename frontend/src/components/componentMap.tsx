@@ -1054,6 +1054,9 @@ export const ProcessAreaComponent: React.FC<ComponentProps> = ({
       onLocalFilterChange={handleLocalFilterChange}
       initialCompositionAssetId={compositionAssetId}
       onCompositionAssetChange={handleCompositionAssetChange}
+      // Title, filters and the diagram only: the widget's settings choose
+      // the areas, algorithm and parameters.
+      variant="dashboard"
     />
   );
 };
@@ -1804,10 +1807,6 @@ export const OCPNComponent: React.FC<ComponentProps> = ({
         onToggleFilter={() => setFilterEnabled(p => !p)}
         localFilterParams={localFilterParams}
         onLocalFilterChange={handleLocalFilterChange}
-        onTimeoutSChange={(t) => {
-          setTimeoutS(t);
-          onUpdate?.({ timeout_s: t } as Partial<typeof node>);
-        }}
       />
     </div>
   );

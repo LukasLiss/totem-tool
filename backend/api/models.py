@@ -190,7 +190,11 @@ class Dashboard(models.Model):
     name = models.CharField(max_length=30)
     order_in_project = models.IntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
-    
+    # Dashboard settings: the graph widgets' control pills start collapsed.
+    pills_collapsed = models.BooleanField(default=False)
+    # Dashboard settings: the graph widgets' legends start collapsed.
+    legends_collapsed = models.BooleanField(default=True)
+
 
 class DashboardComponent(models.Model):
     dashboard = models.ForeignKey(

@@ -22,6 +22,7 @@ import { useFilterVersion } from "@/store/filterStore";
 import { CanvasPanel } from "@/components/canvas/CanvasPanel";
 import { ControlPill } from "@/components/canvas/ControlPill";
 import { ObjectTypePanel, type ObjectTypePanelSection } from "@/components/canvas/ObjectTypePanel";
+import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { PillToggle } from "@/components/canvas/PillToggle";
 import { CANVAS_PANEL_SHELL } from "@/components/canvas/panelHeader";
 import { panelAtPill, roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
@@ -208,7 +209,8 @@ export default function DottedChart({
   // Canvas chrome: the panel open from the pill, where the pill sits, the legend and the minimap.
   const [openPanel, setOpenPanel] = useState<DottedChartPanel | null>(null);
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
-  const [legendCollapsed, setLegendCollapsed] = useState(true);
+  // Collapsed at first, unless the page's setting says otherwise (a dashboard's, see legendStart).
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(true);
   const [minimapShown, setMinimapShown] = useState(true);
   const togglePanel = useCallback(
     (panel: DottedChartPanel) => setOpenPanel((current) => (current === panel ? null : panel)),

@@ -18,6 +18,7 @@ import { ControlPill, type PillRegion, type PillSpot } from '@/components/canvas
 import { roomBelowForPill } from '@/components/canvas/pillSpots';
 import { FIT_GAP, pillRect, TITLE_LEGEND_GAP, type FitRect } from './fitMargins';
 import { ObjectTypePanel } from '@/components/canvas/ObjectTypePanel';
+import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 import OcdfgLayoutStatusCard from '../OcdfgLayoutStatusCard';
 import Gallery from './Gallery';
@@ -216,8 +217,6 @@ export default function OcdfgView({
     localFilterParams,
     variantRanks: sliderMode === 'variants',
   });
-  // null = not chosen by the user yet; the default then follows the width.
-  const [legendCollapsedChoice, setLegendCollapsed] = useState<boolean | null>(null);
   const [hoverType, setHoverType] = useState<string | null>(null);
 
   // --- per-type filter, folded into the object type panel ----------------------
@@ -295,9 +294,10 @@ export default function OcdfgView({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  // Phone-sized boxes: the open legend would cover the whole graph, so it
-  // starts collapsed there until the user expands it.
-  const legendCollapsed = legendCollapsedChoice ?? (width > 0 && width < LEGEND_AUTO_COLLAPSE_WIDTH);
+  // Until the user chooses: as the page's setting says (a dashboard's, see
+  // legendStart), else by the width: in phone-sized boxes the open legend
+  // would cover the whole graph, so it starts collapsed there.
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(width > 0 && width < LEGEND_AUTO_COLLAPSE_WIDTH);
   // Room kept free for the open layout panel where the box is wide enough;
   // in narrow boxes it lies over the graph.
   const panelRoom = editable && panelOpen && width - 24 >= 2 * LAYOUT_PANEL_WIDTH ? LAYOUT_PANEL_WIDTH + 36 : 24;

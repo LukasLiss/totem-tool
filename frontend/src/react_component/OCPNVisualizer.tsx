@@ -39,7 +39,6 @@ import {
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
 import { WidgetTitle } from '@/components/ui/WidgetTitle';
 import SaveModelAssetButton from '@/components/SaveModelAssetDialog';
@@ -49,6 +48,7 @@ import { roomBelowForPill } from '@/components/canvas/pillSpots';
 import { FIT_GAP, bestFit, pillRect } from '@/components/canvas/canvasFit';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
 import { useFitAvoidRects } from '@/components/canvas/useFitAvoidRects';
+import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import {
   parseOcpnModelFile,
   type OcpnModelFile,
@@ -91,10 +91,8 @@ export interface OCPNVisualizerProps {
   autoStart?: boolean;
   /** Initial timeout budget in seconds. */
   defaultTimeoutS?: number;
-  /** Show the canvas controls (legend and control pill with the timeout, discover and download). */
+  /** Show the canvas controls (legend and control pill with discover and download). */
   showControls?: boolean;
-  /** Called when the user edits the timeout (e.g. to persist it). */
-  onTimeoutSChange?: (timeoutS: number) => void;
   filterEnabled?: boolean;
   localFilterParams?: Record<string, string>;
   /** The in-canvas title; off where the surrounding page renders one. */
@@ -116,7 +114,6 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
   autoStart = false,
   defaultTimeoutS = DEFAULT_OCPN_TIMEOUT_S,
   showControls = true,
-  onTimeoutSChange,
   filterEnabled = true,
   localFilterParams,
   showTitle = false,
@@ -135,7 +132,6 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [timeoutS, setTimeoutS] = useState<number>(defaultTimeoutS);
-  const [timeoutInput, setTimeoutInput] = useState<string>(String(defaultTimeoutS));
 
   const requestSeq = useRef(0);
   const autoStartedFor = useRef<number | string | null>(null);
@@ -155,15 +151,12 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
   // Bumped per discovered net, so it is fitted once its nodes are measured.
   const [layoutReadyTick, setLayoutReadyTick] = useState(0);
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
-  // null = not chosen by the user yet; the default then follows the width.
-  const [legendCollapsedChoice, setLegendCollapsed] = useState<boolean | null>(null);
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
   const [hoverType, setHoverType] = useState<string | null>(null);
 
   // Keep the timeout in sync when the persisted setting changes.
   useEffect(() => {
     setTimeoutS(defaultTimeoutS);
-    setTimeoutInput(String(defaultTimeoutS));
   }, [defaultTimeoutS]);
 
   const cancelDiscovery = useCallback(() => {
@@ -243,7 +236,7 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
         const info = err.response.data as { timeout_s?: number } | undefined;
         setError(
           `Discovery timed out after ${info?.timeout_s ?? timeoutRef.current} s. ` +
-            'Increase the timeout and try again.',
+            "On a dashboard, the widget's settings can give it more time.",
         );
       } else if (axios.isAxiosError(err) && err.response?.data?.error) {
         setError(String(err.response.data.error));
@@ -268,25 +261,6 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
     autoStartedFor.current = fileId;
     discover();
   }, [autoStart, fileId, discover]);
-
-  const handleTimeoutChange = (raw: string) => {
-    setTimeoutInput(raw);
-    const value = Number(raw);
-    if (Number.isFinite(value) && value > 0) {
-      setTimeoutS(value);
-      onTimeoutSChange?.(value);
-    }
-  };
-
-  const handleTimeoutBlur = () => {
-    const value = Number(timeoutInput);
-    if (!Number.isFinite(value) || value <= 0) {
-      setTimeoutInput(String(timeoutS));
-    } else {
-      setTimeoutS(value);
-      onTimeoutSChange?.(value);
-    }
-  };
 
   const handleDownload = () => {
     if (!model) return;
@@ -375,10 +349,12 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  // Phone-sized boxes: the open legend would cover the whole net, so it starts
-  // collapsed there until the user expands it.
-  const legendCollapsed =
-    legendCollapsedChoice ?? (containerSize.width > 0 && containerSize.width < LEGEND_AUTO_COLLAPSE_WIDTH);
+  // Until the user chooses: as the page's setting says (a dashboard's, see
+  // legendStart), else by the width: in phone-sized boxes the open legend
+  // would cover the whole net, so it starts collapsed there.
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(
+    containerSize.width > 0 && containerSize.width < LEGEND_AUTO_COLLAPSE_WIDTH,
+  );
 
   const avoidRects = useFitAvoidRects(containerRef, [legendCollapsed, showControls, showTitle, Boolean(model)]);
   const fitAvoid = useMemo(
@@ -660,24 +636,8 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
           >
             {locked ? <UnlockIcon className="h-4 w-4" /> : <LockIcon className="h-4 w-4" />}
           </Button>
-          {/* This view's own: the discovery's time budget and a new run. */}
-          <label
-            className="flex h-9 shrink-0 items-center gap-1 rounded-full border border-input bg-background px-2.5 text-xs text-muted-foreground"
-            title="Discovery timeout (seconds)"
-          >
-            <Input
-              type="number"
-              min={1}
-              max={600}
-              step={1}
-              value={timeoutInput}
-              onChange={(event) => handleTimeoutChange(event.target.value)}
-              onBlur={handleTimeoutBlur}
-              aria-label="Discovery timeout (seconds)"
-              className="h-6 w-12 border-0 bg-transparent px-0 text-right text-xs shadow-none focus-visible:ring-0"
-            />
-            s
-          </label>
+          {/* This view's own: a new run. Its time budget is a setting
+              (the dashboard widget's settings), not a pill control. */}
           <Button
             type="button"
             variant="outline"

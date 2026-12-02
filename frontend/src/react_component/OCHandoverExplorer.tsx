@@ -49,6 +49,7 @@ import { panelAtPill, roomBelowForPill, type PillRegion, type PillSpot } from "@
 import { FIT_GAP, bestFit, pillRect, type FitRect } from "@/components/canvas/canvasFit";
 import { useCanvasGestures } from "@/components/canvas/useCanvasGestures";
 import { useFitAvoidRects } from "@/components/canvas/useFitAvoidRects";
+import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { type Size } from "@/react_component/orgamining/canvasGeometry";
 
 
@@ -2957,7 +2958,8 @@ function HandoverGraph({
   // The legend: hovering a type highlights it for as long as the pointer stays,
   // a click (there or on an arc) keeps it highlighted (highlightedObjectType).
   const [legendHover, setLegendHover] = useState<string | null>(null);
-  const [legendCollapsed, setLegendCollapsed] = useState(true);
+  // Collapsed at first, unless the page's setting says otherwise (a dashboard's, see legendStart).
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(true);
   const shownHighlight = legendHover ?? highlightedObjectType;
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
   const popoverPlace = panelAtPill(pillRegion);

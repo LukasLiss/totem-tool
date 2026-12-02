@@ -26,9 +26,15 @@ import {
 import { SelectedFileContext } from "../contexts/SelectedFileContext";
 import { useGridMode } from '../gridstack/lib/gridContext';
 import {
-  Save, Pencil, X, Undo2, Redo2, Loader2
+  Save, Pencil, X, Undo2, Redo2, Loader2, Settings2
 } from "lucide-react"
 import { useLayoutHistory } from "../gridstack/lib/useLayoutHistory";
+import {
+  getDashboardSettings,
+  updateDashboardSettings,
+  type DashboardSettings,
+} from "../api/dashboardApi";
+import { DashboardSettingsDialog } from "@/components/DashboardSettingsDialog";
 import { toast } from "sonner"
 import FilterChipStack from "@/components/FilterChipStack";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -82,7 +88,14 @@ const isTypingTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
-const GridContent: React.FC = () => {
+const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = { pills_collapsed: false, legends_collapsed: true };
+
+const GridContent: React.FC<{
+  /** The open dashboard's own settings (edit mode: the settings button). */
+  dashboardSettings: DashboardSettings;
+  onApplyDashboardSettings: (settings: DashboardSettings) => Promise<boolean>;
+}> = ({ dashboardSettings, onApplyDashboardSettings }) => {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const { grid, getLayout: getGridLayout, loadLayout, placeLayoutItem, resetGrid } = useGrid();
   const {
     viewMode,
@@ -486,6 +499,15 @@ const GridContent: React.FC = () => {
             <Button
               variant="ghost"
               size="icon"
+              onClick={() => setSettingsOpen(true)}
+              title="Dashboard settings"
+            >
+              <Settings2 />
+              <span className="sr-only">Dashboard settings</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={history.undo}
               disabled={!history.canUndo}
               title="Undo (⌘Z)"
@@ -550,6 +572,13 @@ const GridContent: React.FC = () => {
         {isEditMode ? <SidePanel /> : null}
       </div>
 
+      <DashboardSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        settings={dashboardSettings}
+        onApply={onApplyDashboardSettings}
+      />
+
       <Dialog
         open={isConfirmingDiscard}
         onOpenChange={(open) => {
@@ -587,13 +616,58 @@ const Grid: React.FC = () => {
   const { selectedFile } = useContext(SelectedFileContext); // 👈 ADD THIS
   const { viewMode } = useContext(DashboardContext);
   const dashboardId = viewMode.type === 'dashboard' ? viewMode.id : null;
+
+  // The open dashboard's own settings. Until they are loaded the widgets'
+  // pills start as before (undefined: no page default).
+  const [settings, setSettings] = useState<{ id: number; value: DashboardSettings } | null>(null);
+  useEffect(() => {
+    if (!dashboardId) return;
+    let cancelled = false;
+    getDashboardSettings(dashboardId)
+      .then((value) => {
+        if (!cancelled) setSettings({ id: dashboardId, value });
+      })
+      .catch(() => {
+        // Not fatal: the dashboard shows with the defaults.
+        if (!cancelled) setSettings({ id: dashboardId, value: DEFAULT_DASHBOARD_SETTINGS });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dashboardId]);
+  const current = settings && settings.id === dashboardId ? settings.value : null;
+
+  const applySettings = useCallback(
+    async (next: DashboardSettings) => {
+      if (!dashboardId) return false;
+      try {
+        const stored = await updateDashboardSettings(dashboardId, next);
+        setSettings({ id: dashboardId, value: stored });
+        toast.success("Dashboard settings saved");
+        return true;
+      } catch {
+        toast.error("Dashboard settings could not be saved");
+        return false;
+      }
+    },
+    [dashboardId],
+  );
+
   return (
   // Limited to the page's content area (min-h-0): by default a flex child
   // grows to its content, and the whole dashboard would be taller than the
   // window — then the bar scrolls away with it instead of the grid scrolling.
   <SidebarInset className="min-h-0 overflow-hidden">
-    <GridProvider selectedFile={selectedFile} dashboardId={dashboardId}>
-      <GridContent />
+    <GridProvider
+      selectedFile={selectedFile}
+      dashboardId={dashboardId}
+      pillsCollapsed={current?.pills_collapsed}
+      legendsCollapsed={current?.legends_collapsed}
+    >
+      <GridContent
+        dashboardSettings={current ?? DEFAULT_DASHBOARD_SETTINGS}
+        onApplyDashboardSettings={applySettings}
+      />
     </GridProvider>
   </SidebarInset>
   );

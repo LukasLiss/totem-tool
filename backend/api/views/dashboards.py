@@ -456,6 +456,35 @@ class DashboardViewSet(viewsets.ModelViewSet):
         dashboard.save()
         return Response(self.get_serializer(dashboard).data)
 
+    # Not named `settings`: that attribute is DRF's own (APIView.settings).
+    @action(detail=True, methods=["PATCH"], url_path="settings")
+    def update_settings(self, request, pk=None):
+        """
+        Update the dashboard's own settings, each optional (bool): whether
+        the graph widgets' control pills (`pills_collapsed`) and legends
+        (`legends_collapsed`) start collapsed.
+        """
+        dashboard = self.get_object()
+        fields = []
+        for name in ("pills_collapsed", "legends_collapsed"):
+            if name not in request.data:
+                continue
+            value = request.data[name]
+            if not isinstance(value, bool):
+                return Response(
+                    {"error": f"{name} must be true or false"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            setattr(dashboard, name, value)
+            fields.append(name)
+        if not fields:
+            return Response(
+                {"error": "No setting given (pills_collapsed, legends_collapsed)"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        dashboard.save(update_fields=fields)
+        return Response(self.get_serializer(dashboard).data)
+
     # component_name -> concrete model used to re-fetch the polymorphic child row.
     _LAYOUT_COMPONENT_MODELS = {
         "TextBoxComponent": TextBoxComponent,

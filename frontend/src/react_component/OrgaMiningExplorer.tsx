@@ -31,6 +31,7 @@ import {
   MetricChips,
 } from "@/react_component/orgamining/canvas";
 import { ObjectTypePanel } from "@/components/canvas/ObjectTypePanel";
+import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
 import {
   fitBoxToAspect,
@@ -1025,7 +1026,8 @@ function ResourceGraph({
   const size: Size = canvasSize;
   const containerRef = useRef<HTMLDivElement>(null);
   // The shared legend (collapsed at first, as before) and where the movable pill sits.
-  const [legendCollapsed, setLegendCollapsed] = useState(true);
+  // Collapsed at first, unless the page's setting says otherwise (a dashboard's, see legendStart).
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(true);
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const rbRef = useRef<SVGRectElement>(null);
