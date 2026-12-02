@@ -3,28 +3,137 @@ import { GridStack } from "gridstack";
 import { useGrid } from "./gridContext";
 import {
   AlignmentTile,
-  BarChartTile,
-  DottedChartTile,
-  HandoverTile,
   ImageTile,
-  KpiTile,
-  LogStatisticsTile,
-  OccnTile,
-  OcdfgArcWeightTile,
-  OcdfgVariantsTile,
-  OcpnTile,
-  OcpnReplayTile,
-  PieChartTile,
-  ProcessAreaTile,
-  ResourceProfilingTile,
-  ScatterPlotTile,
   SqlEditorTile,
   TextBoxTile,
-  TotemMinerTile,
   TrashTile,
-  VariantsTile,
 } from "@/components/tiles/tile-previews";
+import VariantsSketch from "@/components/VariantsSketch";
+import ProcessAreaSketch from "@/components/ProcessAreaSketch";
+import TotemModelSketch from "@/components/TotemModelSketch";
+import LogStatisticsSketch from "@/components/LogStatisticsSketch";
+import DottedChartSketch from "@/components/DottedChartSketch";
+import { DfgThumbnail, HandoverThumbnail, OccnThumbnail, OcpnThumbnail } from "@/components/tiles/graph-thumbnails";
+import PieChartSketch from "@/components/PieChartSketch";
+import KpiSketch from "@/components/sql-widgets/KpiSketch";
+import BarChartSketch from "@/components/sql-widgets/BarChartSketch";
+import ScatterPlotSketch from "@/components/sql-widgets/ScatterPlotSketch";
+import ResourceProfilingSketch from "@/components/ResourceProfilingSketch";
+import { mapTypesToColors } from "@/utils/objectColors";
+import { previewColors } from "@/components/sql-widgets/chartColors";
+import { selectionFromNode } from "@/components/logStatisticsUtils";
+import type { DottedChartConfig } from "@/react_component/dottedChart/DottedChartControls";
+import { axisOptionLabel } from "@/react_component/dottedChart/dottedChartAxisOptions";
 import { TEXT_BOX_FORMAT_DEFAULTS } from "@/components/text-box/textBoxFormat";
+
+// The statistics a newly dragged-in Log Statistics widget shows.
+const DEFAULT_LOG_STATISTICS = selectionFromNode({});
+
+// The configuration a newly dragged-in dotted chart starts with (its drag-in
+// fields below: time × activity, colored by activity, first occurrence).
+const DEFAULT_DOTTED_CHART: DottedChartConfig = {
+  xAxis: { type: "time" },
+  yAxis: { type: "activity" },
+  colorBy: { type: "activity" },
+  shapeBy: { type: "none" },
+  rowOrder: "first_occurrence",
+  rowOrderDirection: "asc",
+  maxPoints: 10000,
+};
+
+/**
+ * The purple "SQL" mark of the panel's schematic thumbnails, in the box's
+ * top-right corner: marks the widgets that run an SQL query (pie, KPI, bar
+ * and scatter), which is why their names carry no "(by SQL)".
+ */
+const SqlTag: React.FC = () => (
+  <span className="absolute right-2 top-1.5 font-mono text-[10px] leading-none text-violet-500">SQL</span>
+);
+
+/**
+ * The thumbnail box of a panel tile: the full tile width at a fixed height,
+ * content centered. Holds either the widget's edit-mode draft (its sketch,
+ * fitted into the box) or, for widgets without one, the small schematic
+ * thumbnail from `tile-previews`. It has no background of its own: the
+ * tile's shows through, so normally and on hover it looks the same.
+ *
+ * The panel is as wide as its widest tile. A sketch (an SVG with only a
+ * viewBox) has no width of its own, so it is laid out absolutely (`fill`):
+ * it fills the box without widening the panel; the panel keeps the width its
+ * labels and the 100 px thumbnails give it.
+ *
+ * A sketch is drawn for the larger edit tile; shrunk into this box, its lines
+ * turn hairline-thin. Here only (the sketch components are untouched, so the
+ * edit tiles look as before), lines keep their stroke width instead of
+ * shrinking with the drawing.
+ */
+const SKETCH_EMPHASIS = "[&_*]:[vector-effect:non-scaling-stroke]";
+
+const Thumb: React.FC<{ children: React.ReactNode; fill?: boolean; zoom?: number; sql?: boolean }> = ({
+  children,
+  fill = false,
+  zoom,
+  sql = false,
+}) => (
+  <div className="relative flex h-[90px] w-full items-center justify-center overflow-hidden rounded-md">
+    {fill ? (
+      <div
+        className={`absolute inset-0 flex items-center justify-center p-1 ${SKETCH_EMPHASIS}`}
+        // `zoom` enlarges a sketch with empty space around its content; the box cuts the space off.
+        style={zoom ? { transform: `scale(${zoom})` } : undefined}
+      >
+        {children}
+      </div>
+    ) : (
+      children
+    )}
+    {sql && <SqlTag />}
+  </div>
+);
+
+// The pie chart as a donut with its slices labelled beside them (callouts),
+// in the default chart colors: no title, no center text, no category count.
+// Without them the draft leaves empty space above and below the donut (it
+// spans about y 40..150 of 190), so the tile shows it enlarged.
+const PIE_CHART_SKETCH = (
+  <PieChartSketch
+    title=""
+    chartType="donut"
+    showCenterText={false}
+    showLegend
+    legendPosition="callouts"
+    legendValues="none"
+    showCategoryCount={false}
+    colors={previewColors(undefined)}
+    className="h-full w-full"
+  />
+);
+
+// Resource profiling with one sample resource type, in the palette's green
+// (every point that color), clustering on, large points, and a tooltip with
+// three sections (activity fractions, hourly and weekly time binning) so it
+// shows what a profile holds. The tile shows the draft enlarged just enough
+// to use the box's full height (82 px inside its padding to 90), so the
+// tooltip in the top-right corner is not cut off.
+const PROFILING_SAMPLE_TYPE = "resource";
+const PROFILING_GREEN = Object.values(mapTypesToColors(["a", "b"]))[1];
+const RESOURCE_PROFILING_SKETCH = (
+  <ResourceProfilingSketch
+    resourceTypes={[PROFILING_SAMPLE_TYPE]}
+    typeColors={{ [PROFILING_SAMPLE_TYPE]: PROFILING_GREEN }}
+    computeClusters
+    tooltipGroups={["activity_fractions", "time_fractions", "weekday_fractions"]}
+    pointSize="large"
+    className="h-full w-full"
+  />
+);
+
+// The DFGs, the OCCN, the OCPN, the OCPN replay (the same net with a
+// deviation halo) and the handover show a small graph of their own in the
+// style of their drafts: their full drafts turn too busy here (see
+// components/tiles/graph-thumbnails.tsx). Both DFG widgets draw the same
+// graph; a subline under each label names what their sliders
+// filter by, the one thing that differs.
 
 const SidePanel: React.FC = () => {
   const { grid } = useGrid();
@@ -110,7 +219,7 @@ const SidePanel: React.FC = () => {
       [{
         h: 7,
         w: 10,
-        content: "OC Dotted Chart",
+        content: "Object-Centric Dotted Chart",
         component_name: "OCDottedChartComponent",
         x_axis: "time",
         y_axis: "activity",
@@ -186,7 +295,7 @@ const SidePanel: React.FC = () => {
       [{
         h: 6,
         w: 8,
-        content: "OC Petri Net",
+        content: "Object-Centric Petri Net",
         component_name: "OCPNComponent",
         automatic_loading: false,
         timeout_s: 30,
@@ -239,7 +348,7 @@ const SidePanel: React.FC = () => {
       [{
         h: 2,
         w: 3,
-        content: "KPI (by SQL)",
+        content: "KPI",
         component_name: "KpiComponent",
         title: "",
         query: "SELECT count(*) AS value FROM events",
@@ -261,7 +370,7 @@ const SidePanel: React.FC = () => {
       [{
         h: 5,
         w: 6,
-        content: "Bar Chart (by SQL)",
+        content: "Bar Chart",
         component_name: "BarChartComponent",
         title: "",
         query: "SELECT activity AS label, count(*) AS value FROM events GROUP BY activity ORDER BY value DESC",
@@ -283,7 +392,7 @@ const SidePanel: React.FC = () => {
       [{
         h: 5,
         w: 6,
-        content: "Scatter Plot (by SQL)",
+        content: "Scatter Plot",
         component_name: "ScatterPlotComponent",
         title: "",
         query: "SELECT count(*) AS x, count(DISTINCT activity) AS y, obj_id AS series\nFROM event_object JOIN events USING (event_id)\nGROUP BY obj_id LIMIT 500",
@@ -404,9 +513,11 @@ const SidePanel: React.FC = () => {
   }, [grid]);
 
   // The panel's own markup: every tile is the same box, differing only in its
-  // GridStack class, its thumbnail and its label.
+  // GridStack class, its thumbnail and its label. A tile has no background of
+  // its own (the panel's shows through), so the copy GridStack drags over the
+  // dashboard (`ui-draggable-dragging`) gets one, with a shadow, to stay legible.
   const TILE_CLASS =
-    "grid-stack-item sidepanel-item flex flex-col justify-center items-center border p-2 m-2 gap-2 rounded-md text-sm font-medium hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50";
+    "grid-stack-item sidepanel-item flex flex-col justify-center items-center border p-2 m-2 gap-2 rounded-md text-sm font-medium hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 [&.ui-draggable-dragging]:bg-background [&.ui-draggable-dragging]:shadow-lg";
 
   return (
     // Two rows: the drop target stays put, the component list scrolls under
@@ -421,102 +532,139 @@ const SidePanel: React.FC = () => {
       <div className="min-h-0 flex-1 overflow-y-auto">
 
       <div className={`${TILE_CLASS} text-box`}>
-        <TextBoxTile />
+        <Thumb><TextBoxTile /></Thumb>
         <div>Text Box</div>
       </div>
 
       <div className={`${TILE_CLASS} image-component`}>
-        <ImageTile />
+        <Thumb><ImageTile /></Thumb>
         <div>Image Component</div>
       </div>
 
       <div className={`${TILE_CLASS} variants-component`}>
-        <VariantsTile />
+        <Thumb fill><VariantsSketch className="h-full w-full" /></Thumb>
         <div>Variants Explorer</div>
       </div>
 
       <div className={`${TILE_CLASS} process-area-component`}>
-        <ProcessAreaTile />
+        <Thumb fill><ProcessAreaSketch showLevels={false} className="h-full w-full" /></Thumb>
         <div>Process Area</div>
       </div>
 
       <div className={`${TILE_CLASS} totem-miner-component`}>
-        <TotemMinerTile />
+        <Thumb fill><TotemModelSketch className="h-full w-full" /></Thumb>
         <div>TOTeM Miner</div>
       </div>
 
       <div className={`${TILE_CLASS} log-statistics-component`}>
-        <LogStatisticsTile />
+        <Thumb fill><LogStatisticsSketch selection={DEFAULT_LOG_STATISTICS} className="h-full w-full" /></Thumb>
         <div>Log Statistics</div>
       </div>
 
       <div className={`${TILE_CLASS} oc-dotted-chart-component`}>
-        <DottedChartTile />
-        <div>OC Dotted Chart</div>
+        <Thumb fill>
+          <DottedChartSketch
+            config={DEFAULT_DOTTED_CHART}
+            xLabel={axisOptionLabel([], DEFAULT_DOTTED_CHART.xAxis)}
+            yLabel={axisOptionLabel([], DEFAULT_DOTTED_CHART.yAxis)}
+            className="h-full w-full"
+          />
+        </Thumb>
+        <div>Object-Centric Dotted Chart</div>
       </div>
 
       <div className={`${TILE_CLASS} new-ocdfg-component`}>
-        <OcdfgArcWeightTile />
-        <div>Object-Centric DFG (Arc Weight)</div>
+        <Thumb fill><DfgThumbnail className="h-full w-full" /></Thumb>
+        <div className="text-center">
+          <div>Object-Centric DFG (Arc Weight)</div>
+          <div className="text-xs font-normal text-muted-foreground">filters by arc frequency</div>
+        </div>
       </div>
 
       <div className={`${TILE_CLASS} new-ocdfg-variants-component`}>
-        <OcdfgVariantsTile />
-        <div>Object-Centric DFG (Variants)</div>
+        <Thumb fill><DfgThumbnail className="h-full w-full" /></Thumb>
+        <div className="text-center">
+          <div>Object-Centric DFG (Variants)</div>
+          <div className="text-xs font-normal text-muted-foreground">filters by top variants</div>
+        </div>
       </div>
 
       <div className={`${TILE_CLASS} occn-component`}>
-        <OccnTile />
+        <Thumb fill><OccnThumbnail className="h-full w-full" /></Thumb>
         <div>Object-Centric Causal Net (OCCN)</div>
       </div>
 
       <div className={`${TILE_CLASS} ocpn-component`}>
-        <OcpnTile />
-        <div>OC Petri Net</div>
+        <Thumb fill><OcpnThumbnail className="h-full w-full" /></Thumb>
+        <div>Object-Centric Petri Net</div>
       </div>
 
       <div className={`${TILE_CLASS} ocpn-replay-component`}>
-        <OcpnReplayTile />
+        <Thumb fill><OcpnThumbnail deviation className="h-full w-full" /></Thumb>
         <div>OCPN Flattened Replay</div>
       </div>
 
       <div className={`${TILE_CLASS} sql-query-component`}>
-        <SqlEditorTile />
+        <Thumb><SqlEditorTile /></Thumb>
         <div>SQL Editor</div>
       </div>
 
       <div className={`${TILE_CLASS} pie-chart-component`}>
-        <PieChartTile />
+        <Thumb fill sql zoom={1.55}>{PIE_CHART_SKETCH}</Thumb>
         <div>Pie Chart</div>
       </div>
 
       <div className={`${TILE_CLASS} kpi-component`}>
-        <KpiTile />
-        <div>KPI (by SQL)</div>
+        <Thumb fill sql>
+          <KpiSketch title="" prefix="" suffix="" decimals={0} className="h-full w-full" />
+        </Thumb>
+        <div>KPI</div>
       </div>
 
       <div className={`${TILE_CLASS} bar-chart-component`}>
-        <BarChartTile />
-        <div>Bar Chart (by SQL)</div>
+        <Thumb fill sql>
+          <BarChartSketch
+            title=""
+            horizontal={false}
+            showValues={false}
+            // Bar charts default to a single color.
+            colors={previewColors({ mode: "single" })}
+            className="h-full w-full"
+          />
+        </Thumb>
+        <div>Bar Chart</div>
       </div>
 
       <div className={`${TILE_CLASS} scatter-plot-component`}>
-        <ScatterPlotTile />
-        <div>Scatter Plot (by SQL)</div>
+        <Thumb fill sql>
+          <ScatterPlotSketch
+            title=""
+            xLabel=""
+            yLabel=""
+            hasSeries={false}
+            legendPosition="bottom"
+            pointSize="medium"
+            transparentPoints={false}
+            // Without a series column the points take a single color.
+            colors={previewColors({ mode: "single" })}
+            className="h-full w-full"
+          />
+        </Thumb>
+        <div>Scatter Plot</div>
       </div>
 
       <div className={`${TILE_CLASS} oc-handover-component`}>
-        <HandoverTile />
+        <Thumb fill><HandoverThumbnail className="h-full w-full" /></Thumb>
         <div>Handover of Work</div>
       </div>
 
       <div className={`${TILE_CLASS} resource-profiling-component`}>
-        <ResourceProfilingTile />
+        <Thumb fill zoom={1.09}>{RESOURCE_PROFILING_SKETCH}</Thumb>
         <div>Resource Profiling</div>
       </div>
 
       <div className={`${TILE_CLASS} oc-alignment-component`}>
-        <AlignmentTile />
+        <Thumb><AlignmentTile /></Thumb>
         <div>Object-Centric Alignment</div>
       </div>
       </div>
