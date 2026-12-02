@@ -10,16 +10,8 @@ import {
 import { GridStackNode } from 'gridstack';
 import type { SelectedFile } from '@/contexts/SelectedFileContext';
 import { processFile } from '@/api/fileApi';
-import { Input } from '@/components/ui/input';
 import { API_BASE_URL } from '@/config/api';
-import {
-  IMAGE_ASSET_ACCEPT,
-  extractImageAssetApiError,
-  imageAssetSrc,
-  listImageAssets,
-  uploadImageAsset,
-  type ImageAsset as ImageAssetInfo,
-} from '@/api/imageAssetsApi';
+import { imageAssetSrc } from '@/api/imageAssetsApi';
 import VariantsExplorer from '@/react_component/VariantsExplorer';
 import {
   DEFAULT_PROCESS_AREA_COLUMNS,
@@ -44,6 +36,8 @@ import { axisOptionLabel } from '@/react_component/dottedChart/dottedChartAxisOp
 import { useDottedChartOptions } from '@/react_component/dottedChart/useDottedChartOptions';
 import DottedChartSketch from './DottedChartSketch';
 import DottedChartSettingsBody from './DottedChartSettingsDialog';
+import ImageSettingsBody, { type ImageSettings } from './ImageSettingsDialog';
+import { ImageTile } from './tiles/tile-previews';
 import ProcessAreaSketch from './ProcessAreaSketch';
 import TotemModelSketch from './TotemModelSketch';
 import { GRAPH_SKETCH_MAX_WIDTH } from './sketchScale';
@@ -540,31 +534,12 @@ export const NumberOfEventsComponent: React.FC<ComponentProps> = ({ selectedFile
 };
 
 
-// ImageComponent: shows an image from the project asset store. In edit mode
-// the user picks a stored image (or uploads a new one, which lands in the
-// asset store) and chooses standard positioning options; in view mode the
-// image is rendered with the chosen object-fit/object-position on a white
-// background.
-const IMAGE_FIT_OPTIONS: Array<{ value: string; label: string; hint: string }> = [
-  { value: 'contain', label: 'Scale to fit', hint: 'Whole image visible, aspect ratio kept' },
-  { value: 'cover', label: 'Fill (crop)', hint: 'Fills the box, aspect ratio kept, edges cropped' },
-  { value: 'fill', label: 'Stretch', hint: 'Fills the box, aspect ratio NOT kept' },
-  { value: 'none', label: 'Original size', hint: 'No scaling, may be cropped' },
-  { value: 'scale-down', label: 'Scale down only', hint: 'Like "Scale to fit", but never enlarges' },
-];
-
-const IMAGE_ALIGNMENT_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'center', label: 'Center' },
-  { value: 'top', label: 'Top' },
-  { value: 'bottom', label: 'Bottom' },
-  { value: 'left', label: 'Left' },
-  { value: 'right', label: 'Right' },
-  { value: 'top left', label: 'Top left' },
-  { value: 'top right', label: 'Top right' },
-  { value: 'bottom left', label: 'Bottom left' },
-  { value: 'bottom right', label: 'Bottom right' },
-];
-
+// ImageComponent: shows an image from the project asset store with the
+// chosen object-fit/object-position on a white background. In edit mode the
+// tile shows the image exactly as on the dashboard (or a placeholder) with a
+// draft label, like the text box; a double-click opens the settings popup,
+// which gets the tile's size so its preview has the tile's proportions (see
+// ImageSettingsDialog).
 export const ImageComponent: React.FC<ComponentProps> = ({
   node,
   onUpdate,
@@ -572,10 +547,6 @@ export const ImageComponent: React.FC<ComponentProps> = ({
   selectedFile,
 }) => {
   const projectId = selectedFile?.project as number | undefined;
-  const [assets, setAssets] = useState<ImageAssetInfo[]>([]);
-  const [loadingAssets, setLoadingAssets] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [assetId, setAssetId] = useState<number | null>(node.image_asset ?? null);
   const [assetUrl, setAssetUrl] = useState<string | null>(node.image_asset_url ?? null);
   const [fit, setFit] = useState<string>(node.image_fit ?? 'contain');
@@ -588,70 +559,19 @@ export const ImageComponent: React.FC<ComponentProps> = ({
     setAlignment(node.image_alignment ?? 'center');
   }, [node.image_asset, node.image_asset_url, node.image_fit, node.image_alignment]);
 
-  // Load the project's image assets while editing so the user can pick one.
-  useEffect(() => {
-    if (!isEditMode || !projectId) return;
-    let cancelled = false;
-    setLoadingAssets(true);
-    listImageAssets(projectId)
-      .then((data) => {
-        if (!cancelled) setAssets(data);
-      })
-      .catch(() => toast.error('Image assets could not be loaded'))
-      .finally(() => {
-        if (!cancelled) setLoadingAssets(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isEditMode, projectId]);
-
-  const selectAsset = (asset: ImageAssetInfo | null) => {
-    setAssetId(asset?.id ?? null);
-    setAssetUrl(asset?.url ?? null);
+  // The popup's settings, applied to the tile and pushed onto the GridStack
+  // node (the same fields the edit form used to write one by one).
+  const applySettings = (next: ImageSettings) => {
+    setAssetId(next.assetId);
+    setAssetUrl(next.assetUrl);
+    setFit(next.fit);
+    setAlignment(next.alignment);
     onUpdate?.({
-      image_asset: asset?.id ?? null,
-      image_asset_url: asset?.url ?? null,
+      image_asset: next.assetId,
+      image_asset_url: next.assetUrl,
+      image_fit: next.fit,
+      image_alignment: next.alignment,
     });
-  };
-
-  const handleFitChange = (value: string) => {
-    setFit(value);
-    onUpdate?.({ image_fit: value });
-  };
-
-  const handleAlignmentChange = (value: string) => {
-    setAlignment(value);
-    onUpdate?.({ image_alignment: value });
-  };
-
-  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file || !projectId) return;
-
-    setUploading(true);
-    setUploadError(null);
-    const baseName = file.name.replace(/\.[^.]+$/, '') || 'Image';
-    try {
-      let created: ImageAssetInfo;
-      try {
-        created = await uploadImageAsset({ projectId, name: baseName, file });
-      } catch {
-        // Most likely a duplicate name — retry once with a unique suffix.
-        created = await uploadImageAsset({
-          projectId,
-          name: `${baseName} (${new Date().toISOString().slice(0, 19).replace('T', ' ')})`,
-          file,
-        });
-      }
-      setAssets((current) => [...current, created]);
-      selectAsset(created);
-    } catch (error) {
-      setUploadError(extractImageAssetApiError(error).message);
-    } finally {
-      setUploading(false);
-    }
   };
 
   // Resolve what to render: asset-store image first, legacy upload second.
@@ -661,177 +581,86 @@ export const ImageComponent: React.FC<ComponentProps> = ({
       : `${API_BASE_URL}${node.image.startsWith('/') ? '' : '/'}${node.image}`
     : null;
   const src = imageAssetSrc(assetUrl) ?? legacySrc;
-  const selectedAsset = assets.find((asset) => asset.id === assetId) ?? null;
 
-  if (isEditMode) {
-    const fitOption = IMAGE_FIT_OPTIONS.find((o) => o.value === fit);
-    return (
-      <Card className="w-full h-full rounded-none overflow-auto">
-        <CardHeader>
-          <CardTitle>Image Settings</CardTitle>
-          <CardDescription>
-            Pick an image from the project's asset store or upload a new one.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label>Image</Label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  className="w-full justify-between font-normal"
-                  disabled={!projectId}
-                >
-                  <span className="truncate">
-                    {selectedAsset?.name ??
-                      (assetId != null ? `Image #${assetId}` : 'Select an image')}
-                  </span>
-                  <ChevronDown className="h-4 w-4 opacity-50" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="max-h-72 w-[280px] overflow-y-auto">
-                <DropdownMenuLabel>Project images</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup
-                  value={assetId != null ? String(assetId) : ''}
-                  onValueChange={(value) =>
-                    selectAsset(assets.find((asset) => String(asset.id) === value) ?? null)
-                  }
-                >
-                  <DropdownMenuRadioItem value="">None</DropdownMenuRadioItem>
-                  {assets.map((asset) => (
-                    <DropdownMenuRadioItem key={asset.id} value={String(asset.id)}>
-                      <span className="truncate">{asset.name}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {loadingAssets && (
-              <p className="text-xs text-muted-foreground">Loading images…</p>
-            )}
-            {!projectId && (
-              <p className="text-xs text-muted-foreground">
-                Select an event log to see the project's images.
-              </p>
-            )}
-            {projectId && !loadingAssets && assets.length === 0 && (
-              <p className="text-xs text-muted-foreground">
-                No images in this project yet — upload one below or in
-                Project Assets &gt; Images.
-              </p>
-            )}
-          </div>
+  // Edit mode: the popup, opened with the tile's size (layout size, unaffected
+  // by any zoom transform), so the preview fits the image as the tile does.
+  const tileRef = React.useRef<HTMLDivElement>(null);
+  const [editFrame, setEditFrame] = useState<{ width: number; height: number } | null>(null);
+  const openSettings = () => {
+    const tile = tileRef.current;
+    if (tile) setEditFrame({ width: Math.max(1, tile.offsetWidth), height: Math.max(1, tile.offsetHeight) });
+  };
 
-          <div className="space-y-2">
-            <Label htmlFor={`image-upload-${node.component_id}`}>
-              Upload new image to the asset store
-            </Label>
-            <Input
-              id={`image-upload-${node.component_id}`}
-              type="file"
-              accept={IMAGE_ASSET_ACCEPT}
-              onChange={handleFileUpload}
-              disabled={uploading || !projectId}
-            />
-            {uploading && <p className="text-xs text-muted-foreground">Uploading…</p>}
-            {uploadError && <p className="text-xs text-destructive">{uploadError}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label>Positioning</Label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="w-full justify-between font-normal">
-                  <span className="truncate">{fitOption?.label ?? fit}</span>
-                  <ChevronDown className="h-4 w-4 opacity-50" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-[280px]">
-                <DropdownMenuLabel>Positioning</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup value={fit} onValueChange={handleFitChange}>
-                  {IMAGE_FIT_OPTIONS.map((option) => (
-                    <DropdownMenuRadioItem
-                      key={option.value}
-                      value={option.value}
-                      className="items-start py-2"
-                    >
-                      <div className="flex flex-col">
-                        <span className="text-sm">{option.label}</span>
-                        <span className="text-xs text-muted-foreground">{option.hint}</span>
-                      </div>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {fitOption && (
-              <p className="text-xs text-muted-foreground">{fitOption.hint}</p>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <Label>Alignment</Label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="w-full justify-between font-normal">
-                  <span className="truncate">
-                    {IMAGE_ALIGNMENT_OPTIONS.find((o) => o.value === alignment)?.label ??
-                      alignment}
-                  </span>
-                  <ChevronDown className="h-4 w-4 opacity-50" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-[200px]">
-                <DropdownMenuRadioGroup
-                  value={alignment}
-                  onValueChange={handleAlignmentChange}
-                >
-                  {IMAGE_ALIGNMENT_OPTIONS.map((option) => (
-                    <DropdownMenuRadioItem key={option.value} value={option.value}>
-                      {option.label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          {src && (
-            <div className="space-y-2">
-              <Label>Preview</Label>
-              <div className="h-32 w-full overflow-hidden rounded-md border bg-white">
-                <img
-                  src={src}
-                  alt="Preview"
-                  className="h-full w-full"
-                  style={{ objectFit: fit as React.CSSProperties['objectFit'], objectPosition: alignment }}
-                />
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    );
-  }
-
-  // VIEW MODE
-  return (
+  const image = (
     <div className="h-full w-full overflow-hidden bg-white">
       {src ? (
         <img
           src={src}
-          alt={selectedAsset?.name ?? 'Dashboard image'}
+          alt="Dashboard image"
           className="h-full w-full"
           style={{ objectFit: fit as React.CSSProperties['objectFit'], objectPosition: alignment }}
         />
+      ) : isEditMode ? (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-xs text-muted-foreground">
+          <ImageTile />
+          No image selected yet
+        </div>
       ) : (
         <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
           No image selected
         </div>
       )}
+    </div>
+  );
+
+  if (!isEditMode) return image;
+
+  return (
+    // The real image, like the text box: a label in the corner, double-click
+    // (or Enter / Space) opens the settings popup.
+    <div
+      ref={tileRef}
+      className="group relative h-full w-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      role="button"
+      tabIndex={0}
+      aria-label="Edit image"
+      onDoubleClick={openSettings}
+      onKeyDown={(e) => {
+        // Only keys on the tile itself; the popup's events bubble up here through React.
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          openSettings();
+        }
+      }}
+    >
+      {image}
+      <span className="pointer-events-none absolute left-2 top-1.5 rounded bg-background/80 px-1.5 text-xs font-medium text-muted-foreground">
+        Image
+      </span>
+      <span className="pointer-events-none absolute inset-x-0 bottom-1.5 text-center text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+        <span className="rounded bg-background/80 px-1.5">Double-click to edit</span>
+      </span>
+      <ChartSettingsDialog
+        open={editFrame !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditFrame(null);
+        }}
+      >
+        {editFrame && (
+          <ImageSettingsBody
+            id={`image-${node.component_id}`}
+            projectId={projectId}
+            initial={{ assetId, assetUrl, fit, alignment }}
+            frame={editFrame}
+            legacySrc={legacySrc}
+            onApply={(next) => {
+              applySettings(next);
+              setEditFrame(null);
+            }}
+            onCancel={() => setEditFrame(null)}
+          />
+        )}
+      </ChartSettingsDialog>
     </div>
   );
 };
