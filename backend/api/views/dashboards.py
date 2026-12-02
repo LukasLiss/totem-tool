@@ -916,6 +916,7 @@ class DashboardViewSet(viewsets.ModelViewSet):
                     w=item["w"],
                     h=item["h"],
                     component_name=component_name,
+                    tau=_validated_number(item.get("tau"), 0.8, 0.0, 1.0),
                     local_filter_params=_local_filter_params(item),
                 )
             elif component_name == "LogStatisticsComponent":

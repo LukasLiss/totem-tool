@@ -411,6 +411,10 @@ export const GridProvider: React.FC<GridProviderProps> = ({
           initial_interaction_locked: node.initial_interaction_locked ?? true,
           layout_direction: node.layout_direction ?? 'LR',
         };
+      } else if (component_name === "TotemMinerComponent") {
+        props = {
+          tau: node.tau ?? 0.8,
+        };
       } else if (component_name === "OCPNComponent") {
         props = {
           automatic_loading: node.automatic_loading ?? false,
@@ -676,6 +680,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
         // OCCNComponent properties
         relative_occurrence_threshold: item.relative_occurrence_threshold,
         object_types: item.object_types,
+        // TotemMinerComponent properties
+        tau: item.tau,
         // ProcessAreaComponent properties
         algorithm: item.algorithm,
         w_temporal: item.w_temporal,
@@ -801,6 +807,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
           // OCCNComponent properties
           node.relative_occurrence_threshold = item.relative_occurrence_threshold;
           node.object_types = item.object_types;
+          // TotemMinerComponent properties
+          node.tau = item.tau;
           // ProcessAreaComponent properties
           node.algorithm = item.algorithm;
           node.w_temporal = item.w_temporal;

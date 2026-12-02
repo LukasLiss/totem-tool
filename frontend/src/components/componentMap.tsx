@@ -40,6 +40,7 @@ import ImageSettingsBody, { type ImageSettings } from './ImageSettingsDialog';
 import { ImageTile } from './tiles/tile-previews';
 import ProcessAreaSketch from './ProcessAreaSketch';
 import TotemModelSketch from './TotemModelSketch';
+import TotemMinerSettingsBody from './TotemMinerSettingsDialog';
 import { GRAPH_SKETCH_MAX_WIDTH } from './sketchScale';
 import OcdfgSketch from './OcdfgSketch';
 import OcdfgSettingsBody, { type OcdfgSettings } from './OcdfgSettingsDialog';
@@ -193,6 +194,8 @@ export interface ComponentProps {
     // OCCNComponent properties
     relative_occurrence_threshold?: number;
     object_types?: string;
+    // TotemMinerComponent properties: the τ the canvas opens with
+    tau?: number;
     // ProcessAreaComponent properties
     algorithm?: ProcessAreaAlgorithm;
     w_temporal?: number;
@@ -1057,6 +1060,11 @@ export const ProcessAreaComponent: React.FC<ComponentProps> = ({
 
 
 // TotemMinerComponent: Wrapper for TOTeM Miner Visualizer
+// The τ a new widget opens with, as the miner always started.
+const TOTEM_DEFAULT_TAU = 0.8;
+const TOTEM_SKETCH_HINT =
+  "Layout preview: object types as colored boxes and the relations between them, with their labels and cardinalities. The model itself is discovered from the log; all labels are placeholders.";
+
 export const TotemMinerComponent: React.FC<ComponentProps> = ({
   node,
   onUpdate,
@@ -1068,16 +1076,32 @@ export const TotemMinerComponent: React.FC<ComponentProps> = ({
   const [, handleLocalFilterChange] = useDashboardLocalFilter(
     node, dashboardId, onUpdate,
   );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const tau = node.tau ?? TOTEM_DEFAULT_TAU;
 
   if (isEditMode) {
-    // EDIT MODE: a draft of the model; the miner has no settings to open.
+    // EDIT MODE: the tile shows a draft of the model; the settings open in a popup.
     return (
       <WidgetDraftTile
         typeLabel="TOTeM Miner"
         sketchMaxWidth={GRAPH_SKETCH_MAX_WIDTH}
-        hint="Layout preview: object types as colored boxes and the relations between them, with their labels and cardinalities. The model itself is discovered from the log; all labels are placeholders."
+        hint={TOTEM_SKETCH_HINT}
+        onConfigure={() => setSettingsOpen(true)}
         sketch={<TotemModelSketch className="h-full w-full" />}
-      />
+      >
+        <ChartSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+          <TotemMinerSettingsBody
+            id={`totem-${node.component_id}`}
+            initialTau={tau}
+            sketchHint={TOTEM_SKETCH_HINT}
+            onApply={(next) => {
+              onUpdate?.({ tau: next });
+              setSettingsOpen(false);
+            }}
+            onCancel={() => setSettingsOpen(false)}
+          />
+        </ChartSettingsDialog>
+      </WidgetDraftTile>
     );
   }
 
@@ -1091,6 +1115,7 @@ export const TotemMinerComponent: React.FC<ComponentProps> = ({
       onToggleFilter={() => setFilterEnabled(p => !p)}
       initialLocalFilterParams={node.local_filter_params ?? undefined}
       onLocalFilterChange={handleLocalFilterChange}
+      initialTau={tau}
     />
   );
 };

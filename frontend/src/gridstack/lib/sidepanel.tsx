@@ -190,7 +190,7 @@ const SidePanel: React.FC = () => {
         helper: "clone",
         appendTo: "body",
       },
-      [{ h: 6, w: 8, content: "TOTeM Miner", component_name: "TotemMinerComponent", order: 0 }]
+      [{ h: 6, w: 8, content: "TOTeM Miner", component_name: "TotemMinerComponent", tau: 0.8, order: 0 }]
     );
 
     GridStack.setupDragIn(
