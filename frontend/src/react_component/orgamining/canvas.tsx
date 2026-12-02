@@ -291,6 +291,8 @@ export function CanvasSelect<T extends string>({
   onChange,
   label,
   style,
+  placeholder,
+  disabled = false,
 }: {
   value: T;
   options: { value: T; label: string }[];
@@ -298,21 +300,27 @@ export function CanvasSelect<T extends string>({
   /** Accessible name; the chip itself shows only the current choice. */
   label: string;
   style?: React.CSSProperties;
+  /** Shown while no option is chosen (`value` matches none). */
+  placeholder?: string;
+  disabled?: boolean;
 }) {
   const current = options.find((option) => option.value === value);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+      <DropdownMenuTrigger asChild disabled={disabled}>
         <button
           type="button"
           aria-label={label}
           title={label}
+          disabled={disabled}
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
-          style={{ ...PANEL_SHELL, ...style, cursor: "pointer" }}
-          className={PANEL_CHIP_CLASS}
+          style={{ ...PANEL_SHELL, ...style, cursor: disabled ? "default" : "pointer" }}
+          className={`${PANEL_CHIP_CLASS} disabled:opacity-60`}
         >
-          <span>{current?.label ?? value}</span>
+          <span className={current ? undefined : "font-normal text-slate-500"}>
+            {current?.label ?? placeholder ?? value}
+          </span>
           <ChevronDown className={PANEL_CHIP_CHEVRON_CLASS} />
         </button>
       </DropdownMenuTrigger>

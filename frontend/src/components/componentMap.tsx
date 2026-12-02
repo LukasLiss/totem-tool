@@ -3,9 +3,6 @@ import { Button } from '@/components/ui/button'; // ShadCN Button
 import {
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import { GridStackNode } from 'gridstack';
 import type { SelectedFile } from '@/contexts/SelectedFileContext';
@@ -46,6 +43,7 @@ import OcdfgSketch from './OcdfgSketch';
 import OcdfgSettingsBody, { type OcdfgSettings } from './OcdfgSettingsDialog';
 import OcpnSketch from './OcpnSketch';
 import OcpnSettingsBody from './OcpnSettingsDialog';
+import OcpnReplaySettingsBody from './OcpnReplaySettingsDialog';
 import OccnSketch from './OccnSketch';
 import OccnSettingsBody from './OccnSettingsDialog';
 import VariantsSketch from './VariantsSketch';
@@ -63,7 +61,6 @@ import NewOCDFGVisualizer from '@/react_component/NewOCDFGVisualizer';
 import NewOCDFGVariantsVisualizer from '@/react_component/NewOCDFGVariantsVisualizer';
 import OCPNVisualizer from '@/react_component/OCPNVisualizer';
 import OcpnFlattenedReplay from '@/components/ocpn-flattened-replay/OcpnFlattenedReplay';
-import { listAssets, type ProjectAsset } from '@/api/assetsApi';
 import { toast } from "sonner";
 import { saveOcdfgWidgetLayout } from "@/api/dashboardApi";
 import type { SaveLayout } from "@/react_component/ocdfg-layout/useLayoutOptions";
@@ -78,18 +75,6 @@ import WidgetDraftTile from './WidgetDraftTile';
 import SqlTableSketch from './SqlTableSketch';
 import { discoveryKey, useColumnDiscovery } from './sql-widgets/sqlWidgetUtils';
 import SqlTableSettingsDialog, { type SqlTableSettings } from './SqlTableSettingsDialog';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { ChevronDown } from 'lucide-react';
 import SqlQueryEditor, {
   SQL_QUERY_DEFAULT,
   type LinkedQuery,
@@ -1815,6 +1800,9 @@ export const OCPNComponent: React.FC<ComponentProps> = ({
 
 
 
+const OCPN_REPLAY_SKETCH_HINT =
+  "Layout preview: the stored OC Petri net, with a red halo around places where the replay found missing or remaining tokens. The net is the chosen model; names are placeholders.";
+
 // OCPNFlattenedReplayComponent: Dashboard wrapper for the OCPN flattened
 // replay. Settings: the stored OCPN model and automatic loading.
 export const OCPNFlattenedReplayComponent: React.FC<ComponentProps> = ({
@@ -1827,7 +1815,7 @@ export const OCPNFlattenedReplayComponent: React.FC<ComponentProps> = ({
   const [automaticLoading, setAutomaticLoading] = useState(node.automatic_loading ?? false);
   const [filterEnabled, setFilterEnabled] = useState(true);
   const [localFilterParams, setLocalFilterParams] = useState<Record<string, string>>({});
-  const [assets, setAssets] = useState<ProjectAsset[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const projectId = selectedFile?.project;
 
   useEffect(() => {
@@ -1835,101 +1823,57 @@ export const OCPNFlattenedReplayComponent: React.FC<ComponentProps> = ({
     setAutomaticLoading(node.automatic_loading ?? false);
   }, [node.ocpn_asset_id, node.automatic_loading]);
 
-  // The settings form lists the project's OCPN models.
-  useEffect(() => {
-    if (!isEditMode || !projectId) return;
-    let cancelled = false;
-    listAssets({ projectId, assetType: 'OCPN' })
-      .then((list) => {
-        if (!cancelled) setAssets(Array.isArray(list) ? list : []);
-      })
-      .catch(() => {
-        if (!cancelled) setAssets([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isEditMode, projectId]);
-
   const changeAsset = (id: number | null) => {
     setAssetId(id);
     onUpdate?.({ ocpn_asset_id: id } as Partial<typeof node>);
   };
 
   if (isEditMode) {
+    // EDIT MODE: the tile shows a draft of the replay; the settings open in a popup.
     return (
-      <Card className="w-full h-full rounded-none overflow-auto">
-        <CardHeader>
-          <CardTitle>OCPN Flattened Replay Settings</CardTitle>
-          <CardDescription>
-            Replays every object type of a stored OC Petri net on the selected event log.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label>OCPN model</Label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="w-full justify-between">
-                  <span className="truncate">
-                    {assets.find((a) => a.id === assetId)?.name ??
-                      (assets.length === 0 ? 'No OCPN models in this project' : 'Select a stored OCPN model')}
-                  </span>
-                  <ChevronDown className="h-4 w-4 opacity-60" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-64">
-                <DropdownMenuLabel>OCPN models</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup
-                  value={assetId === null ? '' : String(assetId)}
-                  onValueChange={(value) => changeAsset(value ? Number(value) : null)}
-                >
-                  {assets.map((asset) => (
-                    <DropdownMenuRadioItem key={asset.id} value={String(asset.id)}>
-                      {asset.name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-          <div className="flex items-center justify-between">
-            <div className="space-y-0.5">
-              <Label htmlFor={`ocpn-replay-auto-${node.id}`}>Run replay automatically</Label>
-              <p className="text-xs text-muted-foreground">
-                Start the replay as soon as the dashboard loads.
-              </p>
-            </div>
-            <Switch
-              id={`ocpn-replay-auto-${node.id}`}
-              checked={automaticLoading}
-              onCheckedChange={(checked) => {
-                setAutomaticLoading(checked);
-                onUpdate?.({ automatic_loading: checked });
-              }}
-            />
-          </div>
-        </CardContent>
-      </Card>
+      <WidgetDraftTile
+        typeLabel="OCPN Flattened Replay"
+        sketchMaxWidth={GRAPH_SKETCH_MAX_WIDTH}
+        hint={OCPN_REPLAY_SKETCH_HINT}
+        notice={assetId === null ? "No OCPN model selected yet." : undefined}
+        onConfigure={() => setSettingsOpen(true)}
+        sketch={<OcpnSketch deviation className="h-full w-full" />}
+      >
+        <ChartSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+          <OcpnReplaySettingsBody
+            id={`ocpn-replay-${node.component_id}`}
+            projectId={projectId}
+            initial={{ assetId, automaticLoading }}
+            sketchHint={OCPN_REPLAY_SKETCH_HINT}
+            onApply={(next) => {
+              changeAsset(next.assetId);
+              setAutomaticLoading(next.automaticLoading);
+              onUpdate?.({ automatic_loading: next.automaticLoading });
+              setSettingsOpen(false);
+            }}
+            onCancel={() => setSettingsOpen(false)}
+          />
+        </ChartSettingsDialog>
+      </WidgetDraftTile>
     );
   }
 
+  // VIEW MODE: like the OC Petri net widget, the title (with the filters) sits on the canvas.
   return (
-    <div className="w-full h-full flex flex-col bg-white">
-      <WidgetHeader label="OCPN Flattened Replay" filterEnabled={filterEnabled} onToggleFilter={() => setFilterEnabled(p => !p)} fileId={selectedFile?.id} onLocalFilterChange={setLocalFilterParams} />
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <OcpnFlattenedReplay
-          height="100%"
-          fileId={selectedFile?.id}
-          projectId={projectId}
-          initialAssetId={assetId}
-          onAssetChange={changeAsset}
-          autoStart={automaticLoading}
-          filterEnabled={filterEnabled}
-          localFilterParams={localFilterParams}
-        />
-      </div>
+    <div className="w-full h-full bg-white">
+      <OcpnFlattenedReplay
+        height="100%"
+        fileId={selectedFile?.id}
+        projectId={projectId}
+        initialAssetId={assetId}
+        onAssetChange={changeAsset}
+        autoStart={automaticLoading}
+        filterEnabled={filterEnabled}
+        localFilterParams={localFilterParams}
+        showTitle
+        onToggleFilter={() => setFilterEnabled(p => !p)}
+        onLocalFilterChange={setLocalFilterParams}
+      />
     </div>
   );
 };
