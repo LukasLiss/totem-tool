@@ -874,55 +874,56 @@ export const VariantsComponent: React.FC<ComponentProps> = ({
   // VIEW MODE: Render VariantsExplorer with stored settings
   const areaColumns = { executionColumn: areaExecutionColumn, variantColumn: areaVariantColumn };
   return (
-    <div className="w-full h-full flex flex-col">
-      <WidgetHeader label="Variants Explorer" filterEnabled={filterEnabled} onToggleFilter={() => setFilterEnabled(p => !p)} fileId={selectedFile?.id} onLocalFilterChange={handleLocalFilterChange} localFilterParams={localFilterParams} />
-      <Card className="w-full flex-1 rounded-none overflow-auto">
-        <CardContent className="p-0 h-full">
-          <VariantsExplorer
-            fileId={selectedFile?.id}
-            embedded={true}
-            automaticLoading={automaticLoading}
-            defaultLeadingType={leadingType || undefined}
-            defaultMode={variantsMode}
-            defaultProcessAreaColumns={areaColumns}
-            defaultProcessAreaAssetId={areaAssetId}
-            defaultExtraction={extraction}
-            defaultIso={iso}
-            defaultTimeoutS={timeoutS}
-            defaultBusinessObjectTypes={businessObjectTypes}
-            defaultBusinessActivities={businessActivities}
-            filterEnabled={filterEnabled}
-            localFilterParams={Object.keys(localFilterParams).length > 0 ? localFilterParams : undefined}
-            onAdvancedChange={(s) => {
-              // Mirror the explorer's choices into our local state so this
-              // wrapper stays in sync with what the user sees inside.
-              setExtraction(s.extraction);
-              setIso(s.iso);
-              setTimeoutS(s.timeout_s);
-              setLeadingType(s.leading_type);
-              setBusinessObjectTypes(s.business_object_types);
-              setBusinessActivities(s.business_activities);
-              setVariantsMode(s.mode);
-              setAreaExecutionColumn(s.area_execution_column);
-              setAreaVariantColumn(s.area_variant_column);
-              setAreaAssetId(s.process_area_asset);
-              onUpdate?.({
-                process_area_asset: s.process_area_asset,
-                variants_mode: s.mode,
-                area_execution_column: s.area_execution_column,
-                area_variant_column: s.area_variant_column,
-                extraction: s.extraction,
-                iso: s.iso,
-                timeout_s: s.timeout_s,
-                leading_object_type: s.leading_type,
-                business_object_types: s.business_object_types,
-                business_activities: s.business_activities,
-              });
-            }}
-          />
-        </CardContent>
-      </Card>
-    </div>
+    <VariantsExplorer
+      fileId={selectedFile?.id}
+      embedded={true}
+      variant="dashboard"
+      widgetTitle={{
+        fileId: selectedFile?.id,
+        filterEnabled,
+        onToggleFilter: () => setFilterEnabled(p => !p),
+        onLocalFilterChange: handleLocalFilterChange,
+        localFilterParams,
+      }}
+      automaticLoading={automaticLoading}
+      defaultLeadingType={leadingType || undefined}
+      defaultMode={variantsMode}
+      defaultProcessAreaColumns={areaColumns}
+      defaultProcessAreaAssetId={areaAssetId}
+      defaultExtraction={extraction}
+      defaultIso={iso}
+      defaultTimeoutS={timeoutS}
+      defaultBusinessObjectTypes={businessObjectTypes}
+      defaultBusinessActivities={businessActivities}
+      filterEnabled={filterEnabled}
+      localFilterParams={Object.keys(localFilterParams).length > 0 ? localFilterParams : undefined}
+      onAdvancedChange={(s) => {
+        // Mirror the explorer's choices into our local state so this
+        // wrapper stays in sync with what the user sees inside.
+        setExtraction(s.extraction);
+        setIso(s.iso);
+        setTimeoutS(s.timeout_s);
+        setLeadingType(s.leading_type);
+        setBusinessObjectTypes(s.business_object_types);
+        setBusinessActivities(s.business_activities);
+        setVariantsMode(s.mode);
+        setAreaExecutionColumn(s.area_execution_column);
+        setAreaVariantColumn(s.area_variant_column);
+        setAreaAssetId(s.process_area_asset);
+        onUpdate?.({
+          process_area_asset: s.process_area_asset,
+          variants_mode: s.mode,
+          area_execution_column: s.area_execution_column,
+          area_variant_column: s.area_variant_column,
+          extraction: s.extraction,
+          iso: s.iso,
+          timeout_s: s.timeout_s,
+          leading_object_type: s.leading_type,
+          business_object_types: s.business_object_types,
+          business_activities: s.business_activities,
+        });
+      }}
+    />
   );
 };
 
