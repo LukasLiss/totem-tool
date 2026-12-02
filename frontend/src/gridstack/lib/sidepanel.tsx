@@ -2,7 +2,6 @@ import React, { useEffect } from "react";
 import { GridStack } from "gridstack";
 import { useGrid } from "./gridContext";
 import {
-  AlignmentTile,
   ImageTile,
   SqlEditorTile,
   TextBoxTile,
@@ -13,7 +12,13 @@ import ProcessAreaSketch from "@/components/ProcessAreaSketch";
 import TotemModelSketch from "@/components/TotemModelSketch";
 import LogStatisticsSketch from "@/components/LogStatisticsSketch";
 import DottedChartSketch from "@/components/DottedChartSketch";
-import { DfgThumbnail, HandoverThumbnail, OccnThumbnail, OcpnThumbnail } from "@/components/tiles/graph-thumbnails";
+import {
+  AlignmentThumbnail,
+  DfgThumbnail,
+  HandoverThumbnail,
+  OccnThumbnail,
+  OcpnThumbnail,
+} from "@/components/tiles/graph-thumbnails";
 import PieChartSketch from "@/components/PieChartSketch";
 import KpiSketch from "@/components/sql-widgets/KpiSketch";
 import BarChartSketch from "@/components/sql-widgets/BarChartSketch";
@@ -664,7 +669,7 @@ const SidePanel: React.FC = () => {
       </div>
 
       <div className={`${TILE_CLASS} oc-alignment-component`}>
-        <Thumb><AlignmentTile /></Thumb>
+        <Thumb fill><AlignmentThumbnail className="h-full w-full" /></Thumb>
         <div>Object-Centric Alignment</div>
       </div>
       </div>

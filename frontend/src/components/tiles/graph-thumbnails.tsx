@@ -13,7 +13,8 @@
  * OCPN as the DFG's graph turned into a Petri net (places between its
  * transitions), its orange arcs variable (a double line); the flattened
  * replay shows the same net with a deviation halo on a place. The handover
- * graph has its own, calm layout (see `HandoverThumbnail`). A margin keeps
+ * graph has its own, calm layout (see `HandoverThumbnail`), the alignment a
+ * row of move boxes (see `AlignmentThumbnail`). A margin keeps
  * them off the box's edges, so the panel treats them like the drafts beside
  * them.
  *
@@ -23,6 +24,7 @@
 import React, { useId } from "react";
 import { cn } from "@/lib/utils";
 import { mapTypesToColors } from "@/utils/objectColors";
+import { MOVE_STYLES } from "@/components/oc-alignment/layout";
 
 const OUTLINE = "#0f172a";
 const INK = "#64748b";
@@ -441,6 +443,74 @@ export function HandoverThumbnail({ className }: { className?: string }) {
       {HANDOVER_NODES.map(([x, y], i) => (
         <circle key={i} cx={x} cy={y} r={HANDOVER_NODE_R} fill={resourceColor} />
       ))}
+    </Svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Object-centric alignment
+// ---------------------------------------------------------------------------
+
+// An excerpt of an alignment in the draft's style (`AlignmentSketch`): four
+// moves in a row — synchronous, log move, model move, synchronous — each a
+// box split into its log half (top) and model half (bottom) in its move
+// style (green solid, amber dashed, violet dotted), "≫" where a move has no
+// such part, the object chips of the objects it moves, and grey arrows in
+// between. No tiles and no legend, so the moves stay readable.
+const ALIGN_BOX = { w: 50, h: 40 };
+const ALIGN_STEP = 70;
+const ALIGN_EDGE = "#64748B";
+const ALIGN_MOVES: { kind: keyof typeof MOVE_STYLES; types: number[] }[] = [
+  { kind: "sync", types: [0, 1] },
+  { kind: "log", types: [1] },
+  { kind: "model", types: [0] },
+  { kind: "sync", types: [0, 1] },
+];
+
+/** The alignment notation: move boxes in the three move styles, joined by arrows. */
+export function AlignmentThumbnail({ className }: { className?: string }) {
+  const x0 = VIEW.x + (VIEW.width - ((ALIGN_MOVES.length - 1) * ALIGN_STEP + ALIGN_BOX.w)) / 2;
+  const y = VIEW.y + (VIEW.height - ALIGN_BOX.h) / 2;
+  const half = ALIGN_BOX.h / 2;
+  return (
+    <Svg label="Object-centric alignment" className={className}>
+      {ALIGN_MOVES.slice(1).map((_, i) => {
+        const sx = x0 + i * ALIGN_STEP + ALIGN_BOX.w;
+        const tip = x0 + (i + 1) * ALIGN_STEP;
+        const cy = y + half;
+        return (
+          <g key={`edge-${i}`}>
+            <line x1={sx} y1={cy} x2={tip - ARROW} y2={cy} stroke={ALIGN_EDGE} strokeWidth={1.2} />
+            <polygon points={`${tip},${cy} ${tip - ARROW},${cy - 2.4} ${tip - ARROW},${cy + 2.4}`} fill={ALIGN_EDGE} />
+          </g>
+        );
+      })}
+      {ALIGN_MOVES.map((move, i) => {
+        const x = x0 + i * ALIGN_STEP;
+        const style = MOVE_STYLES[move.kind];
+        const dash = style.border === "dashed" ? "3.5 1.8" : style.border === "dotted" ? "1.2 1.6" : undefined;
+        const halfContent = (top: number, empty: boolean) =>
+          empty ? (
+            <text x={x + 6} y={top + half / 2} dominantBaseline="central" fontSize={8} fill="#94a3b8">
+              ≫
+            </text>
+          ) : (
+            <g>
+              <rect x={x + 6} y={top + 4.5} width={22} height={2.6} rx={1.3} fill={OUTLINE} opacity={0.45} />
+              {move.types.map((t, k) => (
+                <rect key={t} x={x + 6 + k * 13} y={top + half - 8.5} width={11} height={5} rx={1.4} fill={TYPE_COLORS[t]} />
+              ))}
+            </g>
+          );
+        return (
+          <g key={i}>
+            <rect x={x} y={y} width={ALIGN_BOX.w} height={ALIGN_BOX.h} rx={3.5} fill={style.fill} stroke={style.color} strokeWidth={1.3} strokeDasharray={dash} />
+            <line x1={x} x2={x + ALIGN_BOX.w} y1={y + half} y2={y + half} stroke={style.color} strokeWidth={0.7} strokeDasharray={dash} />
+            {halfContent(y, move.kind === "model")}
+            {halfContent(y + half, move.kind === "log")}
+          </g>
+        );
+      })}
     </Svg>
   );
 }
