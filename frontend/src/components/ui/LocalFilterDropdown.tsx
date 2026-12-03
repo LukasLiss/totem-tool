@@ -1,9 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Filter, Calendar, Layers, Zap, X, ChevronRight } from 'lucide-react';
+import { Filter, Calendar, Layers, Zap, X, ChevronRight, Boxes } from 'lucide-react';
 import axios from 'axios';
 import { FilterConfigDialog } from '@/components/FilterConfigDialog';
+import { ObjectConditionsDialog } from '@/components/ObjectConditionsDialog';
 import { buildFilterParams } from '@/store/filterStore';
+import { describeCondition, parseObjectConditions } from '@/lib/objectConditions';
 import {
   Dialog,
   DialogContent,
@@ -18,6 +20,8 @@ import type {
   TimeRangeParams,
   ObjectTypesParams,
   ActivityParams,
+  ObjectCondition,
+  ObjectRulesParams,
 } from '@/contexts/FilterStackContext';
 
 type OptionItem = { name: string; count: number };
@@ -64,6 +68,7 @@ const FILTER_TYPES: TypeMeta[] = [
   { type: 'time_range',   label: 'Date Range',   icon: <Calendar size={16} /> },
   { type: 'object_types', label: 'Object Types', icon: <Layers   size={16} /> },
   { type: 'activity',     label: 'Activities',   icon: <Zap      size={16} /> },
+  { type: 'object_rules', label: 'Object Conditions', icon: <Boxes size={16} /> },
 ];
 
 function slotLabel(rule: FilterRule): string {
@@ -83,6 +88,10 @@ function slotLabel(rule: FilterRule): string {
     case 'activity': {
       const { include } = rule.params as ActivityParams;
       return include.length === 0 ? 'No activities' : `${include.length} activit${include.length !== 1 ? 'ies' : 'y'}`;
+    }
+    case 'object_rules': {
+      const { rules } = rule.params as ObjectRulesParams;
+      return rules.length === 1 ? describeCondition(rules[0]) : `${rules.length} conditions`;
     }
   }
 }
@@ -110,6 +119,10 @@ function rulesFromParams(params: Record<string, string>): RuleMap {
   const activities = list(params.activities);
   if (activities.length > 0) {
     rules.activity = { id: 'activity', type: 'activity', enabled: true, params: { include: activities } };
+  }
+  const conditions = parseObjectConditions(params.object_rules);
+  if (conditions.length > 0) {
+    rules.object_rules = { id: 'object_rules', type: 'object_rules', enabled: true, params: { rules: conditions } };
   }
   return rules;
 }
@@ -259,6 +272,15 @@ export function LocalFilterDropdown({
     setPending(prev => ({ ...prev, [activeType]: rule }));
   }
 
+  function handleObjectRulesSubmit(conditions: ObjectCondition[]) {
+    setPending(prev => {
+      const next = { ...prev };
+      if (conditions.length === 0) delete next.object_rules;
+      else next.object_rules = { id: 'object_rules', type: 'object_rules', enabled: true, params: { rules: conditions } };
+      return next;
+    });
+  }
+
   function removeFilter(type: FilterType, e: React.MouseEvent) {
     e.stopPropagation();
     setPending(prev => { const next = { ...prev }; delete next[type]; return next; });
@@ -339,7 +361,7 @@ export function LocalFilterDropdown({
                 </span>
                 <span style={{ fontSize: 14, flex: 1, color: 'var(--foreground)' }}>{label}</span>
                 {rule && (
-                  <span style={{
+                  <span title={slotLabel(rule)} style={{
                     fontSize: 11, color: 'var(--primary)', fontWeight: 600,
                     maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}>
@@ -417,11 +439,20 @@ export function LocalFilterDropdown({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ObjectConditionsDialog
+        open={dialogOpen && activeType === 'object_rules'}
+        onClose={() => setDialogOpen(false)}
+        existing={(pending.object_rules?.params as ObjectRulesParams | undefined)?.rules}
+        objectTypes={objectTypes}
+        activities={activities}
+        hasFile={!!fileId}
+        onSubmit={handleObjectRulesSubmit}
+      />
       <FilterConfigDialog
-        open={dialogOpen}
+        open={dialogOpen && activeType !== 'object_rules'}
         onClose={() => setDialogOpen(false)}
         filterType={activeType}
-        existingRule={pending[activeType]}
+        existingRule={activeType === 'object_rules' ? undefined : pending[activeType]}
         availableObjectTypes={objectTypes}
         availableActivities={activities}
         onSubmit={handleDialogSubmit}

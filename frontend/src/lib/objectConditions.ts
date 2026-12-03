@@ -28,6 +28,33 @@ export function newCondition(kind: ObjectConditionKind, objectType: string): Obj
   }
 }
 
+/**
+ * The conditions in an `object_rules` param value (a JSON list), e.g. one read
+ * back from a saved local filter. Entries that are not conditions are dropped
+ * and missing fields get their defaults, so the result is safe to edit.
+ */
+export function parseObjectConditions(raw: string | undefined): ObjectCondition[] {
+  if (!raw) return [];
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(data)) return [];
+  const kinds = new Set<string>(CONDITION_KINDS.map((k) => k.kind));
+  const conditions: ObjectCondition[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    const { kind, object_type } = item as { kind?: unknown; object_type?: unknown };
+    if (typeof kind !== "string" || !kinds.has(kind) || typeof object_type !== "string") continue;
+    const condition = { ...newCondition(kind as ObjectConditionKind, object_type), ...item } as ObjectCondition;
+    if (condition.kind === "duration" && !(condition.unit in DURATION_UNIT_SECONDS)) condition.unit = "days";
+    conditions.push(condition);
+  }
+  return conditions;
+}
+
 /** Why a condition cannot be applied yet, or null when it is complete. */
 export function conditionProblem(c: ObjectCondition): string | null {
   if (!c.object_type) return "Choose an object type";

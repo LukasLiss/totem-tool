@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   FilterRule, TimeRangeParams, ObjectTypesParams, ActivityParams, ObjectRulesParams,
 } from "@/contexts/FilterStackContext";
+import { parseObjectConditions } from "@/lib/objectConditions";
 
 /** How much of the log survives the applied global filter. */
 export type FilterStats = {
@@ -88,6 +89,7 @@ export function buildFilterParams(rules: FilterRule[]): Record<string, string> {
  * Merge global and local filter params with intersection semantics:
  * - Date range: take the tighter window (max after, min before)
  * - Activities / object_types: comma-separated intersection
+ * - Object conditions: both lists apply
  */
 function mergeFilterParamsIntersection(
   globalParams: Record<string, string>,
@@ -125,6 +127,14 @@ function mergeFilterParamsIntersection(
     } else {
       merged.object_types = localParams.object_types;
     }
+  }
+
+  // Object conditions are all applied together (AND), so both sets apply.
+  if (localParams.object_rules != null) {
+    merged.object_rules = JSON.stringify([
+      ...parseObjectConditions(globalParams.object_rules),
+      ...parseObjectConditions(localParams.object_rules),
+    ]);
   }
 
   return { merged, noResults };

@@ -469,7 +469,9 @@ export default function FilterChipStack() {
         open={dialogOpen && activeType !== "object_rules"}
         onClose={() => setDialogOpen(false)}
         filterType={activeType}
-        existingRule={editingRule}
+        // Rendered (closed) even while the object-conditions dialog is open,
+        // so it must never see a rule of that type: it has no `include`.
+        existingRule={activeType === "object_rules" ? undefined : editingRule}
         availableObjectTypes={objectTypes}
         availableActivities={activities}
         onSubmit={handleSubmit}
