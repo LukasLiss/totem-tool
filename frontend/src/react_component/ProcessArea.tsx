@@ -539,12 +539,13 @@ export default function ProcessArea({
   // On the pages (Overview, Analysis): the card header the other components
   // there have (title, filters, a line on what it shows).
   // No padding below the canvas (see AnalysisView): it runs to the card's edge.
-  const card = isAnalysis ? 'w-full @container/card overflow-hidden pb-0' : `@container/card w-full flex flex-col gap-0 py-0 overflow-hidden ${fillContainer ? 'h-full rounded-none' : ''}`;
+  const card = isAnalysis ? 'w-full @container/card gap-0 overflow-hidden pb-0' : `@container/card w-full flex flex-col gap-0 py-0 overflow-hidden ${fillContainer ? 'h-full rounded-none' : ''}`;
 
   return (
     <Card className={card}>
       {isAnalysis && (
-        <CardHeader className="relative z-10">
+        // px-4: the title lines up with the canvas's legend (its 16 px inset).
+        <CardHeader className="relative z-10 px-4">
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle>Process Area Visualizer</CardTitle>
             <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={() => setFilterEnabled((prev) => !prev)} />

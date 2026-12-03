@@ -84,8 +84,9 @@ export function AnalysisView() {
       case "ocdfg":
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card className="overflow-hidden pb-0">
-              <CardHeader>
+            <Card className="gap-0 overflow-hidden pb-0">
+              {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+              <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>Object-Centric DFG</CardTitle>
                   <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={toggleFilter} />
@@ -113,8 +114,9 @@ export function AnalysisView() {
       case "occn":
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card className="overflow-hidden pb-0">
-              <CardHeader>
+            <Card className="gap-0 overflow-hidden pb-0">
+              {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+              <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>Object-Centric Causal Net</CardTitle>
                   <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={toggleFilter} />
@@ -166,8 +168,9 @@ export function AnalysisView() {
       case "dottedChart":
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card className="@container/card">
-              <CardHeader>
+            <Card className="@container/card gap-0">
+              {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+              <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>OC Dotted Chart</CardTitle>
                   <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={toggleFilter} />
@@ -198,8 +201,9 @@ export function AnalysisView() {
       case 'ocPetriNet':
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card className="overflow-hidden pb-0">
-              <CardHeader>
+            <Card className="gap-0 overflow-hidden pb-0">
+              {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+              <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>OC Petri Net</CardTitle>
                   <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={toggleFilter} />

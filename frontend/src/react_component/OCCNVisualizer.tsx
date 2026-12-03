@@ -4,7 +4,7 @@ import { FADE_IN_TRANSITION, useFadeIn } from '@/components/canvas/fadeIn';
 import axios from 'axios';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
 import { isCancelledError } from '@/store/computationStore';
-import ComputationStatus from '@/components/ComputationStatus';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import {
   ReactFlow,
   useReactFlow,
@@ -677,32 +677,22 @@ function OCCNVisualizer({
         />
       )}
 
-      {(loading || error) && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            pointerEvents: loading ? 'auto' : 'none',
-            zIndex: 20,
-            fontFamily: 'var(--font-primary, Inter, sans-serif)',
-            fontSize: 14,
-            color: error ? '#B91C1C' : '#475569',
-          }}
-        >
-          {loading ? (
-            <ComputationStatus
-              fileId={fileId}
-              urlIncludes="/occn/"
-              fallback={<span>Discovering OCCN…</span>}
-            />
-          ) : (
-            error
-          )}
+      {loading ? (
+        // Over the net still shown (a new threshold), or the empty canvas.
+        <WidgetStatus
+          kind="running"
+          overlay
+          label="Discovering causal net…"
+          fileId={fileId}
+          urlIncludes="/occn/"
+          cancellable
+        />
+      ) : error ? (
+        // Lets the pointer through: the pill's threshold slider is the way out.
+        <div style={{ position: 'absolute', inset: 0, zIndex: 20, pointerEvents: 'none' }}>
+          <WidgetStatus kind="error" message={error} />
         </div>
-      )}
+      ) : null}
 
       {(showControls || showTitle) && (
         <div
