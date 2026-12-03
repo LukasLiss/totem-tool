@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Database, MinusIcon, Play, PlusIcon, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronDown, ChevronUp, Database, MinusIcon, Play, PlusIcon, RefreshCw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import {
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { VisualizerEmptyState } from "@/components/ui/VisualizerEmptyState";
+import { WidgetStatus } from "@/components/ui/WidgetStatus";
 import { WidgetHeader, type WidgetTitleProps } from "@/components/ui/WidgetTitle";
 import { CANVAS_PANEL_SHELL, PANEL_CHIP_ICON_CLASS } from "@/components/canvas/panelHeader";
 import { CanvasSelect } from "./orgamining/canvas";
@@ -799,7 +800,29 @@ export default function VariantsExplorer({
           />
         ) : null}
 
-        {startShown ? (
+        {startShown && isDashboard ? (
+          // On the dashboard: the shared quiet status; the explanation is the button's tooltip.
+          <WidgetStatus
+            kind="idle"
+            message={
+              blocker ? <span className="text-amber-700">{blocker}</span> : "Not computed yet."
+            }
+            action={{
+              label: runLabel,
+              icon: Play,
+              onClick: () => void run(),
+              disabled: !canRun,
+              title: isAreaMode
+                ? "For every process area, the log is split into connected process executions, " +
+                  "and executions with the same structure are grouped into variants. The results are " +
+                  `written into the event log columns ${areaColumns.executionColumn.trim()} and ` +
+                  `${areaColumns.variantColumn.trim()}.`
+                : store.enabled
+                  ? "Computing process executions and writing them into the event log is an explicit step."
+                  : "Variant computation can take some time for large event logs.",
+            }}
+          />
+        ) : startShown ? (
           <div className="flex flex-col items-center gap-3 py-4">
             <div className="text-center text-sm text-muted-foreground">
               {isAreaMode ? (
@@ -832,7 +855,21 @@ export default function VariantsExplorer({
           </div>
         ) : null}
 
-        {status === "loading" ? (
+        {status === "loading" && isDashboard ? (
+          <WidgetStatus
+            kind="running"
+            label={
+              processAreasLoading
+                ? "Computing process areas…"
+                : storesInLog
+                  ? "Computing and storing process executions…"
+                  : "Loading variants…"
+            }
+            fileId={fileId}
+            urlIncludes={["/variants/", "/process_executions/", "/process_area_variants/", "/discover_process_areas/"]}
+            cancellable
+          />
+        ) : status === "loading" ? (
           <ComputationStatus
             fileId={fileId}
             urlIncludes={["/variants/", "/process_executions/", "/process_area_variants/", "/discover_process_areas/"]}
@@ -852,7 +889,18 @@ export default function VariantsExplorer({
           />
         ) : null}
 
-        {status === "error" ? (
+        {status === "error" && isDashboard ? (
+          <WidgetStatus
+            kind="error"
+            message={
+              <>
+                {storesInLog ? "Storing process executions failed" : "Failed to load variants"}
+                {errorMsg ? <span className="mt-1 block text-xs text-red-500">{errorMsg}</span> : null}
+              </>
+            }
+            action={{ label: "Try again", icon: RefreshCw, onClick: () => void run(), disabled: !canRun }}
+          />
+        ) : status === "error" ? (
           <div className="flex flex-col gap-2" role="alert">
             <div className="text-sm font-semibold text-red-600">
               {storesInLog ? "Storing process executions failed" : "Failed to load variants"}

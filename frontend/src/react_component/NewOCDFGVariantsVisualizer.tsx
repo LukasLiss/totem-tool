@@ -3,7 +3,7 @@ import axios from 'axios';
 import { toast } from 'sonner';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
 import { isCancelledError } from '@/store/computationStore';
-import ComputationStatus from '@/components/ComputationStatus';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
 import type { OcdfgGraph } from './NewOCDFGVisualizer';
 import OcdfgView from './ocdfg-layout/OcdfgView';
@@ -154,18 +154,14 @@ function NewOCDFGVariantsVisualizer({
       onSizeChange={onSizeChange}
     >
       {loading && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-white/60 backdrop-blur-sm">
-          <ComputationStatus
-            fileId={fileId}
-            urlIncludes="/new-ocdfg/"
-            fallback={
-              <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-5 py-3 shadow-lg">
-                <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-                <span className="text-sm font-medium text-slate-700">Computing directly-follows graph…</span>
-              </div>
-            }
-          />
-        </div>
+        <WidgetStatus
+          kind="running"
+          overlay
+          label="Computing directly-follows graph…"
+          fileId={fileId}
+          urlIncludes="/new-ocdfg/"
+          cancellable
+        />
       )}
       {noEventLog && (
         <VisualizerEmptyState label="Object-Centric DFG" message="Select an event log to discover its directly-follows graph." />

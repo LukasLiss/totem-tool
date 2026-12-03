@@ -19,7 +19,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { ReactFlowProvider, type Node } from "@xyflow/react";
-import { Loader2, Play, RefreshCw } from "lucide-react";
+import { Play, RefreshCw } from "lucide-react";
 
 import { listAssets, extractAssetApiError, type ProjectAsset } from "@/api/assetsApi";
 import {
@@ -27,8 +27,7 @@ import {
   runOcpnFlattenedReplay,
   type OcpnFlattenedReplayResponse,
 } from "@/api/ocpnFlattenedReplayApi";
-import { Button } from "@/components/ui/button";
-import { VisualizerEmptyState } from "@/components/ui/VisualizerEmptyState";
+import { WidgetStatus } from "@/components/ui/WidgetStatus";
 import { CANVAS_PANEL_SHELL, PANEL_CHIP_ICON_CLASS } from "@/components/canvas/panelHeader";
 import { CanvasSelect } from "@/react_component/orgamining/canvas";
 import { OcpnNetCanvas, type OcpnNet } from "@/react_component/OcpnNetCanvas";
@@ -284,65 +283,61 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
   // Shown instead of the net: no log, running, an error, not started yet.
   const renderPlaceholder = () => {
     if (!fileId) {
-      return (
-        <VisualizerEmptyState
-          label="OCPN Flattened Replay"
-          message="Select an event log to replay it on an OC Petri net."
-          overlay={false}
-        />
-      );
+      return <WidgetStatus kind="empty" message="Select an event log to replay it on an OC Petri net." />;
     }
     if (state.status === "running") {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-          <Loader2 className="h-6 w-6 animate-spin" />
-          <p>Replaying every object type…</p>
-          <Button size="sm" variant="outline" onClick={cancel}>
-            Cancel
-          </Button>
-        </div>
+        <WidgetStatus
+          kind="running"
+          label="Replaying every object type…"
+          fileId={fileId}
+          urlIncludes="/ocpn_flattened_replay/"
+          onCancel={cancel}
+        />
       );
     }
     if (state.status === "error") {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
-          <p role="alert" className="max-w-xl text-sm text-destructive">
-            {state.message}
-          </p>
-          <Button size="sm" variant="outline" onClick={run} disabled={!assetAvailable}>
-            <RefreshCw className="mr-1 h-4 w-4" /> Try again
-          </Button>
-        </div>
+        <WidgetStatus
+          kind="error"
+          message={state.message}
+          action={{ label: "Try again", icon: RefreshCw, onClick: run, disabled: !assetAvailable }}
+        />
       );
     }
     if (state.status === "idle") {
+      if (assetsError) return <WidgetStatus kind="error" message={assetsError} />;
       // Without a model to choose, say why and where to get one.
-      const noModels = Boolean(projectId) && !assetsLoading && !assetsError && assets.length === 0;
+      const noModels = Boolean(projectId) && !assetsLoading && assets.length === 0;
+      if (noModels) {
+        return onOpenModelAssets ? (
+          <WidgetStatus
+            kind="idle"
+            message="No OCPN models in this project."
+            action={{ label: "Model Assets", onClick: onOpenModelAssets }}
+          />
+        ) : (
+          <WidgetStatus kind="empty" message="No OCPN models in this project." />
+        );
+      }
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
-          <p className="max-w-md">
-            Each object type of the selected OC Petri net is replayed separately
-            (token-based replay, one case per object). Deviations are shown on the
-            combined net.
-          </p>
-          {assetsError ? (
-            <p className="text-xs text-destructive">{assetsError}</p>
-          ) : noModels ? (
-            <span className="flex items-center gap-2 text-xs">
-              No OCPN models in this project.
-              {onOpenModelAssets && (
-                <Button size="sm" variant="outline" onClick={onOpenModelAssets}>
-                  Model Assets
-                </Button>
-              )}
-            </span>
-          ) : !assetAvailable && !assetsLoading ? (
-            <p className="text-xs">Choose the stored OC Petri net in the top right.</p>
-          ) : null}
-          <Button onClick={run} disabled={!assetAvailable}>
-            <Play className="mr-1 h-4 w-4" /> Run replay
-          </Button>
-        </div>
+        <WidgetStatus
+          kind="idle"
+          message={
+            !assetAvailable && !assetsLoading
+              ? "Choose the stored OC Petri net in the top right."
+              : "Not replayed yet."
+          }
+          action={{
+            label: "Run replay",
+            icon: Play,
+            onClick: run,
+            disabled: !assetAvailable,
+            title:
+              "Each object type of the selected OC Petri net is replayed separately " +
+              "(token-based replay, one case per object). Deviations are shown on the combined net.",
+          }}
+        />
       );
     }
     return null;

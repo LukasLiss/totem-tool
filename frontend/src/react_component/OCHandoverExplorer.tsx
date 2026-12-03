@@ -34,6 +34,7 @@ import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   CanvasMessage,
+  CanvasStatus,
   CanvasSearchChip,
   CanvasSelect,
   CanvasShell,
@@ -1104,22 +1105,18 @@ export default function OCHandoverExplorer({
             return <CanvasMessage>No handover edges found for this selection.</CanvasMessage>;
           }
           if (status !== "ready" || !data) {
+            if (status === "loading") {
+              return <CanvasStatus kind="running" label="Computing handover graph…" fileId={fileId} urlIncludes="/handover/" />;
+            }
+            if (!canCompute && objectTypes.length > 0) {
+              return <CanvasStatus kind="empty" message="No object types preselected — configure this widget in the dashboard's edit mode." />;
+            }
             return (
-              <CanvasMessage>
-                {!canCompute && objectTypes.length > 0 ? (
-                  <span>No object types preselected — configure this widget in the dashboard's edit mode.</span>
-                ) : (
-                  <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
-                    {status === "loading" ? "Computing…" : "Compute Handover"}
-                  </Button>
-                )}
-                {status === "loading" && (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                    Computing handover graph…
-                  </div>
-                )}
-              </CanvasMessage>
+              <CanvasStatus
+                kind="idle"
+                message="Not computed yet."
+                action={{ label: "Compute", icon: Play, onClick: handleCompute, disabled: !canCompute }}
+              />
             );
           }
 

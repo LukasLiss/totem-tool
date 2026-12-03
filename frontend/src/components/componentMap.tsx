@@ -7,6 +7,7 @@ import {
 import { GridStackNode } from 'gridstack';
 import type { SelectedFile } from '@/contexts/SelectedFileContext';
 import { processFile } from '@/api/fileApi';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import { API_BASE_URL } from '@/config/api';
 import { imageAssetSrc } from '@/api/imageAssetsApi';
 import VariantsExplorer from '@/react_component/VariantsExplorer';
@@ -483,7 +484,7 @@ export const NumberOfEventsComponent: React.FC<ComponentProps> = ({ selectedFile
   const effectiveFilterVersion = filterEnabled ? filterVersion : 0;
 
   const [, setIsLoading] = useState(false);
-  const [, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const handleProcessFile = async () => {
@@ -514,7 +515,15 @@ export const NumberOfEventsComponent: React.FC<ComponentProps> = ({ selectedFile
       <Card className="w-full h-full rounded-none flex flex-col gap-0 pt-0">
         <WidgetHeader label="Number of Events" filterEnabled={filterEnabled} onToggleFilter={() => setFilterEnabled(p => !p)} fileId={selectedFile?.id} onLocalFilterChange={handleLocalFilterChange} localFilterParams={localFilterParams} />
         <CardContent className="flex-1 flex items-center justify-center">
-          <p className="text-2xl font-bold">{processedResult || 'Loading...'}</p>
+          {!selectedFile?.id ? (
+            <WidgetStatus kind="empty" message="Select an event log to count its events." />
+          ) : error ? (
+            <WidgetStatus kind="error" message={error} />
+          ) : processedResult == null ? (
+            <WidgetStatus kind="running" label="Counting events…" fileId={selectedFile.id} urlIncludes="/NoE/" />
+          ) : (
+            <p className="text-2xl font-bold">{processedResult}</p>
+          )}
         </CardContent>
       </Card>
     </div>

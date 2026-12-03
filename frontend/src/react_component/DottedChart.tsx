@@ -13,8 +13,8 @@ import { ChartContainer } from "@/components/ui/chart";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { Skeleton } from "@/components/ui/skeleton";
 import { VisualizerEmptyState } from "@/components/ui/VisualizerEmptyState";
+import { WidgetStatus } from "@/components/ui/WidgetStatus";
 import { WidgetTitle, type WidgetTitleProps } from "@/components/ui/WidgetTitle";
 import { cn } from "@/lib/utils";
 import { Crop, Map as MapIcon, Scan, Settings2, Shuffle, X } from "lucide-react";
@@ -681,15 +681,14 @@ export default function DottedChart({
 
   if (loading && !data) {
     return withTitle(
-      <div className={cn("flex h-[420px] flex-col gap-3 p-4", className)}>
-        <Skeleton className="h-5 w-48" />
-        <Skeleton className="min-h-0 flex-1" />
+      <div className={cn("h-[420px]", className)}>
+        <WidgetStatus kind="running" label="Loading dotted chart…" fileId={fileId} urlIncludes="/oc_dotted_chart/" />
       </div>
     );
   }
 
   if (error) {
-    return withTitle(<DottedChartState className={className} message={error} />);
+    return withTitle(<DottedChartState className={className} message={error} tone="error" />);
   }
 
   if (!points.length) {
@@ -1951,10 +1950,22 @@ function formatColumnLabel(name: string): string {
   return name;
 }
 
-function DottedChartState({ className, message }: { className?: string; message: string }) {
+function DottedChartState({
+  className,
+  message,
+  tone = "muted",
+}: {
+  className?: string;
+  message: string;
+  tone?: "muted" | "error";
+}) {
   return (
-    <div className={cn("flex h-[320px] items-center justify-center rounded-md border bg-background p-4", className)}>
-      <p className="text-sm text-muted-foreground">{message}</p>
+    <div className={cn("h-[320px]", className)}>
+      {tone === "error" ? (
+        <WidgetStatus kind="error" message={message} />
+      ) : (
+        <WidgetStatus kind="empty" message={message} />
+      )}
     </div>
   );
 }

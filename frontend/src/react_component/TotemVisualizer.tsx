@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
-import ComputationStatus from '@/components/ComputationStatus';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import { isCancelledError } from '@/store/computationStore';
 
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import {
   CardAction,
 } from '@/components/ui/card';
 import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
-import { RefreshCcw } from 'lucide-react';
+import { RefreshCcw, RefreshCw } from 'lucide-react';
 
 import { textColorForBackground } from '../utils/objectColors';
 import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
@@ -6103,7 +6103,8 @@ function TotemVisualizer({
               and no relation could be hovered; the pieces that want events
               take them back individually. */}
           <div style={{ position: 'relative', zIndex: 2, pointerEvents: 'none' }}>
-            {error && (
+            {/* Over a result still shown; without one the error is the status below. */}
+            {error && hasLayers && (
               <div
                 style={{
                   marginBottom: 24,
@@ -6545,23 +6546,19 @@ function TotemVisualizer({
               </div>
             ) : (
               !loading && (
-                <div
-                  style={{
-                    marginTop: 48,
-                    borderRadius: 16,
-                    border: '1px dashed #CBD5F5',
-                    background: '#FFFFFF',
-                    padding: '40px 48px',
-                    textAlign: 'center',
-                    color: '#475569',
-                  }}
-                >
-                  <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>
-                    No process areas discovered yet
-                  </div>
-                  <p style={{ fontSize: 14, lineHeight: 1.6 }}>
-                    Run Totem discovery for the selected event log to populate process layers and object types.
-                  </p>
+                <div style={{ marginTop: 48, pointerEvents: 'auto' }}>
+                  {error ? (
+                    <WidgetStatus
+                      kind="error"
+                      message={error}
+                      action={{ label: 'Try again', icon: RefreshCw, onClick: fetchTotem, disabled: loading }}
+                    />
+                  ) : (
+                    <WidgetStatus
+                      kind="empty"
+                      message="No process areas discovered yet. Run Totem discovery for the selected event log to populate process layers and object types."
+                    />
+                  )}
                 </div>
               )
             )}
@@ -6573,20 +6570,14 @@ function TotemVisualizer({
       {/* Also while a new response's hierarchy is laid out. A layout for
           expanded or collapsed areas only (same layers) runs unnoticed. */}
       {(loading || (gridLayout.pending && layers !== latestLayers)) && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-white/60 backdrop-blur-sm">
-          <ComputationStatus
-            fileId={eventLogId}
-            urlIncludes={['/discover_process_areas/', '/discover_mlpa/']}
-            fallback={(
-              <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-5 py-3 shadow-lg">
-                <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-                <span className="text-sm font-medium text-slate-700">
-                  {loading ? 'Discovering Totem model…' : 'Laying out process areas…'}
-                </span>
-              </div>
-            )}
-          />
-        </div>
+        <WidgetStatus
+          kind="running"
+          overlay
+          label={loading ? 'Discovering Totem model…' : 'Laying out process areas…'}
+          fileId={eventLogId}
+          urlIncludes={['/discover_process_areas/', '/discover_mlpa/']}
+          cancellable
+        />
       )}
       {tooltipState && <HoverTooltip {...tooltipState} />}
       {arcCard && (

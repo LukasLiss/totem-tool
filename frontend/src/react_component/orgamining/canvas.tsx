@@ -25,6 +25,7 @@ import {
   PANEL_CHIP_ICON_CLASS,
 } from "@/components/canvas/panelHeader";
 import type { Size } from "./canvasGeometry";
+import { WidgetStatus, type WidgetStatusProps } from "@/components/ui/WidgetStatus";
 
 /**
  * A `position: relative` box that fills its parent and reports its own size.
@@ -384,7 +385,16 @@ export function SegmentedControl<T extends string>({
   );
 }
 
-/** Centred message over the canvas — empty states, errors, progress. */
+/** The canvas's status (not computed, running, an error): the shared quiet status, filling the canvas. */
+export function CanvasStatus(props: WidgetStatusProps) {
+  return (
+    <div style={{ position: "absolute", inset: 0 }}>
+      <WidgetStatus {...props} />
+    </div>
+  );
+}
+
+/** Centred message over the canvas: no log, nothing found, an error. */
 export function CanvasMessage({
   children,
   tone = "muted",
@@ -392,25 +402,10 @@ export function CanvasMessage({
   children: React.ReactNode;
   tone?: "muted" | "error";
 }) {
-  return (
-    <div
-      style={{
-        position: "absolute",
-        inset: 0,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 12,
-        padding: 24,
-        textAlign: "center",
-        fontFamily: "var(--font-primary, Inter, sans-serif)",
-        fontSize: 14,
-        color: tone === "error" ? "#B91C1C" : "#475569",
-      }}
-    >
-      {children}
-    </div>
+  return tone === "error" ? (
+    <CanvasStatus kind="error" message={children} />
+  ) : (
+    <CanvasStatus kind="empty" message={children} />
   );
 }
 

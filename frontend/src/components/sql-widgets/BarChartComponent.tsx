@@ -26,7 +26,7 @@ import {
 import type { LinkedQuery } from "@/react_component/sql/linkedQuery";
 import { BAR_CHART_DEFAULT_QUERY, CHART_SKETCH_HINT } from "./constants";
 import { useSqlQueryData } from "@/react_component/sql/useSqlQueryData";
-import { WidgetMessage } from "./shared";
+import { WidgetMessage, WidgetQueryRunning } from "./shared";
 import { WidgetHeader } from "@/components/ui/WidgetTitle";
 import WidgetDraftTile from "@/components/WidgetDraftTile";
 import {
@@ -239,7 +239,7 @@ const BarChartComponent: React.FC<SqlWidgetProps<BarChartNodeFields>> = ({
         ) : data.error ? (
           <WidgetMessage tone="error">{data.error}</WidgetMessage>
         ) : data.loading ? (
-          <WidgetMessage>Loading…</WidgetMessage>
+          <WidgetQueryRunning fileId={fileId} />
         ) : chartData.length === 0 || !valueKey ? (
           <WidgetMessage>No data to display. Configure the query and columns in edit mode.</WidgetMessage>
         ) : (

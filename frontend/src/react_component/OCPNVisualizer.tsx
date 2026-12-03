@@ -15,10 +15,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
 import { ReactFlowProvider } from '@xyflow/react';
-import { Download, Loader2, Play, RefreshCw } from 'lucide-react';
+import { Download, Play, RefreshCw } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import SaveModelAssetButton from '@/components/SaveModelAssetDialog';
 import {
   parseOcpnModelFile,
@@ -189,32 +189,35 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
   };
 
   const placeholder = !fileId ? (
-    <VisualizerEmptyState
-      label="Object-Centric Petri Net"
-      message="Select an event log to discover its Petri net."
-      overlay={false}
+    <WidgetStatus
+      kind="empty"
+      message="Select an event log to see its Petri net."
     />
   ) : loading ? (
-    <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-      <Loader2 className="h-6 w-6 animate-spin" />
-      <p>Discovering Object-Centric Petri Net…</p>
-      <Button size="sm" variant="outline" onClick={cancelDiscovery}>
-        Cancel
-      </Button>
-    </div>
+    <WidgetStatus
+      kind="running"
+      label="Discovering OC Petri net…"
+      fileId={fileId}
+      urlIncludes="discover_ocpn"
+      onCancel={cancelDiscovery}
+    />
   ) : error ? (
-    <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
-      <p className="text-sm text-destructive">{error}</p>
-      <Button size="sm" variant="outline" onClick={discover}>
-        <RefreshCw className="mr-1 h-4 w-4" /> Try again
-      </Button>
-    </div>
+    <WidgetStatus
+      kind="error"
+      message={error}
+      action={{ label: 'Try again', icon: RefreshCw, onClick: discover }}
+    />
   ) : !model ? (
-    <div className="flex h-full items-center justify-center">
-      <Button onClick={discover}>
-        <Play className="mr-1 h-4 w-4" /> Discover OC Petri Net
-      </Button>
-    </div>
+    <WidgetStatus
+      kind="idle"
+      message="Not discovered yet."
+      action={{
+        label: 'Discover',
+        icon: Play,
+        onClick: discover,
+        title: 'Discover the object-centric Petri net of the selected log',
+      }}
+    />
   ) : null;
 
   return (

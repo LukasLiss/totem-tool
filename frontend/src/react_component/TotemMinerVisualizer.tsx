@@ -22,7 +22,7 @@ import axios from 'axios';
 import { API_BASE_URL } from '@/config/api';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
 import { isCancelledError } from '@/store/computationStore';
-import ComputationStatus from '@/components/ComputationStatus';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import { Button } from '@/components/ui/button';
 import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
 import {
@@ -1169,18 +1169,14 @@ function TotemMinerVisualizer({
 
       {/* Loading */}
       {(loading || !stableSvgSize) && (
-        <div style={{ position: 'absolute', inset: 0, zIndex: 30, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,255,255,0.65)', backdropFilter: 'blur(4px)' }}>
-          <ComputationStatus
-            fileId={eventLogId}
-            urlIncludes="/discover_totem/"
-            fallback={(
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderRadius: 8, border: '1px solid #e2e8f0', background: 'white', padding: '10px 20px', boxShadow: '0 2px 12px rgba(0,0,0,0.08)' }}>
-                <div style={{ width: 16, height: 16, borderRadius: '50%', border: '2.5px solid #2563eb', borderTopColor: 'transparent', animation: 'totem-spin 0.8s linear infinite' }} />
-                <span style={{ fontSize: 13, fontWeight: 500, color: '#475569' }}>Discovering TOTeM model…</span>
-              </div>
-            )}
-          />
-        </div>
+        <WidgetStatus
+          kind="running"
+          overlay
+          label="Discovering TOTeM model…"
+          fileId={eventLogId}
+          urlIncludes="/discover_totem/"
+          cancellable
+        />
       )}
 
       {/* SVG graph */}
