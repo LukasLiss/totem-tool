@@ -22,6 +22,7 @@ import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 const NO_TYPES: string[] = [];
 import OCDFGDetailVisualizer from './OCDFGDetailVisualizer';
 import type { OcdfgGraph, TraceVariantsMap } from './NewOCDFGVisualizer';
+import type { OcdfgBoxSize } from './ocdfg-layout/OcdfgView';
 import { HoverTooltip, type TooltipRow } from './MetricTooltip';
 import { useProcessAreaStore } from '../store/processAreaStore';
 import { ProcessAreaFilterAction } from './process-area/ProcessAreaFilterAction';
@@ -327,6 +328,19 @@ const SETTLE_AUTO_FIT_MS = 1000;
 // canvases' (fadeIn): over this long, after a short pause, so it doesn't
 // start while the page is still settling.
 const DIAGRAM_FADE_IN = 'opacity 320ms ease-out 150ms';
+
+/**
+ * A drill-down box's size on screen: its graph's size scaled with the detail
+ * zoom (a node's size until the graph reports one); a size the graph gives in
+ * screen pixels (a held graph's card, OcdfgBoxSize) as is.
+ */
+function detailBoxSize(size: OcdfgBoxSize | undefined, detailScale: number): { width: number; height: number } {
+  if (size?.screen) return { width: size.width, height: size.height };
+  return {
+    width: (size?.width ?? BASE_OBJECT_NODE_WIDTH) * detailScale,
+    height: (size?.height ?? BASE_OBJECT_NODE_MIN_HEIGHT) * detailScale,
+  };
+}
 const DETAIL_SCALE_PIVOT = 0.85;
 const DETAIL_SCALE_BELOW_EXPONENT = 0.45;
 const DETAIL_SCALE_ABOVE_EXPONENT = 1.4;
@@ -4422,7 +4436,7 @@ function TotemVisualizer({
     }
   }, []);
   const [expandedAreas, setExpandedAreas] = useState<Record<string, boolean>>({});
-  const [detailSizes, setDetailSizes] = useState<Record<string, { width: number; height: number }>>({});
+  const [detailSizes, setDetailSizes] = useState<Record<string, OcdfgBoxSize>>({});
   const [detailLayout, setDetailLayout] = useState<DetailLayoutState>({});
   const [detailCache, setDetailCache] = useState<Record<string, OcdfgGraph>>({});
   const [detailLoading, setDetailLoading] = useState<Record<string, boolean>>({});
@@ -5020,8 +5034,7 @@ function TotemVisualizer({
 
         if (side !== 'left') return;
         if (!expandedAreas[area.id] || !detailCache[area.id] || detailLoading[area.id]) return;
-        const baseDetailWidth = detailSizes[area.id]?.width ?? BASE_OBJECT_NODE_WIDTH;
-        const detailWidth = baseDetailWidth * detailScale;
+        const detailWidth = detailBoxSize(detailSizes[area.id], detailScale).width;
         const startColumn = areaPlacements[area.id]?.startColumn ?? 0;
         const neededPadding = detailOffset + detailWidth - startColumn * columnWidth;
         if (neededPadding > requiredPadding) {
@@ -5483,14 +5496,7 @@ function TotemVisualizer({
             if (!expandedAreas[area.id] || !anchorPosition) return;
             // Only include in simulation & bounds once it has actually finished loading
             if (!detailCache[area.id] || detailLoading[area.id]) return;
-            const baseSize = detailSizes[area.id] ?? {
-              width: BASE_OBJECT_NODE_WIDTH,
-              height: BASE_OBJECT_NODE_MIN_HEIGHT,
-            };
-            const size = {
-              width: baseSize.width * detailScale,
-              height: baseSize.height * detailScale,
-            };
+            const size = detailBoxSize(detailSizes[area.id], detailScale);
             const areaColumns = area.objectTypes
               .map((t) => nodeColumns[t])
               .filter((c) => Number.isFinite(c));
@@ -6194,11 +6200,10 @@ function TotemVisualizer({
                             minContrast: 4,
                             gradientSamples: [],
                           });
-                          const detailSize = detailSizes[area.id];
-                          const baseDetailWidth = detailSize?.width ?? BASE_OBJECT_NODE_WIDTH;
-                          const baseDetailHeight = detailSize?.height ?? BASE_OBJECT_NODE_MIN_HEIGHT;
-                          const ocdfgWidth = baseDetailWidth * detailScale;
-                          const ocdfgHeight = baseDetailHeight * detailScale;
+                          const { width: ocdfgWidth, height: ocdfgHeight } = detailBoxSize(
+                            detailSizes[area.id],
+                            detailScale,
+                          );
                           const loadingDetail = Boolean(detailLoading[area.id]);
                           const errorDetail = detailError[area.id];
                           const detailData = filteredDetailCache[area.id] ?? null;
@@ -6496,7 +6501,8 @@ function TotemVisualizer({
                                             if (
                                               existing &&
                                               existing.width === size.width &&
-                                              existing.height === size.height
+                                              existing.height === size.height &&
+                                              existing.screen === size.screen
                                             ) {
                                               return prev;
                                             }
@@ -6505,6 +6511,7 @@ function TotemVisualizer({
                                               [area.id]: {
                                                 width: size.width,
                                                 height: size.height,
+                                                screen: size.screen,
                                               },
                                             };
                                           });

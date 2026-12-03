@@ -1,4 +1,5 @@
 import NewOCDFGVisualizer, { type OcdfgGraph } from './NewOCDFGVisualizer';
+import type { OcdfgBoxSize } from './ocdfg-layout/OcdfgView';
 
 type OCDFGDetailVisualizerProps = {
   height?: string | number;
@@ -6,7 +7,7 @@ type OCDFGDetailVisualizerProps = {
   layoutDirection?: 'TB' | 'LR';
   instanceId?: string;
   typeColorOverrides?: Record<string, string>;
-  onSizeChange?: (size: { width: number; height: number }) => void;
+  onSizeChange?: (size: OcdfgBoxSize) => void;
 };
 
 /**

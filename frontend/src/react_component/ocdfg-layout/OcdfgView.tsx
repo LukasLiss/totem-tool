@@ -38,6 +38,18 @@ import { useOcdfgFlows } from './useOcdfgFlows';
 const LEGEND_PANEL_REACH = 16 + 280;
 const LEGEND_AUTO_COLLAPSE_WIDTH = 480;
 const DETAIL_PADDING = 16;
+/**
+ * The box a held graph (too large to lay out unasked) asks for in a drill-down,
+ * in screen pixels: room for the compact card with its "Lay out anyway".
+ */
+const HELD_CARD_BOX = { width: 280, height: 150 };
+
+/**
+ * The size a drill-down box takes from its graph: the laid-out graph's size,
+ * which the host scales with its detail zoom, or (`screen`) a size in screen
+ * pixels the host takes as is (the held graph's card).
+ */
+export type OcdfgBoxSize = { width: number; height: number; screen?: boolean };
 /** Free places for the control pill: the legend holds the top left, the animation panel the top right. */
 const OCDFG_PILL_SPOTS: readonly PillSpot[] = ['bottom-left', 'bottom-right', 'left', 'right'];
 
@@ -66,7 +78,7 @@ export interface OcdfgViewProps {
   layoutScope?: string;
   /** Show the layout button and panel. */
   layoutEditable?: boolean;
-  onSizeChange?: (size: { width: number; height: number }) => void;
+  onSizeChange?: (size: OcdfgBoxSize) => void;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
 }
@@ -183,17 +195,24 @@ export default function OcdfgView({
   onSizeChangeRef.current = onSizeChange;
   const lastSize = useRef<string>('');
   useEffect(() => {
-    if (!onSizeChangeRef.current || !result || result.nodes.length === 0) return;
-    const b = result.bounds;
-    const size = {
-      width: Math.ceil(b.maxX - b.minX + 2 * DETAIL_PADDING),
-      height: Math.ceil(b.maxY - b.minY + 2 * DETAIL_PADDING),
-    };
-    const key = `${size.width}x${size.height}`;
+    if (!onSizeChangeRef.current) return;
+    let size: OcdfgBoxSize;
+    if (held) {
+      // Not laid out: the box makes room for the card instead.
+      size = { ...HELD_CARD_BOX, screen: true };
+    } else {
+      if (!result || result.nodes.length === 0) return;
+      const b = result.bounds;
+      size = {
+        width: Math.ceil(b.maxX - b.minX + 2 * DETAIL_PADDING),
+        height: Math.ceil(b.maxY - b.minY + 2 * DETAIL_PADDING),
+      };
+    }
+    const key = `${size.width}x${size.height}${size.screen ? 's' : ''}`;
     if (key === lastSize.current) return;
     lastSize.current = key;
     onSizeChangeRef.current(size);
-  }, [result]);
+  }, [result, held]);
 
   // --- toolbar state ----------------------------------------------------------
   const [locked, setLocked] = useState(initialInteractionLocked);

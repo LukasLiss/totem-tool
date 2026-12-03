@@ -5,7 +5,7 @@ import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore'
 import { isCancelledError } from '@/store/computationStore';
 import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
-import OcdfgView from './ocdfg-layout/OcdfgView';
+import OcdfgView, { type OcdfgBoxSize } from './ocdfg-layout/OcdfgView';
 import { WidgetTitle } from '@/components/ui/WidgetTitle';
 import { fromBackendDfg } from './ocdfg-layout/graph';
 import { DEFAULT_OPTIONS } from './ocdfg-layout/options';
@@ -59,7 +59,7 @@ interface NewOCDFGVisualizerProps {
   layoutDirection?: 'TB' | 'LR';
   instanceId?: string;
   typeColorOverrides?: Record<string, string>;
-  onSizeChange?: (size: { width: number; height: number }) => void;
+  onSizeChange?: (size: OcdfgBoxSize) => void;
   showControls?: boolean;
   initialInteractionLocked?: boolean;
   filterEnabled?: boolean;
