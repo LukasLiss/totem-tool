@@ -398,6 +398,7 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
             : null
         }
         pillStorageKey="ocpnReplay"
+        fadeKey={fileId}
         // The results panel lists the types with their colours: no legend besides it.
         showLegend={false}
         topRight={topRight}

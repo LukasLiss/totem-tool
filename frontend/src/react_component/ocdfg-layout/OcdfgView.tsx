@@ -8,9 +8,10 @@
  * project). The `detail` variant (process-area drill-downs) shows only the
  * graph and reports its size so the surrounding box can follow it.
  */
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
 import { PillToggle } from '@/components/canvas/PillToggle';
+import { useFadeIn } from '@/components/canvas/fadeIn';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import SaveModelAssetButton from '@/components/SaveModelAssetDialog';
@@ -352,6 +353,15 @@ export default function OcdfgView({
         ];
   const fitKey = `${options.direction}|${types.join(',')}`;
 
+  // The graph fades in the first time it appears for a log (fadeIn); kept
+  // here, as the canvas goes while no type is shown and comes back after.
+  const { hidden: fadeHidden, hideFirstFor, reveal: revealGraph } = useFadeIn();
+  const graphShown = Boolean(result && result.nodes.length > 0);
+  // Before the paint, so a first graph never flashes unfitted.
+  useLayoutEffect(() => {
+    if (graphShown) hideFirstFor(fileId ?? null);
+  }, [graphShown, fileId, hideFirstFor]);
+
   return (
     <div
       ref={wrapRef}
@@ -372,6 +382,8 @@ export default function OcdfgView({
           maxFitScale={detail ? 1 : 1.4}
           fitKey={fitKey}
           onFittedChange={setFitted}
+          fadeHidden={fadeHidden}
+          onSized={revealGraph}
           highlightType={hoverType}
         />
       )}
@@ -478,7 +490,9 @@ export default function OcdfgView({
         </div>
       )}
 
-      {chrome && (
+      {/* Only with a graph (also while every type is hidden in the legend):
+          before it the status in the middle holds what there is to do. */}
+      {chrome && graph && (
         // The legend holds the top-left corner and the animation panel the top right.
         <ControlPill
           spots={OCDFG_PILL_SPOTS}

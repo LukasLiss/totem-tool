@@ -14,6 +14,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { glideDuration } from '@/components/canvas/viewGlide';
+import { FADE_IN_TRANSITION, useFadeIn } from '@/components/canvas/fadeIn';
 import {
   ConnectionMode,
   ReactFlow,
@@ -82,6 +84,8 @@ export interface OcpnNetCanvasProps {
   pillStorageKey: string;
   /** The host's own pill buttons, after zoom, fit and lock. */
   pillExtras?: ReactNode;
+  /** The log shown: the net fades in the first time per log only. */
+  fadeKey?: string | number | null;
   /** Chips in the top-right corner (a row, right-anchored). */
   topRight?: ReactNode;
   /**
@@ -114,6 +118,7 @@ export function OcpnNetCanvas({
   title = null,
   pillStorageKey,
   pillExtras,
+  fadeKey = null,
   topRight,
   leftPanel,
   nodeTypes = ocpnNodeTypes,
@@ -148,13 +153,20 @@ export function OcpnNetCanvas({
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
   const [hoverType, setHoverType] = useState<string | null>(null);
 
+  // A new net is hidden until fitted, then fades in (fadeIn, as the process areas).
+  const { hidden: awaitingFit, hideFirstFor, reveal: revealNet } = useFadeIn();
+  const fadeKeyRef = useRef(fadeKey);
+  fadeKeyRef.current = fadeKey;
+
   // A new net: its nodes, and it opens fitted.
   useEffect(() => {
     setNodes(net?.nodes ?? []);
     if (!net) return;
     setFitted(true);
     setLayoutReadyTick((tick) => tick + 1);
-  }, [net]);
+    // Fades in only the first time per log (fadeIn).
+    hideFirstFor(fadeKeyRef.current);
+  }, [net, hideFirstFor]);
 
   const onNodesChange = useCallback(
     (changes: NodeChange<OcpnFlowNode>[]) =>
@@ -259,7 +271,13 @@ export function OcpnNetCanvas({
   );
 
   /** Places the shown net as large as fits clear of the controls (bestFit), centred while it has room. */
-  const placeFitted = useCallback(() => {
+  // A fit button press glides there (viewGlide): until this time, the fit
+  // effect's own fit (it reacts to the fit mode switching on) continues the
+  // glide instead of jumping.
+  const fitGlideUntil = useRef(0);
+  const remainingGlide = () => Math.max(0, fitGlideUntil.current - performance.now());
+
+  const placeFitted = useCallback((duration = 0) => {
     const visible = shownNodes.filter((node) => !node.hidden);
     if (containerSize.width <= 0 || containerSize.height <= 0 || visible.length === 0) return;
     const bounds = reactFlow.getNodesBounds(visible);
@@ -277,7 +295,10 @@ export function OcpnNetCanvas({
       FIT_MAX_ZOOM,
     );
     const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fit.scale));
-    void reactFlow.setViewport({ x: fit.x - graph.x * zoom, y: fit.y - graph.y * zoom, zoom });
+    void reactFlow.setViewport(
+      { x: fit.x - graph.x * zoom, y: fit.y - graph.y * zoom, zoom },
+      duration > 0 ? { duration, interpolate: 'linear' } : undefined,
+    );
   }, [containerSize.width, containerSize.height, shownNodes, reactFlow, fitAvoid]);
 
   // In the fit mode, fit once the box has real dimensions and the nodes are
@@ -288,7 +309,10 @@ export function OcpnNetCanvas({
     if (!fitted) return;
     if (containerSize.width <= 0 || containerSize.height <= 0) return;
     if (nodes.length === 0 || !nodesInitialized || layoutReadyTick === 0) return;
-    const frame = window.requestAnimationFrame(placeFitted);
+    const frame = window.requestAnimationFrame(() => {
+      placeFitted(remainingGlide());
+      revealNet();
+    });
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitted, containerSize.width, containerSize.height, nodes.length, nodesInitialized, layoutReadyTick, fitAvoid, hiddenKey]);
@@ -336,6 +360,7 @@ export function OcpnNetCanvas({
       className="relative h-full w-full bg-white"
       style={{ height: resolveHeight(height) }}
       data-ocpn-canvas
+      data-awaiting-fit={awaitingFit ? '' : undefined}
     >
       {/* The net's layer moves as one: without the hint the browser repaints
           every node and arc on each frame of panning or zooming, and every
@@ -345,6 +370,18 @@ export function OcpnNetCanvas({
       <style>{`
         [data-ocpn-canvas] .react-flow__viewport {
           will-change: transform;
+          transition: ${FADE_IN_TRANSITION};
+        }
+        /* A new net waits hidden for its fit, then fades in: on this layer,
+           which is its own, so the browser runs the fade undisturbed. */
+        [data-ocpn-canvas][data-awaiting-fit] .react-flow__viewport {
+          opacity: 0;
+          transition: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          [data-ocpn-canvas] .react-flow__viewport {
+            transition: none;
+          }
         }
       `}</style>
       {placeholder ??
@@ -455,7 +492,9 @@ export function OcpnNetCanvas({
         </div>
       )}
 
-      {showControls && (
+      {/* Only with a net: before it (no log, not discovered, running, an
+          error) the status in the middle holds what there is to do. */}
+      {showControls && canvasShown && (
         <ControlPill spots={OCPN_PILL_SPOTS} storageKey={pillStorageKey} onRegionChange={setPillRegion}>
           <Button
             type="button"
@@ -463,7 +502,7 @@ export function OcpnNetCanvas({
             size="icon"
             onClick={() => {
               setFitted(false);
-              void reactFlow.zoomIn?.();
+              void reactFlow.zoomIn?.({ duration: glideDuration() });
             }}
             className="rounded-full h-9 w-9"
             title="Zoom in"
@@ -477,7 +516,7 @@ export function OcpnNetCanvas({
             size="icon"
             onClick={() => {
               setFitted(false);
-              void reactFlow.zoomOut?.();
+              void reactFlow.zoomOut?.({ duration: glideDuration() });
             }}
             className="rounded-full h-9 w-9"
             title="Zoom out"
@@ -491,8 +530,10 @@ export function OcpnNetCanvas({
             variant={fitted ? 'secondary' : 'outline'}
             size="icon"
             onClick={() => {
+              const duration = glideDuration();
+              fitGlideUntil.current = performance.now() + duration;
               setFitted(true);
-              placeFitted();
+              placeFitted(duration);
             }}
             className="rounded-full h-9 w-9"
             title={fitted ? 'Fitted to view: follows the panels until you zoom or pan' : 'Fit to view'}

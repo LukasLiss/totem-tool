@@ -87,6 +87,7 @@ import { useGridLayout } from './process-area/useGridLayout';
 import { detailActivityRestriction } from './process-area/detailActivities';
 import { useTouchMouseBridge } from '@/hooks/use-touch-mouse-bridge';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import { prefersReducedMotion } from '@/components/canvas/viewGlide';
 
 /** Every committed slider change is a backend round-trip; don't fire per pixel. */
 const PROCESS_AREA_PARAM_DEBOUNCE_MS = 350;
@@ -322,10 +323,10 @@ const ZOOM_OUT_DURATION_MS = 160;
 // After the data loaded, the auto re-fits of this long jump to the fit
 // instead of gliding (the boxes' first measurements settle in this time).
 const SETTLE_AUTO_FIT_MS = 1000;
-// The diagram fades in over this long once it is fitted into view, after a
-// short pause (so it doesn't start while the page is still settling).
-const DIAGRAM_FADE_IN_MS = 320;
-const DIAGRAM_FADE_IN_DELAY_MS = 150;
+// The overview's first fade-in (once per log) is slower than the other
+// canvases' (fadeIn): over this long, after a short pause, so it doesn't
+// start while the page is still settling.
+const DIAGRAM_FADE_IN = 'opacity 320ms ease-out 150ms';
 const DETAIL_SCALE_PIVOT = 0.85;
 const DETAIL_SCALE_BELOW_EXPONENT = 0.45;
 const DETAIL_SCALE_ABOVE_EXPONENT = 1.4;
@@ -5394,10 +5395,18 @@ function TotemVisualizer({
   }, [pendingCenter, hasLayers, contentSize.width, contentSize.height, fitToView]);
 
   // The diagram is there but not yet fitted into view (the effect above does
-  // that on the next frame): it stays hidden meanwhile and fades in after.
+  // that on the next frame): it stays hidden meanwhile. The first time per
+  // log it then fades in (fadeIn, as the other graph canvases); later
+  // results of the same log (filters, settings) appear at once.
   const diagramAwaitingFit = pendingCenter > 0 && hasLayers;
-  const prefersReducedMotion =
-    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+  const fadedForLogRef = useRef<unknown>(undefined);
+  const [fadeDiagramIn, setFadeDiagramIn] = useState(false);
+  useEffect(() => {
+    if (!diagramAwaitingFit) return;
+    const first = fadedForLogRef.current !== eventLogId;
+    fadedForLogRef.current = eventLogId;
+    setFadeDiagramIn(first);
+  }, [diagramAwaitingFit, eventLogId]);
 
   // Re-fit when content size changes (auto-zoom mode)
   useEffect(() => {
@@ -5697,7 +5706,9 @@ function TotemVisualizer({
         {eventLogId && <RelationLegend compact={compactLegend} />}
 
         {/* Floating HUD Controls: the shared control pill. The relation legend
-            holds the bottom-left corner. */}
+            holds the bottom-left corner. Only with process areas: before
+            them there is nothing to zoom. */}
+        {hasLayers && (
         <ControlPill
           spots={TOTEM_PILL_SPOTS}
           storageKey="totem"
@@ -5846,6 +5857,7 @@ function TotemVisualizer({
           </button>
           {pillExtras}
         </ControlPill>
+        )}
 
         {/* Transform viewport wrapper: visually positions & scales the diagram without affecting layout measurements */}
         <div
@@ -5857,10 +5869,11 @@ function TotemVisualizer({
             transform: `translate(${panX}px, ${panY}px) scale(${viewZoom})`,
             willChange: 'transform',
             // Loaded but not yet fitted into view: hidden, then (once fitted)
-            // faded in. Opacity only, which the browser animates by itself
-            // without re-rendering, and which leaves every measurement as is.
+            // shown, the first time per log fading in. Opacity only, which the
+            // browser animates by itself without re-rendering, and which
+            // leaves every measurement as is.
             opacity: diagramAwaitingFit ? 0 : 1,
-            transition: diagramAwaitingFit || prefersReducedMotion ? 'none' : `opacity ${DIAGRAM_FADE_IN_MS}ms ease-out ${DIAGRAM_FADE_IN_DELAY_MS}ms`,
+            transition: diagramAwaitingFit || !fadeDiagramIn || prefersReducedMotion() ? 'none' : DIAGRAM_FADE_IN,
           }}
         >
           {/* Content div: measured for layout (no transform here) */}

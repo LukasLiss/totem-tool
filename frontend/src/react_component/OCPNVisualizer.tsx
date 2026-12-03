@@ -239,6 +239,7 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
           : null
       }
       pillStorageKey="ocpn"
+      fadeKey={fileId}
       initialInteractionLocked={initialInteractionLocked}
       pillExtras={
         <>
