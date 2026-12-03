@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FilterStackContext } from "./filterStackHooks";
 
-/** One rule per type; each has its own chip in the filter bar. */
-export type BasicFilterType = "time_range" | "object_types" | "activity";
+/**
+ * One rule per type; each has its own chip in the filter bar and its own flat
+ * query parameter (`object_rules` holds the object conditions as JSON).
+ */
+export type BasicFilterType = "time_range" | "object_types" | "activity" | "object_rules";
 
 /**
  * Rules that look beyond one column (see totem_lib/ocel/filter_rules.py).
@@ -23,6 +26,25 @@ export type FilterType = BasicFilterType | AdvancedFilterType;
 export type TimeRangeParams = { after?: number; before?: number };
 export type ObjectTypesParams = { include: string[] };
 export type ActivityParams = { include: string[] };
+
+export type DurationUnit = "minutes" | "hours" | "days";
+
+/**
+ * A condition on whole objects of one type, judged on each object's complete
+ * history. Objects of `object_type` that fail it are removed together with
+ * every event they take part in. Field names match the backend's
+ * `object_rules` query param.
+ */
+export type ObjectCondition =
+  /** Lifecycle (first to last event) in seconds; `unit` is only for display. */
+  | { kind: "duration"; object_type: string; min: number | null; max: number | null; unit: DurationUnit }
+  | { kind: "event_count"; object_type: string; min: number | null; max: number | null }
+  | { kind: "activity"; object_type: string; mode: "any" | "all" | "none"; activities: string[] }
+  | { kind: "endpoints"; object_type: string; start: string[]; end: string[] }
+  | { kind: "follows"; object_type: string; from: string; to: string; negate: boolean };
+
+export type ObjectConditionKind = ObjectCondition["kind"];
+export type ObjectRulesParams = { rules: ObjectCondition[] };
 
 /** The value test of the attribute rules: a list of values or a numeric range. */
 export type AttributeCondition = {
@@ -84,7 +106,7 @@ export type FilterRule = {
   id: string;
   type: FilterType;
   enabled: boolean;
-  params: TimeRangeParams | ObjectTypesParams | ActivityParams | AdvancedFilterParams;
+  params: TimeRangeParams | ObjectTypesParams | ActivityParams | ObjectRulesParams | AdvancedFilterParams;
 };
 
 export type FilterRuleDraft = Omit<FilterRule, "id">;
