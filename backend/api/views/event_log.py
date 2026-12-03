@@ -42,7 +42,25 @@ from totem_lib.totem import (
     totem_to_dict,
 )
 from totem_lib.process_areas import prepare_db, process_areas_from_aggregates
-from totem_lib.ocel import FilterStack, apply_filter_stack, import_ocel_db
+from totem_lib.ocel import (
+    FilterRuleError,
+    FilterStack,
+    apply_filter_stack,
+    build_rule_conditions,
+    check_single_select,
+    describe_columns,
+    import_ocel_db,
+    is_advanced_rule,
+    normalize_rule,
+    sql_rule_statement,
+)
+from totem_lib.ocel.flat_log import (
+    FlatLogMapping,
+    FlatLogMappingError,
+    check_timestamp_format,
+    flat_log_format,
+    preview_flat_log,
+)
 from totem_lib.ocel.event_columns import list_event_columns
 from totem_lib.ocpn import (
     DuplicateTransitionLabelError,
@@ -97,13 +115,16 @@ from ._ocel_db import (
     _close_ocel_db,
     _filter_shadow,
     _get_ocel_object_types,
+    _shadow_log_statistics,
     _get_ocel_time_window,
     _log_time_window,
     _object_types,
     _object_types_with_counts,
     _with_ocel_db,
 )
+from ._sql_filter import sandboxed_connection, sql_rule_resolver
 from ._filters import (
+    _has_filter,
     _effective_object_types,
     _filtered_event_counts,
     _filtered_object_counts,
@@ -122,6 +143,7 @@ from ._process_view import (
 from .dashboards import DashboardViewSet
 from .occn import _get_or_discover_base_occn
 from .oc_alignment import OCAlignmentActionsMixin
+from .filter_options import FilterOptionsActionsMixin
 # Bounds for the client-supplied discovery watchdog (seconds).
 MIN_TIMEOUT_S = 1.0
 MAX_TIMEOUT_S = 300.0
@@ -162,29 +184,23 @@ QUERY_BROWSER_COLUMN_NOTES = {
 def _sandboxed_query_connection(log_path: str, filter_params: dict | None = None):
     """Yield a DuckDB connection that can only read the given log.
 
-    A fresh in-memory instance attaches the log file READ_ONLY (multiple
-    read-only openers of one file are allowed, so this coexists with the
-    registry connection), then `enable_external_access` is switched off.
-    That setting is one-way for the lifetime of the instance, which is why
-    this is not done on the long-lived registry connection (it relies on
-    DataFrame replacement scans, which the setting also disables).
+    See ``_sql_filter.sandboxed_connection``: a fresh in-memory instance
+    attaches the log READ_ONLY and then switches external access off for
+    good.
 
     With ``filter_params`` (as parsed by ``_parse_filter_params``) a temporary
     ``events`` view holding only the matching events shadows the log's table,
     so user SQL sees the filtered log without knowing about the filter.
     """
-    conn = duckdb.connect(":memory:")
-    try:
-        escaped = log_path.replace("'", "''")
-        conn.execute(f"ATTACH '{escaped}' AS log (READ_ONLY)")
-        conn.execute("USE log")
-        view_sql = _filtered_events_view_sql(filter_params or {})
-        if view_sql:
-            conn.execute(view_sql)
-        conn.execute("SET enable_external_access = false")
+    with sandboxed_connection(log_path) as conn:
+        fp = filter_params or {}
+        if fp.get("rules"):
+            _create_rule_filtered_events(conn, fp)
+        else:
+            view_sql = _filtered_events_view_sql(fp)
+            if view_sql:
+                conn.execute(view_sql)
         yield conn
-    finally:
-        conn.close()
 
 
 def _sql_string_list(values) -> str:
@@ -220,6 +236,67 @@ def _filtered_events_view_sql(fp: dict) -> str | None:
     return (
         "CREATE TEMP VIEW events AS SELECT * FROM log.main.events "
         f"WHERE {' AND '.join(conditions)}"
+    )
+
+
+def _create_rule_filtered_events(conn, fp: dict) -> None:
+    """Shadow ``events`` in a sandbox with the events advanced rules keep.
+
+    The surviving event ids go into a temp table first (a view cannot take
+    bound parameters), then the ``events`` view selects them. An event stays
+    when it passes the event conditions and — once any object condition is
+    set — still has an object that passes all of them, as in the filter
+    shadow. SQL rules are inlined: this connection is the sandbox.
+    """
+    rules = fp["rules"]
+    for rule in rules:
+        if rule["type"] == "sql":
+            for kind in ("objects", "events"):
+                clause = rule["params"].get(kind)
+                if clause is not None:
+                    check_single_select(conn, sql_rule_statement(kind, clause, "log.main"))
+    rc = build_rule_conditions(rules, describe_columns(conn, "log.main"), schema="log.main")
+
+    event_conditions, params = [], []
+    if fp.get("activities"):
+        event_conditions.append("e.activity = ANY(?)")
+        params.append(list(fp["activities"]))
+    if "after" in fp:
+        event_conditions.append("e.timestamp_unix >= ?")
+        params.append(int(fp["after"]))
+    if "before" in fp:
+        event_conditions.append("e.timestamp_unix <= ?")
+        params.append(int(fp["before"]))
+    event_sql, event_params = rc.event_sql()
+    if event_sql:
+        event_conditions.append(event_sql)
+        params.extend(event_params)
+
+    object_conditions, object_params = [], []
+    if fp.get("object_types"):
+        object_conditions.append("o.obj_type = ANY(?)")
+        object_params.append(list(fp["object_types"]))
+    object_sql, rule_object_params = rc.object_sql()
+    if object_sql:
+        object_conditions.append(object_sql)
+        object_params.extend(rule_object_params)
+    if object_conditions:
+        event_conditions.append(
+            "e.event_id IN (SELECT eo.event_id FROM log.main.event_object eo "
+            "JOIN log.main.objects o ON o.obj_id = eo.obj_id "
+            f"WHERE {' AND '.join(object_conditions)})"
+        )
+        params.extend(object_params)
+
+    where = " AND ".join(f"({c})" for c in event_conditions) or "TRUE"
+    conn.execute(
+        "CREATE TEMP TABLE _filtered_event_ids AS "
+        f"SELECT e.event_id FROM log.main.events e WHERE {where}",
+        params,
+    )
+    conn.execute(
+        "CREATE TEMP VIEW events AS SELECT * FROM log.main.events "
+        "WHERE event_id IN (SELECT event_id FROM _filtered_event_ids)"
     )
 
 
@@ -285,11 +362,15 @@ def _claim_storage_name(storage, name, max_length=None):
         return candidate, path
 
 
-def _convert_upload_to_duckdb(upload, progress=None):
+def _convert_upload_to_duckdb(upload, progress=None, mapping=None, import_report=None):
     """Convert an uploaded OCEL file to DuckDB beside it; return the new name.
 
     ``progress`` is handed to ``import_ocel_db`` (a ``callback(fraction,
     message)``), so the client can follow — and cancel — the conversion.
+    ``mapping`` is the column mapping of a case-centric log (XES, plain CSV)
+    chosen in the import dialog; see ``totem_lib.ocel.flat_log``.
+    ``import_report`` (a dict) is filled with what a mapped import kept and
+    skipped.
 
     The target must not simply be the upload's name with a `.duckdb`
     extension: Django de-duplicated the upload's name only against files
@@ -302,7 +383,12 @@ def _convert_upload_to_duckdb(upload, progress=None):
     try:
         work_path = os.path.join(work_dir, "log.duckdb")
         import_ocel_db(
-            upload.path, db_path=work_path, strict_mode=False, progress=progress
+            upload.path,
+            db_path=work_path,
+            strict_mode=False,
+            progress=progress,
+            mapping=mapping,
+            import_report=import_report,
         ).close()
         root, _ = os.path.splitext(upload.name)
         name, path = _claim_storage_name(
@@ -339,7 +425,7 @@ def _discard_upload(event_log):
     _remove_file(file_path)
 
 
-class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
+class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewsets.ModelViewSet):
     serializer_class = EventLogSerializer
     permission_classes = [IsAuthenticated]
     # PATCH is allowed only so the `rename` action below can be reached;
@@ -437,11 +523,18 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
             return
         try:
             converted_name = _convert_upload_to_duckdb(
-                event_log.file, progress=getattr(self, "_import_progress", None)
+                event_log.file,
+                progress=getattr(self, "_import_progress", None),
+                mapping=getattr(self, "_import_mapping", None),
+                import_report=getattr(self, "_import_report", None),
             )
         except JobCancelled:
             _discard_upload(event_log)
             raise
+        except FlatLogMappingError as e:
+            # The user picked the mapping, so say what is wrong with it as is.
+            _discard_upload(event_log)
+            raise serializers.ValidationError({"error": str(e)})
         except Exception as e:
             _discard_upload(event_log)
             if isinstance(e, OCELValidationException):
@@ -458,15 +551,39 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
         check_project_limit(request.user)
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        
+
+        # Column mapping of a case-centric log (XES / plain CSV), as JSON.
+        # Checked before the conversion so a bad one fails fast.
+        mapping = None
+        raw_mapping = request.data.get("mapping")
+        if raw_mapping:
+            try:
+                mapping = FlatLogMapping.from_dict(
+                    json.loads(raw_mapping) if isinstance(raw_mapping, str) else raw_mapping
+                )
+            except (ValueError, TypeError) as e:
+                message = str(e) if isinstance(e, FlatLogMappingError) else "The column mapping is not valid JSON."
+                return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
+            upload_name = serializer.validated_data["file"].name
+            if flat_log_format(upload_name) is None:
+                return Response(
+                    {"error": "A column mapping only applies to XES and CSV files."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         try:
             with job_scope(request, "Importing event log") as job:
                 job.report(0.0, "Converting to DuckDB")
                 self._import_progress = job.report
+                self._import_mapping = mapping
+                import_report = {}
+                self._import_report = import_report
                 try:
                     self.perform_create(serializer)
                 finally:
                     self._import_progress = None
+                    self._import_mapping = None
+                    self._import_report = None
                 user_file = serializer.instance
 
                 job.report(None, "Opening database")
@@ -494,7 +611,12 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         headers = self.get_success_headers(serializer.data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+        data = dict(serializer.data)
+        if import_report:
+            # A mapped (XES / plain CSV) import: how many rows were kept and
+            # why the others were skipped, so the client can say so.
+            data["import_report"] = import_report
+        return Response(data, status=status.HTTP_201_CREATED, headers=headers)
 
     @action(detail=True, methods=["get"], url_path="export-project")
     def export_project(self, request, pk=None):
@@ -534,6 +656,88 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
             content_type="application/zip",
         )
         return response
+
+    # Enough rows for the mapping dialog; the client sends only this much.
+    PREVIEW_MAX_BYTES = 8 * 1024 * 1024
+    PREVIEW_MAX_ROWS = 100
+
+    @action(detail=False, methods=["post"], url_path="preview")
+    def preview(self, request):
+        """Columns and first rows of a case-centric log (XES or plain CSV).
+
+        The client sends only the start of the file (``file``), the real
+        file name (``filename``) and whether it cut the file (``truncated``),
+        so a large log is not uploaded twice. Nothing is stored. The answer
+        is ``totem_lib.ocel.flat_log.preview_flat_log``'s: columns with a
+        suggested role each, the first rows, and ``kind`` — ``"ocel_csv"``
+        when the CSV is an OCEL 2.0 one that needs no mapping.
+        """
+        upload = request.FILES.get("file")
+        if upload is None:
+            return Response({"error": "No file was uploaded."}, status=status.HTTP_400_BAD_REQUEST)
+        file_name = request.data.get("filename") or upload.name
+        if flat_log_format(file_name) is None:
+            return Response(
+                {"error": "Only XES and CSV files can be previewed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        data = upload.read(self.PREVIEW_MAX_BYTES + 1)
+        truncated = (
+            str(request.data.get("truncated", "")).lower() in ("1", "true", "yes")
+            or len(data) > self.PREVIEW_MAX_BYTES
+        )
+        delimiter = request.data.get("delimiter") or None
+        if delimiter is not None and len(delimiter) != 1:
+            return Response({"error": "The delimiter must be a single character."}, status=status.HTTP_400_BAD_REQUEST)
+        encoding = request.data.get("encoding") or None
+        try:
+            result = preview_flat_log(
+                data[: self.PREVIEW_MAX_BYTES],
+                file_name,
+                max_rows=self.PREVIEW_MAX_ROWS,
+                truncated=truncated,
+                delimiter=delimiter,
+                encoding=encoding,
+            )
+        except FlatLogMappingError as e:  # an unknown encoding
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:  # malformed XML, undecodable gzip, ...
+            return Response(
+                {"error": f"The file could not be read: {e}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not result["columns"]:
+            return Response(
+                {"error": "No events were found at the start of the file."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(result)
+
+    @action(detail=False, methods=["post"], url_path="parse-timestamps")
+    def parse_timestamps(self, request):
+        """Try a timestamp format on sample values, for the mapping dialog.
+
+        Body: ``{"values": [...], "format": "dd.MM.yyyy HH:mm",
+        "timezone": "Europe/Berlin"}`` (``timezone`` optional, UTC by
+        default). Answers ``check_timestamp_format``'s ``{"format", "results",
+        "ambiguous_with"}``: the format the import would use ("auto" settled
+        on one for the column), an ISO string or null per value, and other
+        formats that read the values differently (day/month swapped). It is
+        the very code the import uses, so what the dialog shows is what the
+        import will do.
+        """
+        values = request.data.get("values")
+        fmt = request.data.get("format") or "auto"
+        tz = request.data.get("timezone") or None
+        if not isinstance(values, list) or not isinstance(fmt, str) or not isinstance(tz, (str, type(None))):
+            return Response(
+                {"error": "Send 'values' (a list), 'format' and optionally 'timezone' (strings)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            return Response(check_timestamp_format(values[:500], fmt, tz))
+        except FlatLogMappingError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=False, methods=["post"], url_path="import-project")
     def import_project(self, request):
@@ -686,7 +890,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
         # an unfiltered request would share one entry and serve each other's
         # results.
         fp = _parse_filter_params(request)
-        is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+        is_filtered = _has_filter(fp)
         cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
         if _should_use_cache(request):
@@ -697,7 +901,10 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
         try:
             with job_scope(request, "Event count") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting events")
-                processed, _ = _filtered_event_counts(fp, db)
+                if "rules" in fp:
+                    processed = _shadow_log_statistics(db, fp)["num_events"]
+                else:
+                    processed, _ = _filtered_event_counts(fp, db)
         except JobCancelled:
             return cancelled_response()
         except Exception as e:
@@ -831,15 +1038,31 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
         # Malformed filter definitions are a client error, not a server one.
         try:
             filter_stack = FilterStack.from_dict({"filters": filters_data})
+            # Advanced rules are checked strictly (unknown types are still
+            # tolerated, see FilterStack.from_dict): this is where a broken
+            # rule is reported, every other endpoint just skips it.
+            for rule in filter_stack.filters:
+                if rule.enabled and is_advanced_rule(rule.type):
+                    normalize_rule({"type": rule.type, "params": rule.params})
+        except FilterRuleError as e:
+            return Response({"error": f"Invalid filter: {e}"}, status=status.HTTP_400_BAD_REQUEST)
         except (ValueError, KeyError, TypeError) as e:
             return Response({"error": f"Invalid filters: {e}"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             with job_scope(request, "Applying filter") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting filtered events and objects")
-                _, stats = apply_filter_stack(db, filter_stack, stats_only=True)
+                _, stats = apply_filter_stack(
+                    db,
+                    filter_stack,
+                    stats_only=True,
+                    sql_resolver=sql_rule_resolver(user_file.file.path),
+                )
         except JobCancelled:
             return cancelled_response()
+        except FilterRuleError as e:
+            # A rule naming a column the log lacks, or SQL that fails.
+            return Response({"error": f"Invalid filter: {e}"}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({"error": f"Failed to apply filters: {e}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -863,7 +1086,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
         try:
             fp = _parse_filter_params(request)
-            is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+            is_filtered = _has_filter(fp)
             filter_cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
             if _should_use_cache(request):
@@ -1342,7 +1565,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
         try:
             fp = _parse_filter_params(request)
-            is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+            is_filtered = _has_filter(fp)
 
             # `discover_mlpa` keys on the file alone — it takes no parameters.
             # A filtered request bypasses the cache entirely so it never serves
@@ -1402,7 +1625,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
         try:
             fp = _parse_filter_params(request)
-            is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+            is_filtered = _has_filter(fp)
 
             # Every parameter is part of the key. Filter params are included so
             # filtered and unfiltered results occupy separate cache entries.
@@ -1518,7 +1741,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
             timeout_s = 30.0
 
         fp = _parse_filter_params(request)
-        is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+        is_filtered = _has_filter(fp)
 
         raw_object_types = request.query_params.get("object_types")
         object_type_filter = None
@@ -1831,7 +2054,7 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
         try:
             fp = _parse_filter_params(request)
-            is_filtered = any(k in fp for k in ("after", "before", "activities", "object_types"))
+            is_filtered = _has_filter(fp)
             filter_cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
             if _should_use_cache(request):
@@ -1841,18 +2064,21 @@ class EventLogViewSet(OCAlignmentActionsMixin, viewsets.ModelViewSet):
 
             with job_scope(request, "Log statistics") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting events and objects")
-                num_events, num_unique_activities = _filtered_event_counts(fp, db)
-                num_objects, num_object_types = _filtered_object_counts(fp, db)
-                earliest_timestamp, newest_timestamp = _filtered_timestamp_range(fp, db)
-
-            result = {
-                "num_events": num_events,
-                "num_unique_activities": num_unique_activities,
-                "num_objects": num_objects,
-                "num_object_types": num_object_types,
-                "earliest_timestamp": earliest_timestamp,
-                "newest_timestamp": newest_timestamp,
-            }
+                if "rules" in fp:
+                    # Advanced rules only exist as conditions of the shadow.
+                    result = _shadow_log_statistics(db, fp)
+                else:
+                    num_events, num_unique_activities = _filtered_event_counts(fp, db)
+                    num_objects, num_object_types = _filtered_object_counts(fp, db)
+                    earliest_timestamp, newest_timestamp = _filtered_timestamp_range(fp, db)
+                    result = {
+                        "num_events": num_events,
+                        "num_unique_activities": num_unique_activities,
+                        "num_objects": num_objects,
+                        "num_object_types": num_object_types,
+                        "earliest_timestamp": earliest_timestamp,
+                        "newest_timestamp": newest_timestamp,
+                    }
             set_cached_result(user_file, "statistics", result, filter_cache_params)
             return Response(result, status=status.HTTP_200_OK)
         except JobCancelled:

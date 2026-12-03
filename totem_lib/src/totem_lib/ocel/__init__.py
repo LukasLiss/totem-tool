@@ -12,6 +12,20 @@ from .importer_db import import_ocel_db
 from .exporter import export_ocel2
 from .editor import OcelEditor, OcelEditorError
 from .filter_stack import FilterRule, FilterStack, apply_filter_stack
+from .filter_rules import (
+    ADVANCED_RULE_TYPES,
+    FilterRuleError,
+    build_rule_conditions,
+    check_single_select,
+    describe_columns,
+    drop_tables,
+    is_advanced_rule,
+    materialize_sql_rules,
+    normalize_rule,
+    quote_identifier,
+    sql_rule_statement,
+    variant_frequencies_sql,
+)
 from .validation import OCELValidationException, validate_ocel
 from .event_columns import (
     EventColumnError,
@@ -21,4 +35,11 @@ from .event_columns import (
     validate_event_column_name,
     write_event_column,
     write_event_columns_to_file,
+)
+from .flat_log import (
+    FlatLogMapping,
+    FlatLogMappingError,
+    flat_log_format,
+    parse_timestamp,
+    preview_flat_log,
 )
