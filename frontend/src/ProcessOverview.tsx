@@ -86,12 +86,12 @@ export function ProcessOverview() {
     <SidebarProvider overlay defaultOpen={false}>
       <AppSidebar />
       <CloseMobileSidebarOnNavigate />
-      {/* Exactly as tall as the window (less the inset sidebar's 8 px margin
+      {/* Exactly as tall as the window (less the inset sidebar's 4 px margin
           above and below from md up): the page itself never scrolls; the top
           bar stays and only the content below it scrolls. */}
       {/* view-transition-name: the start page's box opens up into this card
           when a project opens (see startPageTransition). */}
-      <SidebarInset className="h-dvh md:h-[calc(100dvh-1rem)] overflow-hidden [view-transition-name:totem-page]">
+      <SidebarInset className="h-dvh md:h-[calc(100dvh-0.5rem)] overflow-hidden [view-transition-name:totem-page]">
         <FilterStackProvider>
           {viewMode.type !== 'dashboard' && (
             <header className="flex shrink-0 items-center gap-3 px-4 border-b bg-background" style={{ minHeight: 60 }}>

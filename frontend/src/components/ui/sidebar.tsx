@@ -239,15 +239,16 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear",
+          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-out",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
           // Overlay + inset: the strip is 64 px up to the page's card (this gap
-          // plus the card's 8 px margin), so the 32 px icon buttons (16 px in)
-          // sit exactly in its middle.
+          // plus the card's 4 px margin), so the 32 px icon buttons (16 px in)
+          // and the 48 px logo box (8 px in) sit exactly in its middle, at the
+          // same place collapsed and expanded.
           overlay
             ? variant === "floating" || variant === "inset"
-              ? "w-14"
+              ? "w-[60px]"
               : "w-(--sidebar-width-icon)"
             : variant === "floating" || variant === "inset"
               ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
@@ -262,7 +263,7 @@ function Sidebar({
           aria-hidden
           data-slot="sidebar-backdrop"
           className={cn(
-            "fixed inset-0 z-[39] hidden bg-black/20 transition-opacity duration-200 ease-linear md:block",
+            "fixed inset-0 z-[39] hidden bg-black/20 transition-opacity duration-200 ease-out md:block",
             floatingOpen ? "opacity-100" : "pointer-events-none opacity-0"
           )}
           onClick={() => setOpen(false)}
@@ -271,13 +272,15 @@ function Sidebar({
       <div
         data-slot="sidebar-container"
         className={cn(
-          "fixed inset-y-0 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
+          "fixed inset-y-0 hidden h-svh w-(--sidebar-width) transition-[left,right,width,background-color] duration-200 ease-out md:flex",
           // Over the page: above its content, on its own background with a
           // shadow, so it reads as a panel lying on top. The two corners that
           // reach into the page are rounded like the page's card (rounded-xl).
+          // Its background turns from the strip's grey to the page's own
+          // (bg-background) as it opens, like the page it lies on.
           overlay ? "z-40" : "z-10",
           floatingOpen &&
-            (side === "left" ? "bg-sidebar rounded-r-xl shadow-xl" : "bg-sidebar rounded-l-xl shadow-xl"),
+            (side === "left" ? "bg-background rounded-r-xl shadow-xl" : "bg-background rounded-l-xl shadow-xl"),
           side === "left"
             ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
             : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
@@ -296,7 +299,8 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar-inner"
           className={cn(
-            "bg-sidebar group-data-[variant=floating]:border-sidebar-border flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:shadow-sm"
+            "bg-sidebar transition-colors duration-200 ease-out group-data-[variant=floating]:border-sidebar-border flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:shadow-sm",
+            floatingOpen && "bg-background"
           )}
         >
           {children}
@@ -369,8 +373,8 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
         // page's own layers (a legend at z-index 50, …) inside the page, so
         // none of them can come out above the open sidebar.
         overlay
-          ? "isolate md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm"
-          : "md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2",
+          ? "isolate md:peer-data-[variant=inset]:m-1 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm"
+          : "md:peer-data-[variant=inset]:m-1 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-1",
         className
       )}
       {...props}
@@ -534,7 +538,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button flex w-full items-center gap-2 overflow-hidden whitespace-nowrap [&>span]:truncate rounded-md p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 group-has-data-[sidebar=menu-action]/menu-item:pr-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
+  "peer/menu-button flex w-full items-center gap-2 overflow-hidden whitespace-nowrap [&>span]:truncate rounded-md p-2 text-left text-sm text-sidebar-foreground/65 group-data-[state=expanded]:data-[state=open]:text-sidebar-foreground outline-hidden ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 group-has-data-[sidebar=menu-action]/menu-item:pr-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
   {
     variants: {
       variant: {
