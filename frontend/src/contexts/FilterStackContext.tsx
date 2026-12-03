@@ -1,7 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FilterStackContext } from "./filterStackHooks";
 
-export type FilterType = "time_range" | "object_types" | "activity" | "object_rules";
+/**
+ * One rule per type; each has its own chip in the filter bar and its own flat
+ * query parameter (`object_rules` holds the object conditions as JSON).
+ */
+export type BasicFilterType = "time_range" | "object_types" | "activity" | "object_rules";
+
+/**
+ * Rules that look beyond one column (see totem_lib/ocel/filter_rules.py).
+ * Several of one type may be set; they reach the backend as the JSON
+ * `filter_rules` query parameter.
+ */
+export type AdvancedFilterType =
+  | "object_attribute"
+  | "object_relation"
+  | "start_end_activity"
+  | "object_lifespan"
+  | "event_attribute"
+  | "variant"
+  | "sql";
+
+export type FilterType = BasicFilterType | AdvancedFilterType;
 
 export type TimeRangeParams = { after?: number; before?: number };
 export type ObjectTypesParams = { include: string[] };
@@ -26,11 +46,67 @@ export type ObjectCondition =
 export type ObjectConditionKind = ObjectCondition["kind"];
 export type ObjectRulesParams = { rules: ObjectCondition[] };
 
+/** The value test of the attribute rules: a list of values or a numeric range. */
+export type AttributeCondition = {
+  values?: string[];
+  min?: number | null;
+  max?: number | null;
+  /** Also keep elements without a value. */
+  keep_missing?: boolean;
+};
+
+export type ObjectAttributeParams = AttributeCondition & {
+  object_type: string | null;
+  attribute: string;
+};
+
+export type EventAttributeParams = AttributeCondition & { attribute: string };
+
+export type ObjectRelationParams = {
+  object_type: string | null;
+  qualifier: string | null;
+  related_type: string | null;
+  direction: "out" | "in" | "any";
+  mode: "with" | "without";
+};
+
+export type StartEndActivityParams = {
+  object_type: string | null;
+  position: "first" | "last";
+  include: string[];
+};
+
+export type ObjectLifespanParams = {
+  object_type: string | null;
+  min_seconds: number | null;
+  max_seconds: number | null;
+};
+
+export type VariantParams = {
+  column: string;
+  /** Column with the process-execution id; null counts events. */
+  count_column: string | null;
+  mode: "top" | "bottom" | "include";
+  percent?: number;
+  include?: string[];
+};
+
+export type SqlParams = { objects: string | null; events: string | null };
+
+export type AdvancedFilterParams =
+  | ObjectAttributeParams
+  | EventAttributeParams
+  | ObjectRelationParams
+  | StartEndActivityParams
+  | ObjectLifespanParams
+  | VariantParams
+  | SqlParams;
+
 export type FilterRule = {
   id: string;
   type: FilterType;
   enabled: boolean;
-  params: TimeRangeParams | ObjectTypesParams | ActivityParams | ObjectRulesParams;
+  params: TimeRangeParams | ObjectTypesParams | ActivityParams | ObjectRulesParams | AdvancedFilterParams;
 };
 
 export type FilterRuleDraft = Omit<FilterRule, "id">;
@@ -72,9 +148,19 @@ export function FilterStackProvider({
     setFilters(prev => prev.filter(f => f.id !== id));
   }, []);
 
-  const replaceFilters = useCallback((types: FilterType[], rules: FilterRuleDraft[]) => {
+  const updateFilter = useCallback((id: string, params: FilterRule["params"]) => {
+    setFilters(prev => prev.map(f => (f.id === id ? { ...f, params } : f)));
+  }, []);
+
+  const replaceFilters = useCallback((types: FilterType[], rules: (FilterRuleDraft | FilterRule)[]) => {
     const kept = filtersRef.current.filter(f => !types.includes(f.type));
-    const next = [...kept, ...rules.map(rule => ({ ...rule, id: newRuleId() }))];
+    // A rule that already has an id (one restored from the project or the
+    // tab) keeps it, so the restored stack equals the applied rules and the
+    // bar does not offer to apply them again.
+    const next = [
+      ...kept,
+      ...rules.map(rule => ({ ...rule, id: ("id" in rule && rule.id) || newRuleId() })),
+    ];
     filtersRef.current = next;
     setFilters(next);
     return next;
@@ -82,7 +168,7 @@ export function FilterStackProvider({
 
   return (
     <FilterStackContext.Provider
-      value={{ filters, addFilter, removeFilter, replaceFilters }}
+      value={{ filters, addFilter, removeFilter, updateFilter, replaceFilters }}
     >
       {children}
     </FilterStackContext.Provider>

@@ -5,18 +5,52 @@ Pure functions shared by the event-log endpoints; the only state is the
 """
 
 import json
+import logging
 import math
 
-# Every key `_parse_filter_params` can produce. A request is filtered when
-# any of them is present.
-FILTER_KEYS = ("after", "before", "activities", "object_types", "object_rules")
+from totem_lib.ocel import FilterRuleError, is_advanced_rule, normalize_rule
+
+logger = logging.getLogger(__name__)
+
+# Every key `_parse_filter_params` may produce. `rules` holds the advanced
+# filter rules (attribute, relation, lifespan, variant, SQL, …) as a list of
+# normalized `{"type", "params"}` dicts; see totem_lib.ocel.filter_rules.
+# `object_rules` holds the object conditions (see `_normalize_object_rule`).
+FILTER_KEYS = ("after", "before", "activities", "object_types", "rules", "object_rules")
 
 OBJECT_RULE_KINDS = ("duration", "event_count", "activity", "endpoints", "follows")
 _MAX_OBJECT_RULES = 20
 
 
-def _is_filtered(fp) -> bool:
+def _has_filter(fp) -> bool:
+    """Whether the parsed filter params restrict the log at all."""
     return any(k in fp for k in FILTER_KEYS)
+
+
+def _parse_filter_rules(raw):
+    """The advanced rules of a ``?filter_rules=`` JSON list, normalized.
+
+    The frontend only sends rules its dialogs validated, so a malformed one
+    means version skew or tampering. It is dropped (and logged) rather than
+    failing every endpoint that honours the filter; ``apply_filters`` is the
+    place that reports bad rules to the user.
+    """
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        logger.warning("Ignoring unparsable filter_rules parameter")
+        return []
+    if not isinstance(data, list):
+        return []
+    rules = []
+    for item in data:
+        if isinstance(item, dict) and item.get("enabled") is False:
+            continue
+        try:
+            rules.append(normalize_rule(item))
+        except FilterRuleError as exc:
+            logger.warning("Ignoring invalid filter rule: %s", exc)
+    return rules
 
 
 def _should_use_cache(request) -> bool:
@@ -73,9 +107,14 @@ def _parse_filter_params(request):
             result["before"] = int(raw_before)
         except (ValueError, TypeError):
             pass
-    rules = _parse_object_rules(request.query_params.get("object_rules"))
-    if rules:
-        result["object_rules"] = rules
+    raw_rules = request.query_params.get("filter_rules")
+    if raw_rules:
+        rules = _parse_filter_rules(raw_rules)
+        if rules:
+            result["rules"] = rules
+    object_rules = _parse_object_rules(request.query_params.get("object_rules"))
+    if object_rules:
+        result["object_rules"] = object_rules
     return result
 
 
@@ -325,23 +364,15 @@ def _event_filter_base(fp):
     return from_where, params, uses_join
 
 
-def _in_filter_shadow(fp, db, count):
-    """Run ``count({}, db)`` inside the filter shadow of ``fp``.
-
-    For object-level conditions, which the plain WHERE clauses below cannot
-    express: in the shadow the unqualified tables already hold the filtered
-    log, so the unfiltered code path counts it.
-    """
-    from ._ocel_db import _filter_shadow
-
-    with _filter_shadow(db, fp):
-        return count({}, db)
-
-
 def _fp_from_filter_rules(filters) -> dict:
     """The parsed-filter dict for a list of FilterRule dicts, mirroring how the
-    frontend turns its rules into query params (``buildFilterParams``)."""
+    frontend turns its rules into query params (``buildFilterParams``).
+
+    Advanced rules must already be valid (``apply_filters`` checks them first);
+    a broken one raises ``FilterRuleError``.
+    """
     fp: dict = {}
+    advanced = []
     for rule in filters or []:
         if not isinstance(rule, dict) or not rule.get("enabled", True):
             continue
@@ -359,6 +390,10 @@ def _fp_from_filter_rules(filters) -> dict:
             rules = _parse_object_rules(params.get("rules"))
             if rules:
                 fp["object_rules"] = rules
+        elif is_advanced_rule(kind):
+            advanced.append(normalize_rule({"type": kind, "params": params}))
+    if advanced:
+        fp["rules"] = advanced
     return fp
 
 
@@ -386,8 +421,6 @@ def _shadow_filter_stats(db, fp) -> dict:
 
 def _filtered_event_counts(fp, db):
     """Return (num_events, num_unique_activities) respecting all active filters."""
-    if "object_rules" in fp:
-        return _in_filter_shadow(fp, db, _filtered_event_counts)
     from_where, params, uses_join = _event_filter_base(fp)
     if uses_join:
         n_events = db.conn.execute(f"SELECT COUNT(DISTINCT e.event_id) {from_where}", params).fetchone()[0]
@@ -400,8 +433,6 @@ def _filtered_event_counts(fp, db):
 
 def _filtered_timestamp_range(fp, db):
     """Return (earliest_timestamp, newest_timestamp) respecting all active filters."""
-    if "object_rules" in fp:
-        return _in_filter_shadow(fp, db, _filtered_timestamp_range)
     from_where, params, uses_join = _event_filter_base(fp)
     if uses_join:
         ts_sql = f"SELECT MIN(e.timestamp_unix), MAX(e.timestamp_unix) {from_where}"
@@ -419,8 +450,6 @@ def _filtered_object_counts(fp, db):
     event_object join table.  Object-type filters narrow by obj_type in both
     cases.
     """
-    if "object_rules" in fp:
-        return _in_filter_shadow(fp, db, _filtered_object_counts)
     has_event_filter = "after" in fp or "before" in fp or "activities" in fp
     has_type_filter = "object_types" in fp
 

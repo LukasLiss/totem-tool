@@ -1,9 +1,18 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Filter, Calendar, Layers, Zap, X, ChevronRight, Boxes } from 'lucide-react';
+import { Filter, Calendar, Layers, Zap, X, ChevronRight, Boxes, SlidersHorizontal } from 'lucide-react';
 import axios from 'axios';
 import { FilterConfigDialog } from '@/components/FilterConfigDialog';
 import { ObjectConditionsDialog } from '@/components/ObjectConditionsDialog';
+import { AdvancedFilterDialog } from '@/components/AdvancedFilterDialog';
+import { AdvancedFilterMenu } from '@/components/AdvancedFilterMenu';
+import {
+  FILTER_RULES_PARAM,
+  advancedRuleSummary,
+  decodeFilterRules,
+  isAdvancedType,
+  newRuleId,
+} from '@/lib/filterRules';
 import { buildFilterParams } from '@/store/filterStore';
 import { describeCondition, parseObjectConditions } from '@/lib/objectConditions';
 import {
@@ -15,6 +24,9 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import type {
+  AdvancedFilterParams,
+  AdvancedFilterType,
+  BasicFilterType,
   FilterRule,
   FilterType,
   TimeRangeParams,
@@ -62,7 +74,7 @@ function menuPosition(button: DOMRect, menu: { width: number; height: number }) 
   return { left, top };
 }
 
-type TypeMeta = { type: FilterType; label: string; icon: React.ReactElement };
+type TypeMeta = { type: BasicFilterType; label: string; icon: React.ReactElement };
 
 const FILTER_TYPES: TypeMeta[] = [
   { type: 'time_range',   label: 'Date Range',   icon: <Calendar size={16} /> },
@@ -73,6 +85,8 @@ const FILTER_TYPES: TypeMeta[] = [
 
 function slotLabel(rule: FilterRule): string {
   switch (rule.type) {
+    default:
+      return advancedRuleSummary(rule);
     case 'time_range': {
       const p = rule.params as TimeRangeParams;
       const fmt = (u: number) => new Date(u * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -96,11 +110,22 @@ function slotLabel(rule: FilterRule): string {
   }
 }
 
-type RuleMap = Partial<Record<FilterType, FilterRule>>;
+/**
+ * The local filter's rules: the basic ones by type (one each) plus the list
+ * of advanced ones, which may repeat a type.
+ */
+type RuleMap = Partial<Record<BasicFilterType, FilterRule>> & { advanced?: FilterRule[] };
+
+function allRules(map: RuleMap): FilterRule[] {
+  const { advanced = [], ...basic } = map;
+  return [...(Object.values(basic) as FilterRule[]), ...advanced];
+}
 
 /** Inverse of `buildFilterParams`: the rules a flat params dict stands for. */
 function rulesFromParams(params: Record<string, string>): RuleMap {
   const rules: RuleMap = {};
+  const advanced = decodeFilterRules(params[FILTER_RULES_PARAM]);
+  if (advanced.length > 0) rules.advanced = advanced;
   const num = (v: string | undefined) => {
     if (v == null || v === '') return undefined;
     const n = Number(v);
@@ -147,6 +172,10 @@ export function LocalFilterDropdown({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [activeType, setActiveType] = useState<FilterType>('time_range');
+  // The advanced rule being edited (undefined: adding a new one).
+  const [editingAdvanced, setEditingAdvanced] = useState<FilterRule | undefined>();
+  // The advanced filters section of the menu is folded away until asked for.
+  const [moreOpen, setMoreOpen] = useState(false);
 
   // Pending rules: configured but not yet applied
   const [pending, setPending] = useState<RuleMap>(() => (value ? rulesFromParams(value) : {}));
@@ -169,14 +198,24 @@ export function LocalFilterDropdown({
   const valueJson = value ? JSON.stringify(value) : null;
   useEffect(() => {
     if (valueJson == null) return;
-    const current = JSON.stringify(buildFilterParams(Object.values(appliedRef.current) as FilterRule[]));
+    const current = JSON.stringify(buildFilterParams(allRules(appliedRef.current)));
     if (current === valueJson) return;
     const rules = rulesFromParams(JSON.parse(valueJson) as Record<string, string>);
     setApplied(rules);
     setPending(rules);
   }, [valueJson]);
 
-  const isActive = Object.keys(applied).length > 0;
+  const isActive = allRules(applied).length > 0;
+  const pendingAdvanced = pending.advanced ?? [];
+  const appliedAdvanced = applied.advanced ?? [];
+  const changedAdvancedIds = new Set(
+    pendingAdvanced
+      .filter((rule) => {
+        const before = appliedAdvanced.find((a) => a.id === rule.id);
+        return !before || JSON.stringify(before.params) !== JSON.stringify(rule.params);
+      })
+      .map((rule) => rule.id),
+  );
   const isDirty  = JSON.stringify(pending) !== JSON.stringify(applied);
 
   const prevFileIdRef = useRef<typeof fileId>(undefined);
@@ -253,14 +292,41 @@ export function LocalFilterDropdown({
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
-  }, [dropdownOpen, pending]);
+  }, [dropdownOpen, pending, moreOpen]);
 
   function openType(type: FilterType) {
     setActiveType(type);
+    setEditingAdvanced(undefined);
     setDialogOpen(true);
   }
 
+  function openAdvanced(type: AdvancedFilterType, rule?: FilterRule) {
+    setActiveType(type);
+    setEditingAdvanced(rule);
+    setDialogOpen(true);
+  }
+
+  function handleAdvancedSubmit(params: AdvancedFilterParams) {
+    setPending(prev => {
+      const list = prev.advanced ?? [];
+      const next = editingAdvanced
+        ? list.map(r => (r.id === editingAdvanced.id ? { ...r, params } : r))
+        : [...list, { id: newRuleId(), type: activeType, enabled: true, params }];
+      return { ...prev, advanced: next };
+    });
+  }
+
+  function removeAdvanced(rule: FilterRule) {
+    setPending(prev => {
+      const next = (prev.advanced ?? []).filter(r => r.id !== rule.id);
+      const out = { ...prev, advanced: next };
+      if (next.length === 0) delete out.advanced;
+      return out;
+    });
+  }
+
   function handleDialogSubmit(params: FilterRule['params']) {
+    if (isAdvancedType(activeType)) return;
     const emptyInclude =
       (activeType === 'object_types' || activeType === 'activity') &&
       (params as { include: string[] }).include.length === 0;
@@ -281,7 +347,7 @@ export function LocalFilterDropdown({
     });
   }
 
-  function removeFilter(type: FilterType, e: React.MouseEvent) {
+  function removeFilter(type: BasicFilterType, e: React.MouseEvent) {
     e.stopPropagation();
     setPending(prev => { const next = { ...prev }; delete next[type]; return next; });
   }
@@ -289,7 +355,7 @@ export function LocalFilterDropdown({
   function handleApply() {
     if (!isDirty) return;
     setApplied(pending);
-    onFilterChange(buildFilterParams(Object.values(pending) as FilterRule[]));
+    onFilterChange(buildFilterParams(allRules(pending)));
     setDropdownOpen(false);
   }
 
@@ -300,7 +366,7 @@ export function LocalFilterDropdown({
     setDropdownOpen(false);
   }
 
-  const activeConfig = FILTER_TYPES.find(f => f.type === activeType)!;
+  const activeConfig = FILTER_TYPES.find(f => f.type === activeType) ?? FILTER_TYPES[0];
 
   return (
     <div ref={containerRef} style={{ position: 'relative', display: 'inline-block' }}>
@@ -385,6 +451,53 @@ export function LocalFilterDropdown({
               </div>
             );
           })}
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen(o => !o)}
+            onKeyDown={e => e.key === 'Enter' && setMoreOpen(o => !o)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10,
+              padding: '12px 16px', cursor: 'pointer',
+              borderBottom: '1px solid var(--border)',
+              userSelect: 'none',
+            }}
+            onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--accent)'; }}
+            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; }}
+          >
+            <span style={{ color: pendingAdvanced.length > 0 ? 'var(--primary)' : 'var(--muted-foreground)', display: 'flex', flexShrink: 0 }}>
+              <SlidersHorizontal size={16} />
+            </span>
+            <span style={{ fontSize: 14, flex: 1, color: 'var(--foreground)' }}>More filters</span>
+            {pendingAdvanced.length > 0 && (
+              <span style={{
+                fontSize: 11, color: 'var(--primary)', fontWeight: 600,
+                maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              }}>
+                {pendingAdvanced.length === 1 ? slotLabel(pendingAdvanced[0]) : `${pendingAdvanced.length} filters`}
+              </span>
+            )}
+            <ChevronRight
+              size={12}
+              style={{
+                color: 'var(--muted-foreground)', flexShrink: 0,
+                transform: moreOpen ? 'rotate(90deg)' : 'none', transition: 'transform 120ms',
+              }}
+            />
+          </div>
+          {moreOpen && (
+            <div style={{ padding: '6px 8px', borderBottom: '1px solid var(--border)', maxHeight: 320, overflowY: 'auto' }}>
+              <AdvancedFilterMenu
+                rules={pendingAdvanced}
+                changedIds={changedAdvancedIds}
+                disabled={!fileId}
+                onEdit={(rule) => openAdvanced(rule.type as AdvancedFilterType, rule)}
+                onRemove={removeAdvanced}
+                onAdd={(type) => openAdvanced(type)}
+              />
+            </div>
+          )}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 16px' }}>
             <button
               onClick={handleClearAll}
@@ -439,28 +552,41 @@ export function LocalFilterDropdown({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <ObjectConditionsDialog
-        open={dialogOpen && activeType === 'object_rules'}
-        onClose={() => setDialogOpen(false)}
-        existing={(pending.object_rules?.params as ObjectRulesParams | undefined)?.rules}
-        objectTypes={objectTypes}
-        activities={activities}
-        hasFile={!!fileId}
-        onSubmit={handleObjectRulesSubmit}
-      />
-      <FilterConfigDialog
-        open={dialogOpen && activeType !== 'object_rules'}
-        onClose={() => setDialogOpen(false)}
-        filterType={activeType}
-        existingRule={activeType === 'object_rules' ? undefined : pending[activeType]}
-        availableObjectTypes={objectTypes}
-        availableActivities={activities}
-        onSubmit={handleDialogSubmit}
-        icon={activeConfig.icon}
-        titleLabel={activeConfig.label}
-        hasFile={!!fileId}
-        fileId={fileId as number | undefined}
-      />
+      {isAdvancedType(activeType) ? (
+        <AdvancedFilterDialog
+          open={dialogOpen}
+          onClose={() => setDialogOpen(false)}
+          filterType={activeType}
+          existingRule={editingAdvanced}
+          fileId={fileId != null ? Number(fileId) : undefined}
+          availableObjectTypes={objectTypes}
+          onSubmit={handleAdvancedSubmit}
+        />
+      ) : activeType === 'object_rules' ? (
+        <ObjectConditionsDialog
+          open={dialogOpen}
+          onClose={() => setDialogOpen(false)}
+          existing={(pending.object_rules?.params as ObjectRulesParams | undefined)?.rules}
+          objectTypes={objectTypes}
+          activities={activities}
+          hasFile={!!fileId}
+          onSubmit={handleObjectRulesSubmit}
+        />
+      ) : (
+        <FilterConfigDialog
+          open={dialogOpen}
+          onClose={() => setDialogOpen(false)}
+          filterType={activeType}
+          existingRule={pending[activeType]}
+          availableObjectTypes={objectTypes}
+          availableActivities={activities}
+          onSubmit={handleDialogSubmit}
+          icon={activeConfig.icon}
+          titleLabel={activeConfig.label}
+          hasFile={!!fileId}
+          fileId={fileId as number | undefined}
+        />
+      )}
     </div>
   );
 }

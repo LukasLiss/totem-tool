@@ -10,15 +10,13 @@ from totem_lib.ocel.ocel_duckdb import create_ocel_schema
 
 from api.views._filters import (
     _excluded_objects_sql,
-    _filtered_event_counts,
-    _filtered_object_counts,
     _fp_from_filter_rules,
     _inline_params,
     _normalize_object_rule,
     _parse_filter_params,
     _shadow_filter_stats,
 )
-from api.views._ocel_db import _filter_shadow
+from api.views._ocel_db import _filter_shadow, _shadow_log_statistics
 
 
 class _Db:
@@ -117,10 +115,31 @@ class ObjectRuleSemanticsTests(SimpleTestCase):
             events = sorted(r[0] for r in self.db.conn.execute("SELECT event_id FROM events").fetchall())
         self.assertEqual(events, ["e4", "e5"])
 
+    def test_combines_with_advanced_filter_rules(self):
+        # Advanced rule: orders whose last activity is Ship or Cancel (o1, o2);
+        # object condition: orders never cancelled (rejects o2).
+        last_activity = {
+            "type": "start_end_activity",
+            "params": {"object_type": "order", "position": "last", "include": ["Ship", "Cancel"]},
+        }
+        never_cancelled = {"kind": "activity", "object_type": "order", "mode": "none", "activities": ["Cancel"]}
+        fp = _fp_from_filter_rules([
+            {"id": "a", "enabled": True, **last_activity},
+            {"id": "b", "type": "object_rules", "enabled": True, "params": {"rules": [never_cancelled]}},
+        ])
+        self.assertEqual(set(fp), {"rules", "object_rules"})
+        with _filter_shadow(self.db, fp):
+            orders = sorted(r[0] for r in self.db.conn.execute(
+                "SELECT obj_id FROM objects WHERE obj_type = 'order'").fetchall())
+        self.assertEqual(orders, ["o1"])
+        stats = _shadow_filter_stats(self.db, fp)
+        self.assertLess(stats["object_count_after"], stats["object_count_before"])
+
     def test_counts_and_stats(self):
         fp = {"object_rules": [_normalize_object_rule(CANCELLED)]}
-        self.assertEqual(_filtered_event_counts(fp, self.db), (4, 3))
-        self.assertEqual(_filtered_object_counts(fp, self.db), (3, 2))
+        counts = _shadow_log_statistics(self.db, fp)
+        self.assertEqual((counts["num_events"], counts["num_unique_activities"]), (4, 3))
+        self.assertEqual((counts["num_objects"], counts["num_object_types"]), (3, 2))
         stats = _shadow_filter_stats(self.db, _fp_from_filter_rules([
             {"id": "x", "type": "object_rules", "enabled": True, "params": {"rules": [CANCELLED]}},
             {"id": "y", "type": "activity", "enabled": False, "params": {"include": ["Pick"]}},

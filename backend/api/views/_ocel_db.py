@@ -9,11 +9,19 @@ import threading
 import time
 from contextlib import contextmanager
 
-from totem_lib.ocel import OcelDuckDB, import_ocel_db
+from totem_lib.ocel import (
+    OcelDuckDB,
+    build_rule_conditions,
+    describe_columns,
+    drop_tables,
+    import_ocel_db,
+    materialize_sql_rules,
+)
 from totem_lib.ocel.validation import OCELValidationException, validate_ocel
 
 from ..jobs import watch_connection
-from ._filters import _excluded_objects_sql, _is_filtered
+from ._filters import _excluded_objects_sql, _has_filter
+from ._sql_filter import sql_rule_resolver
 
 
 def _build_ocel_db_from_path(path: str, strict_mode: bool = False) -> OcelDuckDB:
@@ -134,6 +142,9 @@ def _get_or_load_ocel_db(user_file) -> OcelDuckDB:
         db = _OCEL_DB_REGISTRY.get(pk)
         if db is None:
             db = _open_ocel_db_with_retry(user_file.file.path)
+            # SQL filter rules are evaluated in a sandbox that attaches the
+            # log's file itself (see `_sql_filter`), so remember where it is.
+            db.source_path = user_file.file.path
             object_types = tuple(
                 (row["name"], row["count"]) for row in _object_types_with_counts(db)
             )
@@ -292,6 +303,30 @@ def _rewrite_ocel_db_file(user_file, mutate):
                 pass
 
 
+def _rule_conditions(conn, db, rules):
+    """Conditions for the advanced filter rules on the registry connection.
+
+    Returns ``(object_sql, object_params, event_sql, event_params, temp_tables)``
+    with the conditions written against an ``objects o`` / ``events e`` row.
+    SQL rules are evaluated in the sandbox and arrive as temp tables of ids,
+    which the caller drops.
+    """
+    if not rules:
+        return "", [], "", [], []
+    sql_tables, created = {}, []
+    if any(rule["type"] == "sql" for rule in rules):
+        resolver = sql_rule_resolver(getattr(db, "source_path", None))
+        sql_tables, created = materialize_sql_rules(conn, rules, resolver, prefix="_shadow_sql")
+    try:
+        rc = build_rule_conditions(rules, describe_columns(conn), sql_tables=sql_tables)
+    except Exception:
+        drop_tables(conn, created)
+        raise
+    object_sql, object_params = rc.object_sql()
+    event_sql, event_params = rc.event_sql()
+    return object_sql, object_params, event_sql, event_params, created
+
+
 @contextmanager
 def _filter_shadow(db, fp):
     """Context manager: temporarily shadow events/event_object/objects with
@@ -305,13 +340,19 @@ def _filter_shadow(db, fp):
     Accepts the ``OcelDuckDB`` (not its connection) and only touches
     ``db.conn`` once a filter is actually active, so an unfiltered request
     never needs a live connection.
+
+    Advanced rules (``fp["rules"]``) add conditions on objects (attribute,
+    relation, first/last activity, lifespan, SQL) and on events (attribute,
+    variant, SQL). They are evaluated on the unshadowed log, so they look at
+    whole object histories regardless of the other filters.
     """
-    if not _is_filtered(fp):
+    if not _has_filter(fp):
         yield
         return
 
     conn = db.conn
     object_rules = fp.get("object_rules")
+    rule_tables: list[str] = []
 
     # Event-level predicates (time window / activity set). These decide which
     # *events* survive and are independent of the object-type predicate.
@@ -342,7 +383,14 @@ def _filter_shadow(db, fp):
     # slow one on a large log) must not leave the shadows created so far in
     # place, or they would filter every later request on this connection.
     try:
-        # Object-level conditions (lifecycle duration, event count, contained
+        object_rule_sql, object_rule_params, event_rule_sql, event_rule_params, rule_tables = (
+            _rule_conditions(conn, db, fp.get("rules") or [])
+        )
+        if event_rule_sql:
+            event_conditions.append(event_rule_sql)
+            event_params.extend(event_rule_params)
+
+        # Object conditions (lifecycle duration, event count, contained
         # activities, ...) reject whole objects of their type, judged on the
         # complete log. A rejected object goes, and so does every event it
         # takes part in, so no fragment of a rejected case survives through
@@ -353,36 +401,35 @@ def _filter_shadow(db, fp):
                 f"CREATE OR REPLACE TEMP TABLE _shadow_excluded AS {excluded_sql}",
                 excluded_params,
             )
-            object_exclusion = "AND obj_id NOT IN (SELECT obj_id FROM _shadow_excluded)"
             relation_exclusion = (
                 "AND eo.event_id NOT IN ("
                 "SELECT x.event_id FROM main.event_object x "
                 "WHERE x.obj_id IN (SELECT obj_id FROM _shadow_excluded))"
             )
         else:
-            object_exclusion = relation_exclusion = ""
+            relation_exclusion = ""
 
+        object_conditions, object_params = [], []
         if "object_types" in fp:
             placeholders = ",".join("?" for _ in fp["object_types"])
-            conn.execute(
-                f"""
-                CREATE OR REPLACE TEMP TABLE objects AS
-                SELECT * FROM main.objects
-                WHERE obj_type IN ({placeholders}) {object_exclusion}
-                """,
-                list(fp["object_types"]),
-            )
-        else:
-            conn.execute(
-                "CREATE OR REPLACE TEMP TABLE objects AS "
-                f"SELECT * FROM main.objects WHERE TRUE {object_exclusion}"
-            )
+            object_conditions.append(f"o.obj_type IN ({placeholders})")
+            object_params.extend(fp["object_types"])
+        if object_rule_sql:
+            object_conditions.append(object_rule_sql)
+            object_params.extend(object_rule_params)
+        if object_rules:
+            object_conditions.append("o.obj_id NOT IN (SELECT obj_id FROM _shadow_excluded)")
+        object_where = f"WHERE {' AND '.join(object_conditions)}" if object_conditions else ""
+        conn.execute(
+            f"CREATE OR REPLACE TEMP TABLE objects AS SELECT o.* FROM main.objects o {object_where}",
+            object_params,
+        )
 
         if event_conditions:
             conn.execute(
                 f"""
                 CREATE OR REPLACE TEMP TABLE _shadow_events_pre AS
-                SELECT * FROM main.events WHERE {' AND '.join(event_conditions)}
+                SELECT e.* FROM main.events e WHERE {' AND '.join(event_conditions)}
                 """,
                 event_params,
             )
@@ -418,6 +465,8 @@ def _filter_shadow(db, fp):
                 SELECT o.* FROM objects o
                 WHERE o.obj_id IN (SELECT obj_id FROM event_object)
             """)
+        drop_tables(conn, rule_tables)
+        rule_tables = []
 
         # `CREATE TABLE AS` copies no indexes, so every unqualified query in the
         # algorithms would scan the shadows linearly — the opposite of the speed-up
@@ -437,7 +486,33 @@ def _filter_shadow(db, fp):
 
         yield
     finally:
+        drop_tables(conn, rule_tables)
         _drop_filter_shadow(conn)
+
+
+def _shadow_log_statistics(db, fp) -> dict:
+    """Counts of the filtered log, read off the filter shadow.
+
+    Used when advanced rules are active: their conditions only exist as the
+    shadow builds them. Objects count once they keep at least one event,
+    which matches the join-based counts of the basic filters.
+    """
+    with _filter_shadow(db, fp):
+        n_events, n_acts, earliest, newest = db.conn.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT activity), MIN(timestamp_unix), MAX(timestamp_unix) FROM events"
+        ).fetchone()
+        n_objects, n_types = db.conn.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT obj_type) FROM objects "
+            "WHERE obj_id IN (SELECT obj_id FROM event_object)"
+        ).fetchone()
+    return {
+        "num_events": n_events,
+        "num_unique_activities": n_acts,
+        "num_objects": n_objects,
+        "num_object_types": n_types,
+        "earliest_timestamp": earliest,
+        "newest_timestamp": newest,
+    }
 
 
 _SHADOW_TABLES = ("objects", "event_object", "events", "_shadow_events_pre", "_shadow_excluded")
