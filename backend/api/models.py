@@ -190,7 +190,11 @@ class Dashboard(models.Model):
     name = models.CharField(max_length=30)
     order_in_project = models.IntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
-    
+    # Dashboard settings: the graph widgets' control pills start collapsed.
+    pills_collapsed = models.BooleanField(default=False)
+    # Dashboard settings: the graph widgets' legends start collapsed.
+    legends_collapsed = models.BooleanField(default=True)
+
 
 class DashboardComponent(models.Model):
     dashboard = models.ForeignKey(
@@ -374,7 +378,12 @@ class ProcessAreaComponent(DashboardComponent):
 
 
 class TotemMinerComponent(DashboardComponent):
-    pass
+    # The preselected τ: the share of objects a cardinality has to cover to be
+    # shown; the miner's slider starts here. 0.8 is the value it always had.
+    tau = models.FloatField(
+        default=0.8,
+        validators=[MinValueValidator(0.0), MaxValueValidator(1.0)],
+    )
 
 
 class LogStatisticsComponent(DashboardComponent):

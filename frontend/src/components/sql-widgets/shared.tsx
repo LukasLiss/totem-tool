@@ -7,7 +7,6 @@
 
 import React from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,6 +14,7 @@ import type { ExpectedResult } from "@/react_component/SqlQueryEditor";
 import type { LinkedQuery } from "@/react_component/sql/linkedQuery";
 import { SqlQueryField } from "@/react_component/sql/SqlQueryField";
 import { cn } from "@/lib/utils";
+import { WidgetStatus } from "@/components/ui/WidgetStatus";
 import type { ColumnDiscovery } from "./sqlWidgetUtils";
 
 /* ------------------------------------------------------------------ */
@@ -194,6 +194,7 @@ export function SegmentedControl<T extends string>({
 // The header row of the chart widgets: WidgetHeader (components/ui/WidgetTitle),
 // always shown, also without a title, so the filters stay reachable.
 
+// A chart's status in its content area: the shared quiet status (WidgetStatus).
 export function WidgetMessage({
   children,
   tone = "muted",
@@ -201,16 +202,14 @@ export function WidgetMessage({
   children: React.ReactNode;
   tone?: "muted" | "error";
 }) {
-  return (
-    <Card className="flex h-full w-full items-center justify-center rounded-none p-4">
-      <p
-        className={cn(
-          "text-center text-sm",
-          tone === "error" ? "text-destructive" : "text-muted-foreground"
-        )}
-      >
-        {children}
-      </p>
-    </Card>
+  return tone === "error" ? (
+    <WidgetStatus kind="error" message={children} />
+  ) : (
+    <WidgetStatus kind="empty" message={children} />
   );
+}
+
+// A chart's query running (the SQL widgets' data request).
+export function WidgetQueryRunning({ fileId }: { fileId?: number | string | null }) {
+  return <WidgetStatus kind="running" label="Running the query…" fileId={fileId} urlIncludes="/execute_query/" />;
 }

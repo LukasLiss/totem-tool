@@ -27,7 +27,6 @@ import {
 import { WidgetTitle } from "@/components/ui/WidgetTitle";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import OCHandoverExplorer from "@/react_component/OCHandoverExplorer";
 import OrgaMiningExplorer from "@/react_component/OrgaMiningExplorer";
@@ -55,6 +54,7 @@ import { fetchObjectTypes } from "@/react_component/variants/variantsApi";
 import {
   ChartSettingsDialog,
   ChartSettingsLayout,
+  SliderRow,
   type ChartSettingsTab,
 } from "@/components/sql-widgets/chartSettings";
 import { SegmentedControl } from "@/components/sql-widgets/shared";
@@ -278,21 +278,15 @@ function HandoverSettingsBody({ id, initial, initialAutomaticLoading, types, loa
             </SettingRow>
             {settings.parallelFilterEnabled && (
               <div className="space-y-3 pl-3 border-l">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Dependency threshold</Label>
-                    <span className="text-sm text-muted-foreground font-mono">
-                      {settings.parallelThreshold.toFixed(2)}
-                    </span>
-                  </div>
-                  <Slider
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={[settings.parallelThreshold]}
-                    onValueChange={([v]) => update({ parallelThreshold: v })}
-                  />
-                </div>
+                <SliderRow
+                  id={`${id}-parallel-threshold`}
+                  label="Dependency threshold"
+                  value={settings.parallelThreshold}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  onChange={(parallelThreshold) => update({ parallelThreshold })}
+                />
                 <SettingRow label="Min. observations" htmlFor={`${id}-min-obs`}>
                   <Input
                     id={`${id}-min-obs`}

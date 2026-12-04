@@ -2,7 +2,6 @@ import { useContext, useState } from "react";
 import { FileText } from "lucide-react";
 
 import { GlobalFilterToggle } from "@/components/ui/GlobalFilterToggle";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { DashboardContext } from "@/contexts/DashboardContext";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 
@@ -46,8 +45,7 @@ export function OCAlignmentView({ initialAssetId }: { initialAssetId?: number })
 
   return (
     <div className="flex flex-col md:min-h-full">
-      <SidebarTrigger className="m-2 max-md:hidden" />
-      <main className="flex-1 p-4 md:pt-0">
+      <main className="flex-1 p-4">
         <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6">
           <header className="flex flex-wrap items-end justify-between gap-3 border-b pb-4">
             <div>

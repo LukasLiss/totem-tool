@@ -24,6 +24,36 @@ export async function getDashboards(projectId?: number) {
   return data;
 }
 
+/** A dashboard's own settings (see `DashboardViewSet.update_settings`). */
+export type DashboardSettings = {
+  /** The graph widgets' control pills start collapsed. */
+  pills_collapsed: boolean;
+  /** The graph widgets' legends start collapsed. */
+  legends_collapsed: boolean;
+};
+
+/** The settings out of a dashboard as the API returns it. */
+function readSettings(data: { pills_collapsed?: unknown; legends_collapsed?: unknown } | undefined): DashboardSettings {
+  return {
+    pills_collapsed: Boolean(data?.pills_collapsed),
+    // Absent (an older server): collapsed, the default.
+    legends_collapsed: data?.legends_collapsed !== false,
+  };
+}
+
+export async function getDashboardSettings(dashboardId: number): Promise<DashboardSettings> {
+  const { data } = await axios.get(`/api/dashboard/${dashboardId}/`);
+  return readSettings(data);
+}
+
+export async function updateDashboardSettings(
+  dashboardId: number,
+  settings: DashboardSettings,
+): Promise<DashboardSettings> {
+  const { data } = await axios.patch(`/api/dashboard/${dashboardId}/settings/`, settings);
+  return readSettings(data);
+}
+
 export async function deleteDashboard(dashboardId: number) {
   await axios.delete(`/api/dashboard/${dashboardId}/`);
   return true;

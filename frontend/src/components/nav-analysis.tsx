@@ -16,6 +16,7 @@ import {
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
 import { DashboardContext, AnalysisComponent } from "@/contexts/DashboardContext"
+import { useSidebarSection } from "@/components/useSidebarSection"
 
 const analysisItems: { id: AnalysisComponent; label: string; icon: typeof BarChart3 }[] = [
   { id: 'processArea', label: 'Process Area', icon: Network },
@@ -31,6 +32,8 @@ const analysisItems: { id: AnalysisComponent; label: string; icon: typeof BarCha
 
 export function NavAnalysis() {
   const { viewMode, setViewMode } = useContext(DashboardContext);
+  // In the icon strip, the icon opens the sidebar with this section unfolded.
+  const section = useSidebarSection("analysis");
 
   const isAnalysisActive = viewMode.type === 'analysis';
   const activeComponent = viewMode.type === 'analysis' ? viewMode.component : null;
@@ -38,9 +41,9 @@ export function NavAnalysis() {
   return (
     <SidebarGroup>
       <SidebarMenu>
-        <Collapsible asChild className="group/collapsible">
+        <Collapsible asChild open={section.open} onOpenChange={section.onOpenChange} className="group/collapsible">
           <SidebarMenuItem>
-            <CollapsibleTrigger asChild>
+            <CollapsibleTrigger asChild onClick={section.onTriggerClick}>
               <SidebarMenuButton tooltip="Analysis Tools" data-active={isAnalysisActive}>
                 <BarChart3 />
                 <span>Analysis</span>
@@ -48,7 +51,9 @@ export function NavAnalysis() {
               </SidebarMenuButton>
             </CollapsibleTrigger>
 
-            <CollapsibleContent>
+            {/* Folds open and shut over 200 ms, like the sidebar slides, so the rows below glide instead of jumping. */}
+
+            <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
               <SidebarMenuSub>
                 {analysisItems.map((item) => (
                   <SidebarMenuSubItem key={item.id}>
