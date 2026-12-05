@@ -39,6 +39,7 @@ function validValue(key: keyof LayoutOptions, value: unknown): boolean {
   }
   if ((BOOLEAN_OPTIONS as ReadonlyArray<string>).includes(key)) return typeof value === 'boolean';
   if (key === 'arcLabels') return value === 'none' || value === 'frequency';
+  if (key === 'mapStyle') return value === 'lanes' || value === 'metro';
   if (key === 'manualLaneOrder') {
     return (
       Array.isArray(value) &&

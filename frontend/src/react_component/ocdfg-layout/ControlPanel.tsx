@@ -10,11 +10,16 @@ interface ControlPanelProps {
   /** Current lane order (left to right) for the manual reordering list. */
   laneOrder?: string[];
   colors?: Record<string, string>;
+  /** The metro style: only the options it reads (see metroDfgLayout). */
+  metro?: boolean;
 }
+
+/** The aspects the metro style follows; the others only shape the lanes style. */
+const METRO_ASPECTS = new Set<string>(['blockDetection', 'flowMethod', 'parallelArcs']);
 
 const GROUPS: AspectGroup[] = ['Structure', 'Object types', 'Arcs', 'Look'];
 
-export default function ControlPanel({ options, onChange, onGallery, laneOrder = [], colors = {} }: ControlPanelProps) {
+export default function ControlPanel({ options, onChange, onGallery, laneOrder = [], colors = {}, metro = false }: ControlPanelProps) {
   const o = options;
   const range = (key: NumericOption, label: string, format: (v: number) => string, hint?: string, onValue?: (v: number) => void) => (
     <Range
@@ -37,23 +42,23 @@ export default function ControlPanel({ options, onChange, onGallery, laneOrder =
   };
   return (
     <div className="flex flex-col gap-2 text-xs" data-testid="layout-controls">
-      {GROUPS.map((group) => (
+      {(metro ? GROUPS.filter((g) => g !== 'Object types') : GROUPS).map((group) => (
         <details key={group} open className="rounded-md border border-slate-200 bg-white">
           <summary className="cursor-pointer select-none px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             {group}
           </summary>
           <div className="flex flex-col gap-2.5 px-3 pb-3">
-            {ASPECTS.filter((a) => a.group === group).map((aspect) => (
+            {ASPECTS.filter((a) => a.group === group && (!metro || METRO_ASPECTS.has(a.key))).map((aspect) => (
               <AspectSelect key={aspect.key} aspect={aspect} value={String(o[aspect.key])} onChange={onChange} onGallery={onGallery} />
             ))}
             {group === 'Structure' && (
               <>
                 {o.blockDetection === 'light' &&
                   range('blockNoise', 'Noise threshold (IMf)', (v) => `${Math.round(v * 100)} %`, "Arcs lighter than this share of their source's heaviest outgoing arc are ignored while searching cuts.")}
-                {range('rankGap', 'Layer gap', px)}
+                {!metro && range('rankGap', 'Layer gap', px)}
               </>
             )}
-            {group === 'Object types' && (
+            {group === 'Object types' && !metro && (
               <>
                 {laneOrder.length > 1 && (
                   <div className="flex flex-col gap-0.5" data-testid="layout-lane-order">
@@ -77,7 +82,7 @@ export default function ControlPanel({ options, onChange, onGallery, laneOrder =
                 <Toggle label="Show lanes" checked={o.showLanes} onChange={(v) => onChange({ showLanes: v })} />
               </>
             )}
-            {group === 'Arcs' && (
+            {group === 'Arcs' && !metro && (
               <>
                 <Toggle label="Merge points (join arcs of a type before a node)" checked={o.mergePoints} onChange={(v) => onChange({ mergePoints: v })} />
                 {(o.edgeStyle === 'orthogonal' || o.edgeStyle === 'octilinear') && range('cornerRadius', 'Corner radius', px)}
@@ -93,9 +98,9 @@ export default function ControlPanel({ options, onChange, onGallery, laneOrder =
             )}
             {group === 'Look' && (
               <>
-                <Toggle label="Node width fits label" checked={o.fitNodeWidth} onChange={(v) => onChange({ fitNodeWidth: v })} />
+                {!metro && <Toggle label="Node width fits label" checked={o.fitNodeWidth} onChange={(v) => onChange({ fitNodeWidth: v })} />}
                 <Toggle label="Show frequencies" checked={o.showFrequencies} onChange={(v) => onChange({ showFrequencies: v })} />
-                <Toggle label="Show layers (debug)" checked={o.showRanks} onChange={(v) => onChange({ showRanks: v })} />
+                {!metro && <Toggle label="Show layers (debug)" checked={o.showRanks} onChange={(v) => onChange({ showRanks: v })} />}
               </>
             )}
           </div>

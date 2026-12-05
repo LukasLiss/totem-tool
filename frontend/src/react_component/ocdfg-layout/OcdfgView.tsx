@@ -33,6 +33,8 @@ import { useLayoutExtras } from './useLayoutExtras';
 import { useLayoutOptions, type SaveLayout } from './useLayoutOptions';
 import AnimationPanel from './AnimationPanel';
 import { useOcdfgFlows } from './useOcdfgFlows';
+import MetroDfgCanvas from './metro/MetroDfgCanvas';
+import { useMetroDfgLayout } from './metro/useMetroDfgLayout';
 
 /** How far the legend column reaches from the left edge: its 16 px offset plus the panel's widest 280 px. */
 const LEGEND_PANEL_REACH = 16 + 280;
@@ -179,16 +181,21 @@ export default function OcdfgView({
   const arcCount = visibleGraph?.arcs.length ?? 0;
   const [approvedGraph, setApprovedGraph] = useState<LabGraph | null>(null);
   const held = arcCount > MAX_AUTO_LAYOUT_ARCS && approvedGraph !== graph;
+  // The map style: the lanes layout (computeLayout) or the metro map (async, ELK).
+  const metro = deferredOptions.mapStyle === 'metro';
   const layout = useMemo((): { result: LayoutResult | null; error?: string } => {
-    if (!visibleGraph || held) return { result: null };
+    if (!visibleGraph || held || metro) return { result: null };
     try {
       return { result: computeLayout(visibleGraph, deferredOptions, extras) };
     } catch (e) {
       console.error('OC-DFG layout failed', e);
       return { result: null, error: e instanceof Error ? e.message : String(e) };
     }
-  }, [visibleGraph, held, deferredOptions, extras]);
+  }, [visibleGraph, held, metro, deferredOptions, extras]);
   const result = layout.result;
+  const metroState = useMetroDfgLayout(metro && !held ? visibleGraph : null, deferredOptions, extras);
+  const metroLayout = metro ? metroState.layout : null;
+  const layoutError = metro ? (metroState.status === 'error' ? metroState.message : undefined) : layout.error;
 
   // The drill-down boxes take their size from the graph.
   const onSizeChangeRef = useRef(onSizeChange);
@@ -200,6 +207,12 @@ export default function OcdfgView({
     if (held) {
       // Not laid out: the box makes room for the card instead.
       size = { ...HELD_CARD_BOX, screen: true };
+    } else if (metroLayout) {
+      if (metroLayout.stations.length === 0) return;
+      size = {
+        width: Math.ceil(metroLayout.width + 2 * DETAIL_PADDING),
+        height: Math.ceil(metroLayout.height + 2 * DETAIL_PADDING),
+      };
     } else {
       if (!result || result.nodes.length === 0) return;
       const b = result.bounds;
@@ -212,7 +225,7 @@ export default function OcdfgView({
     if (key === lastSize.current) return;
     lastSize.current = key;
     onSizeChangeRef.current(size);
-  }, [result, held]);
+  }, [result, metroLayout, held]);
 
   // --- toolbar state ----------------------------------------------------------
   const [locked, setLocked] = useState(initialInteractionLocked);
@@ -226,8 +239,8 @@ export default function OcdfgView({
   const legendRoomBelow = roomBelowForPill(pillRegion, true, { reach: LEGEND_PANEL_REACH });
 
   // --- token animation: objects replaying the log on their arcs ---------------
-  // Its steps are only loaded while it is switched on.
-  const canAnimateTokens = chrome && fileId != null;
+  // Its steps are only loaded while it is switched on. Not (yet) on the metro map.
+  const canAnimateTokens = chrome && fileId != null && !metro;
   const [tokensOn, setTokensOn] = useState(false);
   const tokenLayer = useRef<SVGGElement | null>(null);
   const flows = useOcdfgFlows({
@@ -295,6 +308,8 @@ export default function OcdfgView({
 
   const notes = [
     ...(result?.notes ?? []),
+    ...(metroLayout?.notes ?? []),
+    ...(metro && metroState.status === 'loading' ? ['Laying out the metro map…'] : []),
     ...(trees.status === 'loading' ? ['Running the inductive miner…'] : []),
     ...(trees.status === 'error' ? [`Inductive miner: ${trees.message}`] : []),
     ...(areas.status === 'loading' ? ['Computing the process areas…'] : []),
@@ -370,12 +385,12 @@ export default function OcdfgView({
             : []),
           ...(chrome && pillRegion ? [pillRect(pillRegion)] : []),
         ];
-  const fitKey = `${options.direction}|${types.join(',')}`;
+  const fitKey = `${options.mapStyle}|${options.direction}|${types.join(',')}`;
 
   // The graph fades in the first time it appears for a log (fadeIn); kept
   // here, as the canvas goes while no type is shown and comes back after.
   const { hidden: fadeHidden, hideFirstFor, reveal: revealGraph } = useFadeIn();
-  const graphShown = Boolean(result && result.nodes.length > 0);
+  const graphShown = Boolean((result && result.nodes.length > 0) || (metroLayout && metroLayout.stations.length > 0));
   // Before the paint, so a first graph never flashes unfitted.
   useLayoutEffect(() => {
     if (graphShown) hideFirstFor(fileId ?? null);
@@ -387,7 +402,24 @@ export default function OcdfgView({
       style={{ height: resolveHeight(height), width: '100%', position: 'relative', overflow: 'hidden', background: '#fff' }}
       data-testid="ocdfg-view"
     >
-      {result && result.nodes.length > 0 && (
+      {metroLayout && metroLayout.stations.length > 0 && (
+        <MetroDfgCanvas
+          ref={canvasRef}
+          layout={metroLayout}
+          colors={colors}
+          panZoom={!detail && !locked}
+          showFrequencies={deferredOptions.showFrequencies}
+          fitPadding={fitPadding}
+          fitAvoid={fitAvoid}
+          maxFitScale={detail ? 1 : 1.4}
+          fitKey={fitKey}
+          onFittedChange={setFitted}
+          fadeHidden={fadeHidden}
+          onSized={revealGraph}
+          highlightType={hoverType}
+        />
+      )}
+      {!metro && result && result.nodes.length > 0 && (
         <LabCanvas
           ref={canvasRef}
           result={result}
@@ -409,8 +441,8 @@ export default function OcdfgView({
 
       {children}
 
-      {layout.error && (
-        <div className="absolute inset-x-0 top-1/2 z-10 text-center text-sm text-red-600">The layout failed: {layout.error}</div>
+      {layoutError && (
+        <div className="absolute inset-x-0 top-1/2 z-10 text-center text-sm text-red-600">The layout failed: {layoutError}</div>
       )}
 
       {noActivitiesMessage && (
@@ -620,7 +652,7 @@ export default function OcdfgView({
           onChange={update}
           onReset={reset}
           onClose={() => setPanelOpen(false)}
-          onGallery={visibleGraph ? setGalleryAspect : undefined}
+          onGallery={visibleGraph && !metro ? setGalleryAspect : undefined}
           laneOrder={result?.laneOrder ?? []}
           colors={colors}
           metrics={result?.metrics}

@@ -7,7 +7,12 @@ import { RotateCcw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import ControlPanel from './ControlPanel';
 import { LAYOUT_PANEL_WIDTH, PRESETS, type Aspect } from './options';
-import type { LayoutMetrics, LayoutOptions } from './types';
+import type { LayoutMetrics, LayoutOptions, MapStyle } from './types';
+
+const STYLES: Array<{ value: MapStyle; label: string; hint: string }> = [
+  { value: 'lanes', label: 'Lanes', hint: 'Activities in lanes per object type, with the full set of layout options.' },
+  { value: 'metro', label: 'Metro', hint: 'A metro map: one station per activity, one line per object type, every arc on a track of its own.' },
+];
 
 interface LayoutPanelProps {
   options: LayoutOptions;
@@ -35,6 +40,7 @@ export default function LayoutPanel({
   metrics,
   notes,
 }: LayoutPanelProps) {
+  const metro = options.mapStyle === 'metro';
   return (
     <div
       className="absolute bottom-3 right-3 top-3 z-20 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50/95 shadow-xl backdrop-blur-sm"
@@ -53,7 +59,24 @@ export default function LayoutPanel({
           <X className="h-4 w-4" />
         </Button>
       </div>
-      {metrics && (
+      <div className="flex flex-col gap-1 border-b border-slate-200 bg-white px-3 py-2" data-testid="layout-map-style">
+        <div className="flex rounded-md border border-slate-300 p-0.5" role="radiogroup" aria-label="Map style">
+          {STYLES.map((st) => (
+            <button
+              key={st.value}
+              type="button"
+              role="radio"
+              aria-checked={options.mapStyle === st.value}
+              className={`flex-1 rounded px-2 py-1 text-xs font-medium ${options.mapStyle === st.value ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+              onClick={() => onChange({ mapStyle: st.value })}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-[10.5px] leading-snug text-slate-500">{STYLES.find((st) => st.value === options.mapStyle)?.hint}</p>
+      </div>
+      {metrics && !metro && (
         <div className="flex flex-wrap gap-x-3 border-b border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-500">
           <Metric label="Crossings" value={metrics.crossings} />
           <Metric label="Overlapping arcs" value={metrics.overlaps} />
@@ -61,7 +84,7 @@ export default function LayoutPanel({
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-        <select
+        {!metro && <select
           className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
           value=""
           onChange={(e) => {
@@ -76,13 +99,20 @@ export default function LayoutPanel({
               {p.label}
             </option>
           ))}
-        </select>
+        </select>}
         {notes.map((n) => (
           <div key={n} className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
             {n}
           </div>
         ))}
-        <ControlPanel options={options} onChange={onChange} onGallery={onGallery} laneOrder={laneOrder} colors={colors} />
+        <ControlPanel
+          options={options}
+          onChange={onChange}
+          onGallery={metro ? undefined : onGallery}
+          laneOrder={laneOrder}
+          colors={colors}
+          metro={metro}
+        />
       </div>
     </div>
   );

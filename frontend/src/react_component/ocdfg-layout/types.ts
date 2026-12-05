@@ -95,8 +95,12 @@ export type NodeStyle = 'box' | 'gradient' | 'pill' | 'station' | 'minimal';
 export type TerminalStyle = 'circle' | 'pill' | 'dot' | 'bar';
 export type ParallelArcs = 'normal' | 'dimmed' | 'hidden';
 export type ArcLabels = 'none' | 'frequency';
+/** How the OC-DFG is drawn: the lanes layout of this lab, or the metro map (metro/). */
+export type MapStyle = 'lanes' | 'metro';
 
 export interface LayoutOptions {
+  /** Lanes layout (all options below) or metro map (uses the structure and data options). */
+  mapStyle: MapStyle;
   // Structure
   direction: Direction;
   flowMethod: FlowMethod;

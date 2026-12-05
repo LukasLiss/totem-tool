@@ -16,18 +16,9 @@
  *     merge points and self loops.
  *  6. Flow space → screen, metrics.
  */
-import {
-  blockExtents,
-  blockPaths,
-  describeBlock,
-  detectBlocks,
-  fromProcessTree,
-  isInterleave,
-  linearize,
-  orderFlowers,
-  type Extents,
-} from './blocks';
-import { bfsOrder, dfsOrder, greedyFasOrder, springRankOrder, type WArc } from './flow';
+import { classifyArcs, globalFlowOrder } from './arcClasses';
+import { blockExtents, describeBlock, type Extents } from './blocks';
+import type { WArc } from './flow';
 import {
   catmullRom,
   clipToRect,
@@ -46,7 +37,6 @@ import { orderLanes } from './lanes';
 import { measure, type MetricArc } from './metrics';
 import type {
   ArcClass,
-  Block,
   LabArc,
   LabGraph,
   LabNode,
@@ -141,12 +131,8 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   const horizontal = opts.direction === 'LR' || opts.direction === 'RL';
   const nodeById = new Map(g.nodes.map((n) => [n.id, n]));
   const types = g.types;
-  const startOf = new Map<string, string>();
-  const endOf = new Map<string, string>();
   const terminalType = new Map<string, string>();
   for (const n of g.nodes) {
-    if (n.kind === 'start') startOf.set(n.types[0], n.id);
-    if (n.kind === 'end') endOf.set(n.types[0], n.id);
     if (n.kind !== 'activity') terminalType.set(n.id, n.types[0]);
   }
   const selfArcs = g.arcs.filter((a) => a.source === a.target);
@@ -164,78 +150,13 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // ------------------------------------------------------------------
   // 1. Main flow per object type
   // ------------------------------------------------------------------
-  const blocks = new Map<string, Block | null>();
-  const typedClass = new Map<string, 'forward' | 'back' | 'interleave'>();
-  let imMissing = false;
-  for (const t of types) {
-    const tArcs = arcs.filter((a) => a.type === t);
-    const acts = g.nodes.filter((n) => n.kind === 'activity' && n.types.includes(t)).map((n) => n.id);
-    const actSet = new Set(acts);
-    const actArcs = tArcs.filter((a) => actSet.has(a.source) && actSet.has(a.target));
-    const starts = new Map<string, number>();
-    const ends = new Map<string, number>();
-    for (const a of tArcs) {
-      if (nodeById.get(a.source)?.kind === 'start') starts.set(a.target, (starts.get(a.target) ?? 0) + a.weight);
-      if (nodeById.get(a.target)?.kind === 'end') ends.set(a.source, (ends.get(a.source) ?? 0) + a.weight);
-    }
-    let block: Block | null = null;
-    if (acts.length > 0 && opts.blockDetection !== 'none') {
-      const tree = opts.blockDetection === 'im' ? extras.imTrees?.[t] : undefined;
-      const sub = { acts, arcs: actArcs.map((a) => ({ s: a.source, t: a.target, w: a.weight })), starts, ends };
-      if (tree) block = orderFlowers(fromProcessTree(tree, actSet), sub);
-      else {
-        if (opts.blockDetection === 'im') imMissing = true;
-        block = detectBlocks(sub, opts.blockNoise);
-      }
-    }
-    blocks.set(t, block);
-
-    const interleave = new Set<string>();
-    if (block) {
-      const paths = blockPaths(block);
-      for (const a of actArcs) if (isInterleave(paths, a.source, a.target)) interleave.add(a.id);
-    }
-    const first = startOf.has(t) ? [startOf.get(t)!] : [];
-    const last = endOf.has(t) ? [endOf.get(t)!] : [];
-    const nodes = [...first, ...acts, ...last];
-    const flowArcs: WArc[] = tArcs.filter((a) => !interleave.has(a.id)).map((a) => ({ s: a.source, t: a.target, w: a.weight }));
-    const input = { nodes, arcs: flowArcs, first, last };
-    let order: string[];
-    const method = opts.flowMethod === 'blocks' && !block ? 'greedyFas' : opts.flowMethod;
-    if (method === 'blocks') order = [...first, ...linearize(block!), ...last];
-    else if (method === 'dfs') order = dfsOrder(input);
-    else if (method === 'springRank') order = springRankOrder(input);
-    else if (method === 'bfs') order = bfsOrder(input);
-    else order = greedyFasOrder(input);
-    const idx = new Map(order.map((n, i) => [n, i]));
-    for (const a of tArcs) {
-      if (interleave.has(a.id)) typedClass.set(a.id, 'interleave');
-      else typedClass.set(a.id, (idx.get(a.target) ?? 0) > (idx.get(a.source) ?? 0) ? 'forward' : 'back');
-    }
-  }
+  const { blocks, typedClass, imMissing } = classifyArcs(g, opts, extras);
   if (imMissing) notes.push('Inductive-miner trees are not loaded — using the light cut detection.');
 
   // ------------------------------------------------------------------
   // 2. Global ranks
   // ------------------------------------------------------------------
-  const agg = new Map<string, WArc>();
-  for (const a of arcs) {
-    if (typedClass.get(a.id) !== 'forward') continue;
-    const k = `${a.source}\u0001${a.target}`;
-    const e = agg.get(k);
-    if (e) e.w += a.weight;
-    else agg.set(k, { s: a.source, t: a.target, w: a.weight });
-  }
-  const startIds = g.nodes.filter((n) => n.kind === 'start').map((n) => n.id);
-  const endIds = g.nodes.filter((n) => n.kind === 'end').map((n) => n.id);
-  const globalOrder = greedyFasOrder({
-    nodes: g.nodes.map((n) => n.id),
-    arcs: [...agg.values()],
-    first: startIds,
-    last: endIds,
-  });
-  const gIdx = new Map(globalOrder.map((n, i) => [n, i]));
-  const dag = [...agg.values()].filter((a) => gIdx.get(a.t)! > gIdx.get(a.s)!);
+  const { order: globalOrder, dag } = globalFlowOrder(g, typedClass);
   const rank = layer(g.nodes, globalOrder, dag, opts);
 
   const maxRank = Math.max(0, ...rank.values());
