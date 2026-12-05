@@ -15,7 +15,7 @@ interface ControlPanelProps {
 }
 
 /** The aspects the metro style follows; the others only shape the lanes style. */
-const METRO_ASPECTS = new Set<string>(['blockDetection', 'flowMethod', 'parallelArcs']);
+const METRO_ASPECTS = new Set<string>(['blockDetection', 'flowMethod', 'parallelArcs', 'metroWidthScope']);
 
 const GROUPS: AspectGroup[] = ['Structure', 'Object types', 'Arcs', 'Look'];
 
@@ -48,7 +48,7 @@ export default function ControlPanel({ options, onChange, onGallery, laneOrder =
             {group}
           </summary>
           <div className="flex flex-col gap-2.5 px-3 pb-3">
-            {ASPECTS.filter((a) => a.group === group && (!metro || METRO_ASPECTS.has(a.key))).map((aspect) => (
+            {ASPECTS.filter((a) => a.group === group && (metro ? METRO_ASPECTS.has(a.key) : !a.metroOnly)).map((aspect) => (
               <AspectSelect key={aspect.key} aspect={aspect} value={String(o[aspect.key])} onChange={onChange} onGallery={onGallery} />
             ))}
             {group === 'Structure' && (

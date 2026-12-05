@@ -16,6 +16,8 @@ export interface Aspect {
   label: string;
   group: AspectGroup;
   choices: Choice[];
+  /** Only the metro style reads it: not offered in the lanes style or its gallery. */
+  metroOnly?: boolean;
 }
 
 export type AspectGroup = 'Structure' | 'Object types' | 'Arcs' | 'Look';
@@ -231,6 +233,24 @@ export const ASPECTS: Aspect[] = [
     ],
   },
   {
+    key: 'metroWidthScope',
+    label: 'Line width scale',
+    group: 'Arcs',
+    metroOnly: true,
+    choices: [
+      {
+        value: 'type',
+        label: 'Within each object type',
+        hint: "Every object type's busiest line is the widest: compare lines of one type.",
+      },
+      {
+        value: 'map',
+        label: 'Across the whole map',
+        hint: 'One scale for all lines: compare lines of different types; rare types get thin lines.',
+      },
+    ],
+  },
+  {
     key: 'arrowStyle',
     label: 'Arrow head',
     group: 'Arcs',
@@ -328,6 +348,7 @@ export const DEFAULT_OPTIONS: LayoutOptions = {
   selfLoopStyle: 'sideLoop',
   widthScale: 'sqrt',
   widthNormalization: 'perType',
+  metroWidthScope: 'type',
   minWidth: 1.2,
   maxWidth: 6,
   arrowStyle: 'triangle',

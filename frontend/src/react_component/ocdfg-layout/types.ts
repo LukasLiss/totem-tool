@@ -89,6 +89,7 @@ export type PortSpread = 'distributed' | 'single' | 'byType';
 export type Bundling = 'separate' | 'highway' | 'merged' | 'fanned';
 export type SelfLoopStyle = 'cornerRing' | 'sideLoop' | 'badge' | 'hidden';
 export type WidthScale = 'constant' | 'linear' | 'sqrt' | 'log' | 'rank';
+export type MetroWidthScope = 'type' | 'map';
 export type WidthNormalization = 'global' | 'perType';
 export type ArrowStyle = 'triangle' | 'open' | 'stealth' | 'circle' | 'chevrons' | 'tapered' | 'none';
 export type NodeStyle = 'box' | 'gradient' | 'pill' | 'station' | 'minimal';
@@ -132,6 +133,8 @@ export interface LayoutOptions {
   selfLoopStyle: SelfLoopStyle;
   widthScale: WidthScale;
   widthNormalization: WidthNormalization;
+  /** Metro style: line widths scaled within each object type, or on one scale for the whole map. */
+  metroWidthScope: MetroWidthScope;
   minWidth: number;
   maxWidth: number;
   arrowStyle: ArrowStyle;

@@ -304,3 +304,37 @@ describe('rows-and-columns metro layout rules', () => {
     }
   });
 });
+
+describe('line widths', () => {
+  for (const c of CASES) {
+    it(`${c.id}: no bundle at a dot wider than the limit`, () => {
+      for (const metroWidthScope of ['type', 'map'] as const) {
+        const out = layoutMetroGrid(c.graph, { ...options, metroWidthScope });
+        const width = new Map(out.arcs.map((a) => [a.id, a.width]));
+        for (const st of out.stations) {
+          for (const p of st.ports) {
+            const ws = p.arcs.map((id) => width.get(id)!);
+            // Only lines narrowed all the way to a hairline may go over it.
+            const floor = ws.filter((w) => w <= METRO.hairline + 1e-9).length * METRO.hairline;
+            expect(p.width, `${c.id} (${metroWidthScope}): ${st.id} ${p.type}`).toBeLessThanOrEqual(METRO.bundleMax + floor + 1e-6);
+          }
+        }
+      }
+    });
+
+    it(`${c.id}: one scale for the whole map, or one per type`, () => {
+      const lines = (scope: 'type' | 'map') =>
+        layoutMetroGrid(c.graph, { ...options, metroWidthScope: scope }).arcs.filter((a) => a.cls !== 'interleave');
+      const heavierNotThinner = (arcs: MetroArc[], sameType: boolean) => {
+        for (const a of arcs) {
+          for (const b of arcs) {
+            if (sameType && a.type !== b.type) continue;
+            if (a.weight > b.weight) expect(a.width, `${a.id} vs ${b.id}`).toBeGreaterThanOrEqual(b.width - 1e-9);
+          }
+        }
+      };
+      heavierNotThinner(lines('map'), false);
+      heavierNotThinner(lines('type'), true);
+    });
+  }
+});

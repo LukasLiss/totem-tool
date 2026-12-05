@@ -137,7 +137,7 @@ export function layoutMetroGrid(
     }
     routed.push({ ...a, cls: idx(a.target) > idx(a.source) ? 'forward' : 'back' });
   }
-  const widthOf = widthScale([...routed, ...curved]);
+  const widthOf = widthScale([...routed, ...curved], routed, options.metroWidthScope);
   const arcWidth = new Map(g.arcs.map((a) => [a.id, widthOf(a.type, a.weight)]));
   const width = (a: LabArc) => arcWidth.get(a.id) ?? METRO.minWidth;
   // The layout ignores interleaving arcs, whichever way they are drawn.

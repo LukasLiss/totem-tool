@@ -43,7 +43,7 @@
 import type { ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs/lib/elk-api';
 import { classifyArcs, globalFlowOrder } from '../arcClasses';
 import { filterGraph } from '../graph';
-import type { LabArc, LabGraph, LayoutExtras, LayoutOptions, NodeKind, Pt } from '../types';
+import type { LabArc, LabGraph, LayoutExtras, LayoutOptions, MetroWidthScope, NodeKind, Pt } from '../types';
 
 export type MetroArcClass = 'forward' | 'back' | 'interleave';
 
@@ -135,8 +135,13 @@ export const METRO = {
   cardGap: 8,
   cardPadX: 8,
   terminalR: 7,
-  minWidth: 1.2,
+  /** A line's width before a bundle is narrowed (see widthScale). */
+  minWidth: 0.7,
   maxWidth: 4,
+  /** The widest a bundle of one type's lines at a dot may get: less than the dots' pitch. */
+  bundleMax: 12,
+  /** The thinnest a line gets when bundles are narrowed. */
+  hairline: 0.5,
   cornerR: 10,
   /** Extra height of a station with a type's end below it. */
   endDrop: 30,
@@ -147,7 +152,15 @@ export const estimateText: MeasureText = (text, font) => text.length * (font ===
 
 export type Opts = Pick<
   LayoutOptions,
-  'blockDetection' | 'blockNoise' | 'flowMethod' | 'parallelArcs' | 'hiddenTypes' | 'variantCoverage' | 'arcThreshold' | 'showFrequencies'
+  | 'blockDetection'
+  | 'blockNoise'
+  | 'flowMethod'
+  | 'parallelArcs'
+  | 'hiddenTypes'
+  | 'variantCoverage'
+  | 'arcThreshold'
+  | 'showFrequencies'
+  | 'metroWidthScope'
 >;
 
 type Side = 'in' | 'out';
@@ -159,12 +172,36 @@ interface PortSpec {
   side: Side;
 }
 
-/** Width of an arc: the square root of its weight relative to its type's heaviest arc. */
-export function widthScale(arcs: LabArc[]): (type: string, weight: number) => number {
+/**
+ * Width of an arc: the square root of its weight relative to the heaviest
+ * arc of its type (scope 'type') or of the whole map ('map'). Lines meeting
+ * at a dot lie side by side as one bundle: where the widest bundle of the map
+ * would be wider than `METRO.bundleMax`, every line is narrowed by the same
+ * factor (down to a hairline), so widths stay comparable across the map.
+ * `bundled`: the arcs drawn as lines into their dots (not curves, not self loops).
+ */
+export function widthScale(
+  arcs: LabArc[],
+  bundled: LabArc[] = arcs,
+  scope: MetroWidthScope = 'type',
+): (type: string, weight: number) => number {
   const max = new Map<string, number>();
-  for (const a of arcs) max.set(a.type, Math.max(max.get(a.type) ?? 0, a.weight));
-  return (type, weight) =>
-    METRO.minWidth + (METRO.maxWidth - METRO.minWidth) * Math.sqrt(Math.max(0, weight) / (max.get(type) || 1));
+  let maxAll = 0;
+  for (const a of arcs) {
+    max.set(a.type, Math.max(max.get(a.type) ?? 0, a.weight));
+    maxAll = Math.max(maxAll, a.weight);
+  }
+  const base = (type: string, weight: number) =>
+    METRO.minWidth + (METRO.maxWidth - METRO.minWidth) * Math.sqrt(Math.max(0, weight) / ((scope === 'map' ? maxAll : max.get(type)) || 1));
+  const bundle = new Map<string, number>();
+  for (const a of bundled) {
+    if (a.source === a.target) continue;
+    for (const k of [`${a.source}|${a.type}|out`, `${a.target}|${a.type}|in`]) bundle.set(k, (bundle.get(k) ?? 0) + base(a.type, a.weight));
+  }
+  let widest = 0;
+  for (const w of bundle.values()) widest = Math.max(widest, w);
+  const factor = widest > METRO.bundleMax ? METRO.bundleMax / widest : 1;
+  return (type, weight) => Math.max(METRO.hairline, base(type, weight) * factor);
 }
 
 export async function layoutMetroDfg(
@@ -201,7 +238,7 @@ export async function layoutMetroDfg(
     const forward = (index.get(a.target) ?? 0) > (index.get(a.source) ?? 0);
     routed.push({ ...a, cls: forward ? 'forward' : 'back' });
   }
-  const widthOf = widthScale([...routed, ...curved]);
+  const widthOf = widthScale([...routed, ...curved], routed, options.metroWidthScope);
   /** Each arc's own width; lines of several arcs are as wide as theirs together. */
   const arcWidth = new Map(g.arcs.map((a) => [a.id, widthOf(a.type, a.weight)]));
   const { main: mainArcs, branchFrom } = mainTracks(g, routed, order);
