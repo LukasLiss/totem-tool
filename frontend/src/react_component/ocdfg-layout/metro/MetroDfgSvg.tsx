@@ -5,6 +5,7 @@
  */
 import { memo, useMemo } from 'react';
 import type { Pt } from '../types';
+import { curveHead } from './curveHead';
 import { METRO, roundedPath, type MetroArc, type MetroDfgLayout, type MetroStation } from './metroDfgLayout';
 
 export type MetroHover =
@@ -96,42 +97,48 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
   const hoverAt = (e: React.MouseEvent) => ({ x: e.clientX, y: e.clientY });
   const chevrons = useMemo(() => bundleChevrons(layout.arcs), [layout.arcs]);
 
+  const stationById = useMemo(() => new Map(layout.stations.map((st) => [st.id, st])), [layout.stations]);
+  const renderArc = (arc: MetroArc) => {
+    if (arc.points.length < 2) return null;
+    const c = color(arc.type);
+    const faint = arc.cls === 'interleave';
+    // The line as drawn: beside the lines it shares a stretch with, into its dots.
+    const line = arc.path?.points ?? arc.points;
+    const d = arc.curve
+      ? `M${arc.points[0].x},${arc.points[0].y} C${arc.points[1].x},${arc.points[1].y} ${arc.points[2].x},${arc.points[2].y} ${arc.points[3].x},${arc.points[3].y}`
+      : roundedPath(line, arc.path?.radii);
+    let head: string | null = null;
+    const target = stationById.get(arc.target);
+    if (arc.curve && target) {
+      // Arrowhead where the curve comes out from under the target's capsule, along the curve.
+      const { tip, ux, uy } = curveHead(arc.points, target.capsule);
+      const s = 4.5;
+      head = `M${tip.x - ux * s - uy * s * 0.6},${tip.y - uy * s + ux * s * 0.6} L${tip.x},${tip.y} L${tip.x - ux * s + uy * s * 0.6},${tip.y - uy * s - ux * s * 0.6}`;
+    }
+    return (
+      <g
+        key={arc.id}
+        opacity={fade(arc.type) * (faint ? 0.4 : 1)}
+        onMouseMove={onHover ? (e) => onHover({ kind: 'arc', arc, ...hoverAt(e) }) : undefined}
+        onMouseLeave={onHover ? () => onHover(null) : undefined}
+      >
+        <path d={d} stroke="transparent" strokeWidth={Math.max(10, arc.width + 6)} />
+        <path d={d} stroke={c} strokeWidth={arc.width} strokeDasharray={faint ? '1.5 3.5' : undefined} />
+        {head && <path d={head} stroke={c} strokeWidth={1.4} />}
+      </g>
+    );
+  };
+
   return (
     <g className="metro-dfg">
+      {/* Interleaving arcs: faint, dotted, behind every other line */}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round" data-testid="metro-interleaving">
+        {layout.arcs.map((arc) => (arc.cls === 'interleave' && arc.curve ? renderArc(arc) : null))}
+      </g>
+
       {/* Tracks */}
       <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-        {layout.arcs.map((arc) => {
-          if (arc.points.length < 2) return null;
-          const c = color(arc.type);
-          // The line as drawn: beside the lines it shares a stretch with, into its dots.
-          const line = arc.path?.points ?? arc.points;
-          const d = arc.curve
-            ? `M${arc.points[0].x},${arc.points[0].y} C${arc.points[1].x},${arc.points[1].y} ${arc.points[2].x},${arc.points[2].y} ${arc.points[3].x},${arc.points[3].y}`
-            : roundedPath(line, arc.path?.radii);
-          let head: string | null = null;
-          if (arc.curve) {
-            // Small arrowhead where the curve meets the target dot.
-            const [, , c2, p] = arc.points;
-            const len = Math.hypot(p.x - c2.x, p.y - c2.y) || 1;
-            const ux = (p.x - c2.x) / len;
-            const uy = (p.y - c2.y) / len;
-            const tip = { x: p.x - ux * (METRO.dotR + 2), y: p.y - uy * (METRO.dotR + 2) };
-            const s = 5;
-            head = `M${tip.x - ux * s - uy * s * 0.6},${tip.y - uy * s + ux * s * 0.6} L${tip.x},${tip.y} L${tip.x - ux * s + uy * s * 0.6},${tip.y - uy * s - ux * s * 0.6}`;
-          }
-          return (
-            <g
-              key={arc.id}
-              opacity={fade(arc.type) * (arc.cls === 'interleave' ? 0.6 : 1)}
-              onMouseMove={onHover ? (e) => onHover({ kind: 'arc', arc, ...hoverAt(e) }) : undefined}
-              onMouseLeave={onHover ? () => onHover(null) : undefined}
-            >
-              <path d={d} stroke="transparent" strokeWidth={Math.max(10, arc.width + 6)} />
-              <path d={d} stroke={c} strokeWidth={arc.width} strokeDasharray={arc.cls === 'interleave' ? '4 3' : undefined} />
-              {head && <path d={head} stroke={c} strokeWidth={1.4} />}
-            </g>
-          );
-        })}
+        {layout.arcs.map((arc) => (arc.cls === 'interleave' && arc.curve ? null : renderArc(arc)))}
       </g>
 
       {/* Which way the detours run: chevrons along their lanes */}
