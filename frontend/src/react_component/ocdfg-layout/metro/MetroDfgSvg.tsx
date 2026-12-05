@@ -23,6 +23,8 @@ interface Props {
 
 const FALLBACK = '#64748b';
 const FADED = 0.12;
+/** Interleaving arcs sit faint in the background. */
+const INTERLEAVE_OPACITY = 0.4;
 
 /** Below this width a chevron is drawn in the line's colour around it, above it white inside. */
 const THIN = 5;
@@ -34,14 +36,17 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
   const chevrons = useMemo(() => bundleChevrons(layout.arcs, layout.stations), [layout.arcs, layout.stations]);
 
   const stationById = useMemo(() => new Map(layout.stations.map((st) => [st.id, st])), [layout.stations]);
-  const renderArc = (arc: MetroArc) => {
+  /** `inLayer`: drawn in the interleaving layer, which carries the faintness for all its arcs at once. */
+  const renderArc = (arc: MetroArc, inLayer = false) => {
     if (arc.points.length < 2) return null;
     const c = color(arc.type);
     const faint = arc.cls === 'interleave';
     // The line as drawn: beside the lines it shares a stretch with, into its dots.
     const line = arc.path?.points ?? arc.points;
+    // a→b and b→a share one curve: both are written from the same end so their dashes coincide.
+    const cp = arc.curve && arc.source > arc.target ? [...arc.points].reverse() : arc.points;
     const d = arc.curve
-      ? `M${arc.points[0].x},${arc.points[0].y} C${arc.points[1].x},${arc.points[1].y} ${arc.points[2].x},${arc.points[2].y} ${arc.points[3].x},${arc.points[3].y}`
+      ? `M${cp[0].x},${cp[0].y} C${cp[1].x},${cp[1].y} ${cp[2].x},${cp[2].y} ${cp[3].x},${cp[3].y}`
       : roundedPath(line, arc.path?.radii);
     let head: string | null = null;
     const target = stationById.get(arc.target);
@@ -54,7 +59,7 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
     return (
       <g
         key={arc.id}
-        opacity={fade(arc.type) * (faint ? 0.4 : 1)}
+        opacity={fade(arc.type) * (faint && !inLayer ? INTERLEAVE_OPACITY : 1)}
         onMouseMove={onHover ? (e) => onHover({ kind: 'arc', arc, ...hoverAt(e) }) : undefined}
         onMouseLeave={onHover ? () => onHover(null) : undefined}
       >
@@ -67,9 +72,9 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
 
   return (
     <g className="metro-dfg">
-      {/* Interleaving arcs: faint, dotted, behind every other line */}
-      <g fill="none" strokeLinecap="round" strokeLinejoin="round" data-testid="metro-interleaving">
-        {layout.arcs.map((arc) => (arc.cls === 'interleave' && arc.curve ? renderArc(arc) : null))}
+      {/* Interleaving arcs: faint, dotted, behind every other line. Faded as one layer, so overlapping arcs don't darken. */}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round" opacity={INTERLEAVE_OPACITY} data-testid="metro-interleaving">
+        {layout.arcs.map((arc) => (arc.cls === 'interleave' && arc.curve ? renderArc(arc, true) : null))}
       </g>
 
       {/* Tracks */}
