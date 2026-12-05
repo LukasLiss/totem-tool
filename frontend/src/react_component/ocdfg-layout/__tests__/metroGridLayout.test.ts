@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { classifyArcs } from '../arcClasses';
 import { filterGraph, fromTraces } from '../graph';
 import { METRO, type MetroArc, type MetroDfgLayout } from '../metro/metroDfgLayout';
+import { bundleChevrons, chevronMarks, chevronRows, stationRows } from '../metro/chevrons';
 import { layoutMetroGrid } from '../metro/metroGridLayout';
 import { DEFAULT_OPTIONS } from '../options';
 import type { LabGraph, LayoutOptions, Pt } from '../types';
@@ -337,4 +338,35 @@ describe('line widths', () => {
       heavierNotThinner(lines('type'), true);
     });
   }
+});
+
+describe('chevrons on the map', () => {
+  it('sit where no line crosses', () => {
+    for (const c of CASES) {
+      const out = run(c.graph);
+      const across = out.arcs
+        .filter((a) => !a.curve)
+        .flatMap((a) => {
+          const pts = a.path!.points;
+          return pts.slice(0, -1).map((p, i) => ({ p, q: pts[i + 1], w: a.width }));
+        })
+        .filter(({ p, q }) => Math.abs(p.y - q.y) < 0.01 && Math.abs(p.x - q.x) > 0.5);
+      for (const m of bundleChevrons(out.arcs, out.stations)) {
+        for (const { p, q, w } of across) {
+          const over = m.x > Math.min(p.x, q.x) && m.x < Math.max(p.x, q.x);
+          expect(over && Math.abs(p.y - m.y) < 6 + w / 2, `${c.id}: chevron at ${m.x},${m.y}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('give every loop at least one', () => {
+    for (const c of CASES) {
+      const out = run(c.graph);
+      const rows = stationRows(out.stations);
+      for (const a of out.arcs.filter((x) => x.detour && x.cls === 'back')) {
+        expect(chevronMarks(a.path!.points, chevronRows(rows), rows).length, `${c.id}: ${a.id}`).toBeGreaterThan(0);
+      }
+    }
+  });
 });

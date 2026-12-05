@@ -4,7 +4,7 @@
  * with the frequency and the self loops, start and end terminals.
  */
 import { memo, useMemo } from 'react';
-import type { Pt } from '../types';
+import { bundleChevrons } from './chevrons';
 import { curveHead } from './curveHead';
 import { METRO, roundedPath, type MetroArc, type MetroDfgLayout, type MetroStation } from './metroDfgLayout';
 
@@ -24,78 +24,14 @@ interface Props {
 const FALLBACK = '#64748b';
 const FADED = 0.12;
 
-/** Distance between chevrons along a lane. */
-const CHEVRON_EVERY = 160;
-/** Kept clear of the corners at both ends of a lane. */
-const CHEVRON_CLEAR = 18;
-
-/**
- * Chevrons along the vertical stretches of a detour's line (its lane, where
- * which way it runs isn't clear from the stations): at heights on a grid
- * common to the whole map, so lines running side by side get theirs level,
- * reading as one arrow across the bundle; a coarse grid on long stretches,
- * a finer one where it would leave a stretch without any.
- */
-export function chevronMarks(points: Pt[]): Array<{ x: number; y: number; angle: number }> {
-  const marks: Array<{ x: number; y: number; angle: number }> = [];
-  const first = points[0];
-  const last = points[points.length - 1];
-  for (let i = 1; i + 2 < points.length; i++) {
-    const a = points[i];
-    const b = points[i + 1];
-    if (Math.abs(a.x - b.x) > 0.01) continue;
-    // Not where it runs along its stations' line, only out in its lane.
-    if (Math.abs(a.x - first.x) < 0.5 || Math.abs(a.x - last.x) < 0.5) continue;
-    const lo = Math.min(a.y, b.y) + CHEVRON_CLEAR;
-    const hi = Math.max(a.y, b.y) - CHEVRON_CLEAR;
-    if (hi <= lo) continue;
-    const angle = b.y > a.y ? 90 : -90;
-    for (let step = CHEVRON_EVERY; step >= CHEVRON_EVERY / 8; step /= 2) {
-      const ys: number[] = [];
-      for (let y = Math.ceil(lo / step) * step; y <= hi; y += step) ys.push(y);
-      if (ys.length === 0) continue;
-      for (const y of ys) marks.push({ x: a.x, y, angle });
-      break;
-    }
-  }
-  return marks;
-}
-
 /** Below this width a chevron is drawn in the line's colour around it, above it white inside. */
 const THIN = 5;
-
-/**
- * The detours' chevrons, one per bundle: level marks of one type on lines
- * lying side by side, touching, become one chevron across them all.
- */
-export function bundleChevrons(arcs: MetroArc[]): Array<{ x: number; y: number; angle: number; width: number; type: string }> {
-  const all: Array<{ x: number; y: number; angle: number; width: number; type: string }> = [];
-  for (const arc of arcs) {
-    if (!arc.detour) continue;
-    for (const m of chevronMarks(arc.path?.points ?? arc.points)) all.push({ ...m, width: arc.width, type: arc.type });
-  }
-  all.sort((a, b) => a.type.localeCompare(b.type) || a.y - b.y || a.angle - b.angle || a.x - b.x);
-  const out: typeof all = [];
-  let lo = 0;
-  for (const m of all) {
-    const last = out[out.length - 1];
-    const left = m.x - m.width / 2;
-    if (last && last.type === m.type && last.y === m.y && last.angle === m.angle && Math.abs(lo + last.width - left) < 0.6) {
-      last.width = m.x + m.width / 2 - lo;
-      last.x = lo + last.width / 2;
-    } else {
-      out.push({ ...m });
-      lo = left;
-    }
-  }
-  return out;
-}
 
 function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, onHover }: Props) {
   const color = (t: string) => colors[t] ?? FALLBACK;
   const fade = (t: string) => (focusType && focusType !== t ? FADED : 1);
   const hoverAt = (e: React.MouseEvent) => ({ x: e.clientX, y: e.clientY });
-  const chevrons = useMemo(() => bundleChevrons(layout.arcs), [layout.arcs]);
+  const chevrons = useMemo(() => bundleChevrons(layout.arcs, layout.stations), [layout.arcs, layout.stations]);
 
   const stationById = useMemo(() => new Map(layout.stations.map((st) => [st.id, st])), [layout.stations]);
   const renderArc = (arc: MetroArc) => {
@@ -150,7 +86,8 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
           return (
             <path
               key={i}
-              d={`M${-h * 0.9},${-h} L${h * 0.4},0 L${-h * 0.9},${h}`}
+              // Centred on its point (tip and arms equally far), so chevrons up and down at one height cover the same span.
+              d={`M${-h * 0.65},${-h} L${h * 0.65},0 L${-h * 0.65},${h}`}
               transform={`translate(${m.x},${m.y}) rotate(${m.angle})`}
               stroke={thin ? color(m.type) : '#fff'}
               strokeWidth={thin ? 1.4 : 1.5}
