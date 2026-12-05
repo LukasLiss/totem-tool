@@ -145,7 +145,7 @@ export const METRO = {
 /** Rough text width without a canvas (tests). */
 export const estimateText: MeasureText = (text, font) => text.length * (font === 'label' ? 6.4 : 5.6);
 
-type Opts = Pick<
+export type Opts = Pick<
   LayoutOptions,
   'blockDetection' | 'blockNoise' | 'flowMethod' | 'parallelArcs' | 'hiddenTypes' | 'variantCoverage' | 'arcThreshold' | 'showFrequencies'
 >;
@@ -160,7 +160,7 @@ interface PortSpec {
 }
 
 /** Width of an arc: the square root of its weight relative to its type's heaviest arc. */
-function widthScale(arcs: LabArc[]): (type: string, weight: number) => number {
+export function widthScale(arcs: LabArc[]): (type: string, weight: number) => number {
   const max = new Map<string, number>();
   for (const a of arcs) max.set(a.type, Math.max(max.get(a.type) ?? 0, a.weight));
   return (type, weight) =>
@@ -1321,7 +1321,7 @@ function separateUnrelated(arcs: MetroArc[]): void {
 
 // --- shared runs of tracks ---------------------------------------------------------
 
-interface Poly {
+export interface Poly {
   id: string;
   /** Line width of the arc. */
   width: number;
@@ -1332,7 +1332,7 @@ interface Poly {
 
 const EPS = 0.01;
 
-function toPoly(id: string, width: number, pts: Pt[]): Poly {
+export function toPoly(id: string, width: number, pts: Pt[]): Poly {
   const at = [0];
   for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
   return { id, width, pts, at };
@@ -1383,7 +1383,7 @@ function sharedLength(polys: Poly[], from: number): number {
 }
 
 /** A stretch along an arc (lengths from its port) and its offset sideways. */
-interface Interval {
+export interface Interval {
   from: number;
   to: number;
   /** To the left of the direction of travel, in px. */
@@ -1402,7 +1402,7 @@ const GHOST = '\u0000end';
  * another. Records each line's offset per stretch in `rec`; returns the
  * offsets at `from`.
  */
-function arrange(polys: Poly[], from: number, rec: Map<string, Interval[]>): Map<string, number> {
+export function arrange(polys: Poly[], from: number, rec: Map<string, Interval[]>): Map<string, number> {
   if (polys.length === 1) return new Map([[polys[0].id, 0]]);
   const len = sharedLength(polys, from);
   // Straight, left and right as seen where they part (the shared stretch may turn corners).
@@ -1466,7 +1466,7 @@ function arrange(polys: Poly[], from: number, rec: Map<string, Interval[]>): Map
  * with mitred corners whose radii keep parallel lines concentric, and run on
  * vertically into the source's and the target's dot.
  */
-function offsetPath(points: Pt[], fromSource: Interval[], fromTarget: Interval[], from?: Pt, to?: Pt): { points: Pt[]; radii: number[] } {
+export function offsetPath(points: Pt[], fromSource: Interval[], fromTarget: Interval[], from?: Pt, to?: Pt): { points: Pt[]; radii: number[] } {
   const poly = toPoly('', 0, points);
   const total = poly.at[poly.at.length - 1];
   const cuts = new Set<number>(poly.at);
@@ -1545,7 +1545,7 @@ function dedupeRadii(points: Pt[], radii: number[]): number[] {
   return out;
 }
 
-function dedupe(points: Pt[]): Pt[] {
+export function dedupe(points: Pt[]): Pt[] {
   const out: Pt[] = [];
   for (const p of points) {
     const last = out[out.length - 1];

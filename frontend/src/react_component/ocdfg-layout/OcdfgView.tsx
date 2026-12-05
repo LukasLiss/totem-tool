@@ -385,7 +385,7 @@ export default function OcdfgView({
             : []),
           ...(chrome && pillRegion ? [pillRect(pillRegion)] : []),
         ];
-  const fitKey = `${options.mapStyle}|${options.direction}|${types.join(',')}`;
+  const fitKey = `${options.mapStyle}|${options.metroEngine}|${options.direction}|${types.join(',')}`;
 
   // The graph fades in the first time it appears for a log (fadeIn); kept
   // here, as the canvas goes while no type is shown and comes back after.

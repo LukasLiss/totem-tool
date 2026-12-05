@@ -7,11 +7,16 @@ import { RotateCcw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import ControlPanel from './ControlPanel';
 import { LAYOUT_PANEL_WIDTH, PRESETS, type Aspect } from './options';
-import type { LayoutMetrics, LayoutOptions, MapStyle } from './types';
+import type { LayoutMetrics, LayoutOptions, MapStyle, MetroEngine } from './types';
 
 const STYLES: Array<{ value: MapStyle; label: string; hint: string }> = [
   { value: 'lanes', label: 'Lanes', hint: 'Activities in lanes per object type, with the full set of layout options.' },
   { value: 'metro', label: 'Metro', hint: 'A metro map: one station per activity, one line per object type, every arc on a track of its own.' },
+];
+
+const ENGINES: Array<{ value: MetroEngine; label: string; hint: string }> = [
+  { value: 'grid', label: 'Rows & columns', hint: 'Built by rules: straight columns per type, loops on the left, forward detours on the right.' },
+  { value: 'elk', label: 'ELK (previous)', hint: 'The previous metro layout, placed by ELK.' },
 ];
 
 interface LayoutPanelProps {
@@ -75,6 +80,25 @@ export default function LayoutPanel({
           ))}
         </div>
         <p className="text-[10.5px] leading-snug text-slate-500">{STYLES.find((st) => st.value === options.mapStyle)?.hint}</p>
+        {metro && (
+          <>
+            <div className="mt-1 flex rounded-md border border-slate-300 p-0.5" role="radiogroup" aria-label="Metro layout">
+              {ENGINES.map((en) => (
+                <button
+                  key={en.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={options.metroEngine === en.value}
+                  className={`flex-1 rounded px-2 py-1 text-xs font-medium ${options.metroEngine === en.value ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                  onClick={() => onChange({ metroEngine: en.value })}
+                >
+                  {en.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[10.5px] leading-snug text-slate-500">{ENGINES.find((en) => en.value === options.metroEngine)?.hint}</p>
+          </>
+        )}
       </div>
       {metrics && !metro && (
         <div className="flex flex-wrap gap-x-3 border-b border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-500">

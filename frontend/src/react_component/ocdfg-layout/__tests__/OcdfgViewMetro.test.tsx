@@ -63,6 +63,13 @@ describe('OcdfgView metro style', () => {
     // Only the options the metro map follows.
     expect(utils.queryByLabelText('Arc routing')).toBeNull();
     expect(utils.getByLabelText('Arcs inside parallel blocks')).not.toBeNull();
+    // Both metro layouts: rows and columns (the default) and the previous one.
+    expect(utils.getByRole('radio', { name: 'Rows & columns' }).getAttribute('aria-checked')).toBe('true');
+    await act(async () => {
+      fireEvent.click(utils.getByRole('radio', { name: 'ELK (previous)' }));
+    });
+    await waitFor(() => expect(utils.getByRole('radio', { name: 'ELK (previous)' }).getAttribute('aria-checked')).toBe('true'));
+    expect(utils.container.querySelector('[data-testid="ocdfg-metro"]')).not.toBeNull();
     fireEvent.click(utils.getByRole('radio', { name: 'Lanes' }));
     await waitFor(() => expect(utils.container.querySelector('svg[aria-label="OC-DFG layout"]')).not.toBeNull());
     expect(utils.container.querySelector('[data-testid="ocdfg-metro"]')).toBeNull();

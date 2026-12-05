@@ -304,6 +304,7 @@ export const ASPECT_BY_KEY: Partial<Record<keyof LayoutOptions, Aspect>> = Objec
 
 export const DEFAULT_OPTIONS: LayoutOptions = {
   mapStyle: 'lanes',
+  metroEngine: 'grid',
   direction: 'TB',
   flowMethod: 'blocks',
   blockDetection: 'light',
@@ -455,6 +456,7 @@ export function withDefaults(partial: Partial<LayoutOptions> | null | undefined)
     }
   }
   if (merged.mapStyle !== 'lanes' && merged.mapStyle !== 'metro') merged.mapStyle = DEFAULT_OPTIONS.mapStyle;
+  if (merged.metroEngine !== 'grid' && merged.metroEngine !== 'elk') merged.metroEngine = DEFAULT_OPTIONS.metroEngine;
   if (!Array.isArray(merged.hiddenTypes)) merged.hiddenTypes = [];
   if (!Array.isArray(merged.manualLaneOrder)) merged.manualLaneOrder = [];
   return merged;
