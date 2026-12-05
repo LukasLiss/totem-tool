@@ -10,7 +10,7 @@ import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { HoverTooltip, type TooltipRow } from '../../MetricTooltip';
 import { bestFit, type FitRect } from '../fitMargins';
 import type { LabCanvasHandle } from '../LabCanvas';
-import type { MetroDfgLayout } from './metroDfgLayout';
+import type { MetroArc, MetroDfgLayout } from './metroDfgLayout';
 import { MetroDfgDefs, MetroDfgSvg, type MetroHover } from './MetroDfgSvg';
 import { METRO_FONT } from './useMetroDfgLayout';
 
@@ -205,7 +205,12 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
       return s.kind === 'activity' ? s.label : `${s.types[0]} ${s.kind}`;
     };
   }, [layout.stations]);
-  const tooltip = useMemo(() => (hover ? describe(hover, labelOf) : null), [hover, labelOf]);
+  // Interleaving arcs a→b and b→a overlap, so either one's tooltip shows both.
+  const reverseOf = useMemo(() => {
+    const byEnds = new Map(layout.arcs.filter((a) => a.cls === 'interleave').map((a) => [`${a.type}|${a.source}|${a.target}`, a]));
+    return (a: MetroArc) => byEnds.get(`${a.type}|${a.target}|${a.source}`);
+  }, [layout.arcs]);
+  const tooltip = useMemo(() => (hover ? describe(hover, labelOf, reverseOf) : null), [hover, labelOf, reverseOf]);
 
   return (
     <div ref={wrapRef} className="relative h-full w-full overflow-hidden">
@@ -242,9 +247,27 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
 
 export default MetroDfgCanvas;
 
-function describe(hover: MetroHover, labelOf: (id: string) => string): { title: string; rows: TooltipRow[] } {
+function describe(
+  hover: MetroHover,
+  labelOf: (id: string) => string,
+  reverseOf: (a: MetroArc) => MetroArc | undefined,
+): { title: string; rows: TooltipRow[] } {
   if (hover.kind === 'arc') {
     const a = hover.arc;
+    const back = a.cls === 'interleave' ? reverseOf(a) : undefined;
+    if (back) {
+      // Both directions, the one pointed at first.
+      const line = (x: MetroArc) => `${x.weight.toLocaleString()}${x.avgLeadTime != null ? ` · ${formatDuration(x.avgLeadTime)}` : ''}`;
+      return {
+        title: `${labelOf(a.source)} ⇄ ${labelOf(a.target)}`,
+        rows: [
+          { label: 'Object type', value: a.type },
+          { label: `${labelOf(a.source)} → ${labelOf(a.target)}`, value: line(a) },
+          { label: `${labelOf(back.source)} → ${labelOf(back.target)}`, value: line(back) },
+          { label: 'Between', value: 'parallel branches' },
+        ],
+      };
+    }
     const rows: TooltipRow[] = [
       { label: 'Object type', value: a.type },
       { label: 'Frequency', value: a.weight.toLocaleString() },
