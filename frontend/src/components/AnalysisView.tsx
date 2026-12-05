@@ -39,6 +39,14 @@ const CANVAS_HEIGHT_CLASS = "h-[min(700px,70svh)]";
 // card's bottom edge (clipped at its rounded corners), so the control pill
 // sits at the bottom of the card, not above an empty strip that cut its shadow.
 
+/**
+ * Views whose card fills the page from md up, 10 px from its edges like a
+ * dashboard widget (GridStack's default margin); ProcessOverview makes the
+ * scroll area a flex column for them, so the heights pass down without
+ * percentages.
+ */
+const FILLS_PAGE = new Set<string>(["ocdfg"]);
+
 export function AnalysisView() {
   const { viewMode } = useContext(DashboardContext);
   const { selectedFile } = useContext(SelectedFileContext);
@@ -82,9 +90,11 @@ export function AnalysisView() {
         );
 
       case "ocdfg":
+        // From md up it fills the page, inset like a dashboard widget (see
+        // FILLS_PAGE); on a phone it keeps the capped canvas height.
         return (
-          <div className="w-full min-w-0 max-w-7xl">
-            <Card className="gap-0 overflow-hidden pb-0">
+          <div className="w-full min-w-0 md:flex md:flex-col">
+            <Card className="gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -94,7 +104,7 @@ export function AnalysisView() {
                 </div>
                 <CardDescription>Directly-Follows Graph visualization</CardDescription>
               </CardHeader>
-              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0`}>
+              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <NewOCDFGVariantsVisualizer
                   height="100%"
                   fileId={selectedFile?.id}
@@ -270,13 +280,17 @@ export function AnalysisView() {
     }
   };
 
+  const fillsPage = FILLS_PAGE.has(viewMode.component);
   return (
-    <div className="flex flex-col md:min-h-full">
+    <div className={fillsPage ? "flex flex-col md:min-h-0 md:flex-1" : "flex flex-col md:min-h-full"}>
       {/* Keyed by component: the cases share a tree shape, so without this
           React reuses the ReactFlowProvider across a switch and the incoming
           view briefly renders the outgoing view's nodes — which is where the
           "Edge type occnArc not found" warnings came from. */}
-      <div key={viewMode.component} className="flex-1 flex justify-center p-4 pt-4">
+      <div
+        key={viewMode.component}
+        className={fillsPage ? "flex-1 flex justify-center p-4 md:min-h-0 md:p-2.5" : "flex-1 flex justify-center p-4 pt-4"}
+      >
         {/* Analysis is for working with the graphs: their control pills start open. */}
         <PillStartCollapsedContext.Provider value={false}>
           {renderComponent()}

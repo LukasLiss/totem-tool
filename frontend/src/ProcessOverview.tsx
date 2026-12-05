@@ -111,7 +111,10 @@ export function ProcessOverview() {
             className={
               viewMode.type === 'dashboard'
                 ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
-                : 'min-h-0 flex-1 overflow-auto'
+                : viewMode.type === 'analysis' && viewMode.component === 'ocdfg'
+                  ? // The OC-DFG fills the page like a dashboard widget (AnalysisView).
+                    'flex min-h-0 flex-1 flex-col overflow-auto'
+                  : 'min-h-0 flex-1 overflow-auto'
             }
           >
             {renderContent()}
