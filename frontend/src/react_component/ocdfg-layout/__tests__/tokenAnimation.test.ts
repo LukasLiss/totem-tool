@@ -6,6 +6,7 @@ import {
   MIN_STEP_SECONDS,
   arcKey,
   arcPaths,
+  metroArcPaths,
   decodeFlows,
   pointOnPath,
   tokensAt,
@@ -13,6 +14,7 @@ import {
   type TokenPath,
 } from '../tokenAnimation';
 import type { LayoutResult } from '../types';
+import type { MetroArc, MetroDfgLayout } from '../metro/metroDfgLayout';
 
 /** o0, o1: orders; o2: item. Steps sorted by start. */
 const payload: FlowsPayload = {
@@ -152,5 +154,34 @@ describe('arcPaths', () => {
       expect(paths.has(arcKey('place', 'pack', 'order'))).toBe(true);
       expect(paths.has(arcKey('pick', 'pick', 'item'))).toBe(true);
     }
+  });
+});
+
+describe('metroArcPaths', () => {
+  const arc = (over: Partial<MetroArc>) =>
+    ({ id: 'a', source: 's', target: 't', type: 'order', weight: 1, cls: 'forward', detour: false, width: 3, points: [], curve: false, path: null, ...over }) as MetroArc;
+  const layout = (arcs: MetroArc[]) => ({ arcs }) as MetroDfgLayout;
+
+  it('runs along the line as drawn (beside its bundle), or its track without one', () => {
+    const drawn = [{ x: 0, y: 2 }, { x: 0, y: 50 }, { x: 40, y: 50 }];
+    const paths = metroArcPaths(
+      layout([
+        arc({ id: 'drawn', points: [{ x: 0, y: 0 }, { x: 0, y: 50 }], path: { points: drawn, radii: [0, 0, 0] } }),
+        arc({ id: 'track', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] }),
+        arc({ id: 'none', points: [{ x: 0, y: 0 }] }),
+      ]),
+    );
+    expect(paths.get('drawn')!.points).toEqual(drawn);
+    expect(paths.get('drawn')!.cumulative.at(-1)).toBe(88);
+    expect(paths.get('track')!.points).toHaveLength(2);
+    expect(paths.has('none')).toBe(false);
+  });
+
+  it('follows an interleaving curve from its source to its target', () => {
+    const points = [{ x: 0, y: 0 }, { x: 10, y: 20 }, { x: 30, y: 20 }, { x: 40, y: 0 }];
+    const path = metroArcPaths(layout([arc({ id: 'c', curve: true, cls: 'interleave', points })])).get('c')!;
+    expect(path.points[0]).toEqual({ x: 0, y: 0 });
+    expect(path.points.at(-1)).toEqual({ x: 40, y: 0 });
+    expect(path.points.length).toBeGreaterThan(4);
   });
 });

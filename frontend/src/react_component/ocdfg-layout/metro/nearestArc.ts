@@ -58,7 +58,8 @@ function segmentDistance(p: Pt, a: Pt, b: Pt): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-function sampleCubic([p0, p1, p2, p3]: Pt[]): Pt[] {
+/** The cubic curve through its four points, as a polyline. */
+export function sampleCubic([p0, p1, p2, p3]: Pt[]): Pt[] {
   const out: Pt[] = [];
   for (let i = 0; i <= CURVE_STEPS; i++) {
     const t = i / CURVE_STEPS;

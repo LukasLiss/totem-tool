@@ -12,6 +12,7 @@ import { bestFit, type FitRect } from './fitMargins';
 import { createViewGlide } from '@/components/canvas/viewGlide';
 import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
+import { DIMMED_ARC_OPACITY } from './tokenAnimation';
 import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
 export interface LabCanvasHandle {
@@ -79,8 +80,6 @@ function zoomedView(v: ViewBox, factor: number, cx?: number, cy?: number): ViewB
 }
 /** Pointer movement (px) from which pressing and moving counts as panning. */
 const DRAG_THRESHOLD = 3;
-/** Opacity of the arcs while the token animation runs (`dimArcs`). */
-const DIMMED_ARC_OPACITY = 0.3;
 const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 
 const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas(

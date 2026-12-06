@@ -3,7 +3,8 @@
  * colours, each arc fanning into its type's dot at the stations, label cards
  * with the frequency and the self loops, start and end terminals.
  */
-import { memo, useMemo } from 'react';
+import { memo, useMemo, type Ref } from 'react';
+import { DIMMED_ARC_OPACITY } from '../tokenAnimation';
 import { bundleChevrons } from './chevrons';
 import { curveHead } from './curveHead';
 import type { MetroFocus } from './hoverFocus';
@@ -22,6 +23,10 @@ interface Props {
   focus?: MetroFocus | null;
   showFrequencies?: boolean;
   onHover?: (hover: MetroHover | null) => void;
+  /** The token animation's layer (AnimationPanel draws into it): above the lines, below the stations, so tokens run into them. */
+  tokenLayerRef?: Ref<SVGGElement>;
+  /** Fade the lines while the tokens run, so they stand out. */
+  dimArcs?: boolean;
 }
 
 const FALLBACK = '#64748b';
@@ -36,7 +41,7 @@ const INTERLEAVE_OPACITY = 0.4;
 /** Below this width a chevron is drawn in the line's colour around it, above it white inside. */
 const THIN = 5;
 
-function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true, onHover }: Props) {
+function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true, onHover, tokenLayerRef, dimArcs = false }: Props) {
   const color = (t: string) => colors[t] ?? FALLBACK;
   const arcFade = (id: string) => (focus && !focus.arcs.has(id) ? FADED : 1);
   const stationFade = (id: string) => (focus && !focus.stations.has(id) ? FADED : 1);
@@ -94,6 +99,7 @@ function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true
 
   return (
     <g className="metro-dfg">
+      <g opacity={dimArcs ? DIMMED_ARC_OPACITY : undefined}>
       {/* Interleaving arcs: faint, dotted, behind every other line. Faded as one layer, so overlapping arcs don't darken. */}
       <g fill="none" strokeLinecap="round" strokeLinejoin="round" opacity={INTERLEAVE_OPACITY} data-testid="metro-interleaving">
         {layout.arcs.map((arc) => (arc.cls === 'interleave' && arc.curve ? renderArc(arc, true) : null))}
@@ -124,6 +130,9 @@ function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true
           );
         })}
       </g>
+      </g>
+
+      {tokenLayerRef && <g ref={tokenLayerRef} pointerEvents="none" data-testid="ocdfg-token-layer" />}
 
       {/* Stations */}
       {layout.stations.map((st) => {

@@ -3,7 +3,7 @@
  * LabCanvas's: the fit mode clear of the canvas controls, gliding zoom and
  * fit buttons, the shared gestures and the fade-in.
  */
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
 import type { CanvasLock } from '@/components/canvas/useCanvasLock';
 import { createViewGlide } from '@/components/canvas/viewGlide';
@@ -37,6 +37,9 @@ interface Props {
   hoverFocus?: boolean;
   fadeHidden?: boolean;
   onSized?: () => void;
+  /** The token animation's layer and whether the lines fade for it (MetroDfgSvg). */
+  tokenLayerRef?: Ref<SVGGElement>;
+  dimArcs?: boolean;
 }
 
 const PAD = 36;
@@ -66,6 +69,8 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
     hoverFocus = true,
     fadeHidden,
     onSized,
+    tokenLayerRef,
+    dimArcs = false,
   },
   ref,
 ) {
@@ -290,7 +295,15 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
             lines and stations the arrow, whose tip points exactly (the hand's middle
             can't tell two neighbouring lines apart). While dragging, the closed hand. */}
         <g style={{ cursor: grabbing ? 'inherit' : 'default' }}>
-          <MetroDfgSvg layout={layout} colors={colors} focus={focus} showFrequencies={showFrequencies} onHover={onHover} />
+          <MetroDfgSvg
+            layout={layout}
+            colors={colors}
+            focus={focus}
+            showFrequencies={showFrequencies}
+            onHover={onHover}
+            tokenLayerRef={tokenLayerRef}
+            dimArcs={dimArcs}
+          />
         </g>
       </svg>
       {hover && tooltip && !grabbing && <HoverTooltip x={hover.x} y={hover.y} title={tooltip.title} rows={tooltip.rows} />}

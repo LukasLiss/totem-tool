@@ -9,6 +9,8 @@
  * end arcs have no time of their own and carry no tokens.
  */
 import type { LayoutResult, Pt } from './types';
+import type { MetroDfgLayout } from './metro/metroDfgLayout';
+import { sampleCubic } from './metro/nearestArc';
 
 /** Column-oriented payload of `/api/new-ocdfg/flows/`. */
 export interface FlowsPayload {
@@ -173,6 +175,24 @@ export function arcPaths(result: LayoutResult): Map<string, TokenPath> {
   }
   return paths;
 }
+
+/**
+ * The metro map's arcs as token paths, by arc id: each line as drawn, from
+ * its source's dot to its target's (beside the lines it runs with), an
+ * interleaving arc along its curve. Self loops have no line on the map (only
+ * a count on the card), so their steps don't move.
+ */
+export function metroArcPaths(layout: MetroDfgLayout): Map<string, TokenPath> {
+  const paths = new Map<string, TokenPath>();
+  for (const a of layout.arcs) {
+    if (a.points.length < 2) continue;
+    paths.set(a.id, toPath(a.curve && a.points.length === 4 ? sampleCubic(a.points) : (a.path?.points ?? a.points)));
+  }
+  return paths;
+}
+
+/** Opacity of the arcs while the token animation runs, so the tokens stand out. */
+export const DIMMED_ARC_OPACITY = 0.3;
 
 export interface TokenDot {
   x: number;

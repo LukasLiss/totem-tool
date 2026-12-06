@@ -17,8 +17,7 @@ import {
   computeObjectSeries,
   type ActivityMetric,
 } from './animationCharts';
-import { arcPaths, tokensAt, type TokenPath } from './tokenAnimation';
-import type { LayoutResult } from './types';
+import { tokensAt, type TokenPath } from './tokenAnimation';
 import type { FlowsState } from './useOcdfgFlows';
 
 const DOT_RADIUS = 4;
@@ -39,7 +38,8 @@ export interface AnimationPanelProps {
   state: FlowsState;
   /** The canvas' token layer (inside its SVG, in layout coordinates). */
   layer: RefObject<SVGGElement | null>;
-  result: LayoutResult | null;
+  /** The drawn arcs' paths by arc id (arcPaths, metroArcPaths); steps on other arcs don't move. */
+  paths: Map<string, TokenPath> | null;
   colors: Record<string, string>;
   /** Variants view: the legend's number of variants per type; objects of later variants are not animated. */
   variantLimit?: Record<string, number>;
@@ -61,7 +61,7 @@ export default function AnimationPanel({
   onStop,
   state,
   layer,
-  result,
+  paths,
   colors,
   variantLimit,
 }: AnimationPanelProps) {
@@ -69,10 +69,9 @@ export default function AnimationPanel({
 
   // Only what is drawn moves and counts: arcs the layout draws, objects of shown variants.
   const pathByArc = useMemo((): Array<TokenPath | null> => {
-    if (!tokens || !result) return [];
-    const paths = arcPaths(result);
+    if (!tokens || !paths) return [];
     return tokens.arcKeys.map((k) => paths.get(k) ?? null);
-  }, [tokens, result]);
+  }, [tokens, paths]);
 
   const showObject = useMemo(() => {
     if (!tokens?.objectRank || !variantLimit) return undefined;

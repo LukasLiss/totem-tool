@@ -34,6 +34,7 @@ import type { LabGraph, LayoutOptions, LayoutResult } from './types';
 import { useLayoutExtras } from './useLayoutExtras';
 import { useLayoutOptions, type SaveLayout } from './useLayoutOptions';
 import AnimationPanel from './AnimationPanel';
+import { arcPaths, metroArcPaths } from './tokenAnimation';
 import { useOcdfgFlows } from './useOcdfgFlows';
 import MetroDfgCanvas from './metro/MetroDfgCanvas';
 import { useMetroDfgLayout } from './metro/useMetroDfgLayout';
@@ -246,8 +247,9 @@ export default function OcdfgView({
   const legendRoomBelow = roomBelowForPill(pillRegion, true, { reach: LEGEND_PANEL_REACH });
 
   // --- token animation: objects replaying the log on their arcs ---------------
-  // Its steps are only loaded while it is switched on. Not (yet) on the metro map.
-  const canAnimateTokens = chrome && fileId != null && !metro;
+  // Its steps are only loaded while it is switched on. On the lanes and on
+  // the metro map alike: the tokens run along the arcs as drawn.
+  const canAnimateTokens = chrome && fileId != null;
   const [tokensOn, setTokensOn] = useState(false);
   const tokenLayer = useRef<SVGGElement | null>(null);
   const flows = useOcdfgFlows({
@@ -257,6 +259,12 @@ export default function OcdfgView({
     localFilterParams,
     variantRanks: sliderMode === 'variants',
   });
+  const tokensShown = tokensOn && canAnimateTokens;
+  const tokenPaths = useMemo(
+    () => (!tokensShown ? null : metroLayout ? metroArcPaths(metroLayout) : result ? arcPaths(result) : null),
+    [tokensShown, metroLayout, result],
+  );
+  const dimForTokens = tokensShown && flows.status === 'ready' && flows.tokens.count > 0;
   const [hoverType, setHoverType] = useState<string | null>(null);
 
   // --- per-type filter, folded into the object type panel ----------------------
@@ -429,6 +437,8 @@ export default function OcdfgView({
           onSized={revealGraph}
           highlightType={hoverType}
           hoverFocus={deferredOptions.metroHoverFocus}
+          tokenLayerRef={tokensShown ? tokenLayer : undefined}
+          dimArcs={dimForTokens}
         />
       )}
       {!metro && result && result.nodes.length > 0 && (
@@ -439,8 +449,8 @@ export default function OcdfgView({
           colors={colors}
           panZoom={!detail && lock.open}
           lockGestures={detail ? undefined : lock.gestures}
-          tokenLayerRef={tokensOn && canAnimateTokens ? tokenLayer : undefined}
-          dimArcs={tokensOn && canAnimateTokens && flows.status === 'ready' && flows.tokens.count > 0}
+          tokenLayerRef={tokensShown ? tokenLayer : undefined}
+          dimArcs={dimForTokens}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
           maxFitScale={detail ? 1 : 1.4}
@@ -657,7 +667,7 @@ export default function OcdfgView({
           }}
           state={flows}
           layer={tokenLayer}
-          result={result}
+          paths={tokenPaths}
           colors={colors}
           variantLimit={sliderMode === 'variants' ? sliderValue : undefined}
         />
