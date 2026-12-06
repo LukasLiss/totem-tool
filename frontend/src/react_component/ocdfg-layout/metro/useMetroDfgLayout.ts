@@ -1,14 +1,13 @@
 /**
- * Runs the metro layout for the OC-DFG view: the rows-and-columns layout
- * (metroGridLayout), or the previous one (metroDfgLayout) with ELK in its
- * worker; text measured with the canvas's font, a running layout aborted when
- * the graph or an option it depends on changes. The last layout stays shown
- * while the next one is computed.
+ * Runs the metro layout for the OC-DFG view (the rows-and-columns layout,
+ * metroGridLayout), text measured with the canvas's font. It runs after the
+ * render, a layout no longer wanted (the graph or an option it depends on
+ * changed) is dropped; the last layout stays shown while the next one is
+ * computed.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { elkLayout, isLayoutAbort } from '@/utils/elk';
 import type { LabGraph, LayoutExtras, LayoutOptions } from '../types';
-import { estimateText, layoutMetroDfg, type MeasureText, type MetroDfgLayout } from './metroDfgLayout';
+import { estimateText, type MeasureText, type MetroDfgLayout } from './metroDfgLayout';
 import { layoutMetroGrid } from './metroGridLayout';
 
 export const METRO_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -37,7 +36,7 @@ export type MetroLayoutState =
 /** `graph` null: nothing to lay out (another style, or a held graph). */
 export function useMetroDfgLayout(graph: LabGraph | null, options: LayoutOptions, extras: LayoutExtras): MetroLayoutState {
   // Only the options the metro layout reads start a new layout.
-  const { metroEngine, blockDetection, blockNoise, flowMethod, parallelArcs, hiddenTypes, variantCoverage, arcThreshold, showFrequencies, metroWidthScope } =
+  const { blockDetection, blockNoise, flowMethod, parallelArcs, hiddenTypes, variantCoverage, arcThreshold, showFrequencies, metroWidthScope } =
     options;
   const opts = useMemo(
     () => ({ blockDetection, blockNoise, flowMethod, parallelArcs, hiddenTypes, variantCoverage, arcThreshold, showFrequencies, metroWidthScope }),
@@ -54,21 +53,18 @@ export function useMetroDfgLayout(graph: LabGraph | null, options: LayoutOptions
     }
     const controller = new AbortController();
     setState((prev) => ({ status: 'loading', layout: prev.layout }));
-    const run =
-      metroEngine === 'grid'
-        ? Promise.resolve().then(() => layoutMetroGrid(graph, opts, extras, measureMetroText))
-        : layoutMetroDfg(graph, opts, elkLayout, extras, measureMetroText, controller.signal);
-    run
+    Promise.resolve()
+      .then(() => layoutMetroGrid(graph, opts, extras, measureMetroText))
       .then((layout) => {
         if (!controller.signal.aborted) setState({ status: 'ready', layout });
       })
       .catch((err) => {
-        if (controller.signal.aborted || isLayoutAbort(err)) return;
+        if (controller.signal.aborted) return;
         console.error('OC-DFG metro layout failed', err);
         setState({ status: 'error', layout: null, message: err instanceof Error ? err.message : String(err) });
       });
     return () => controller.abort();
-  }, [graph, opts, extras, metroEngine]);
+  }, [graph, opts, extras]);
 
   return state;
 }

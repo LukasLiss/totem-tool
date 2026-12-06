@@ -98,14 +98,10 @@ export type ParallelArcs = 'normal' | 'dimmed' | 'hidden';
 export type ArcLabels = 'none' | 'frequency';
 /** How the OC-DFG is drawn: the lanes layout of this lab, or the metro map (metro/). */
 export type MapStyle = 'lanes' | 'metro';
-/** How the metro map is laid out: rows and columns (metroGridLayout) or ELK (metroDfgLayout). */
-export type MetroEngine = 'grid' | 'elk';
 
 export interface LayoutOptions {
   /** Lanes layout (all options below) or metro map (uses the structure and data options). */
   mapStyle: MapStyle;
-  /** Metro map only: which layout builds it. */
-  metroEngine: MetroEngine;
   // Structure
   direction: Direction;
   flowMethod: FlowMethod;

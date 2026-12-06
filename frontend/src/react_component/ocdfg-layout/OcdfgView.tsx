@@ -191,7 +191,7 @@ export default function OcdfgView({
   const arcCount = visibleGraph?.arcs.length ?? 0;
   const [approvedGraph, setApprovedGraph] = useState<LabGraph | null>(null);
   const held = arcCount > MAX_AUTO_LAYOUT_ARCS && approvedGraph !== graph;
-  // The map style: the lanes layout (computeLayout) or the metro map (async, ELK).
+  // The map style: the lanes layout (computeLayout) or the metro map (rows and columns, metroGridLayout).
   const metro = deferredOptions.mapStyle === 'metro';
   const layout = useMemo((): { result: LayoutResult | null; error?: string } => {
     if (!visibleGraph || held || metro) return { result: null };
@@ -412,7 +412,7 @@ export default function OcdfgView({
             : []),
           ...(chrome && pillRegion ? [pillRect(pillRegion)] : []),
         ];
-  const fitKey = `${options.mapStyle}|${options.metroEngine}|${options.direction}|${types.join(',')}`;
+  const fitKey = `${options.mapStyle}|${options.direction}|${types.join(',')}`;
 
   // The graph fades in the first time it appears for a log (fadeIn); kept
   // here, as the canvas goes while no type is shown and comes back after.

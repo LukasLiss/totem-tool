@@ -67,6 +67,10 @@ describe('stored layout preferences', () => {
     expect(parseStoredLayout({ version: 1, options: { arcDurationShade: true } })).toEqual({ arcDurationShade: true });
     expect(parseStoredLayout({ version: 1, options: { arcDurationShade: 'yes' } })).toBeNull();
   });
+
+  it('skips the retired metro layout choice, keeping the rest of the entry', () => {
+    expect(parseStoredLayout({ version: 1, options: { mapStyle: 'metro', metroEngine: 'elk' } })).toEqual({ mapStyle: 'metro' });
+  });
 });
 
 describe('withStoredOptions (settings popup)', () => {

@@ -22,6 +22,12 @@ export interface StoredLayout {
 const DATA_OPTIONS = new Set<keyof LayoutOptions>(['hiddenTypes', 'variantCoverage', 'arcThreshold']);
 
 const STORABLE = (Object.keys(DEFAULT_OPTIONS) as Array<keyof LayoutOptions>).filter((k) => !DATA_OPTIONS.has(k));
+/**
+ * Options that no longer exist, skipped when reading a stored entry (instead
+ * of dropping the whole entry): `metroEngine` chose between the metro map's
+ * rows-and-columns layout and a previous one placed by ELK, since removed.
+ */
+const RETIRED = new Set(['metroEngine']);
 
 const MAX_LANES = 500;
 const MAX_NAME = 500;
@@ -40,7 +46,6 @@ function validValue(key: keyof LayoutOptions, value: unknown): boolean {
   if ((BOOLEAN_OPTIONS as ReadonlyArray<string>).includes(key)) return typeof value === 'boolean';
   if (key === 'arcLabels') return value === 'none' || value === 'frequency';
   if (key === 'mapStyle') return value === 'lanes' || value === 'metro';
-  if (key === 'metroEngine') return value === 'grid' || value === 'elk';
   if (key === 'manualLaneOrder') {
     return (
       Array.isArray(value) &&
@@ -59,6 +64,7 @@ export function parseStoredLayout(raw: unknown): Partial<LayoutOptions> | null {
   if (raw.version !== LAYOUT_PREFERENCES_VERSION || !isPlainObject(raw.options)) return null;
   const options: Partial<LayoutOptions> = {};
   for (const [key, value] of Object.entries(raw.options)) {
+    if (RETIRED.has(key)) continue;
     if (!(STORABLE as string[]).includes(key)) return null;
     if (!validValue(key as keyof LayoutOptions, value)) return null;
     (options as Record<string, unknown>)[key] = Array.isArray(value) ? [...value] : value;

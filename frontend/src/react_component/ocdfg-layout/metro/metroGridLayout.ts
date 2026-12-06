@@ -1,8 +1,9 @@
 /**
- * Metro map layout of an object-centric DFG on rows and columns: the second
- * engine next to metroDfgLayout.ts (ELK). Same graph, same arc classes, same
- * output and drawing (MetroDfgSvg); only the construction differs. Every rule
- * is part of the construction, nothing is repaired afterwards:
+ * Metro map layout of an object-centric DFG on rows and columns. The graph is
+ * the same as in the lanes layout (same data filter, same arc classes from
+ * arcClasses.ts); the output is the metro map of metroDfgLayout.ts, drawn by
+ * MetroDfgSvg. Every rule is part of the construction, nothing is repaired
+ * afterwards:
  *
  *  1. Rows. Every activity stands in a row: one below the lowest activity it
  *     follows (forward arcs only, so loops don't count). A type's start stands
@@ -32,7 +33,7 @@
  *     as tall as its slots need.
  *
  * Interleaving arcs are not part of the layout; they are laid over it (as
- * curves, like the other engine) or routed like any arc ('normal').
+ * curves) or routed like any arc ('normal').
  */
 import { classifyArcs, globalFlowOrder } from '../arcClasses';
 import { filterGraph } from '../graph';
@@ -120,7 +121,7 @@ export function layoutMetroGrid(
   const idx = (id: string) => index.get(id) ?? 0;
   const interleave = (a: LabArc) => typedClass.get(a.id) === 'interleave';
 
-  // --- arc classes for the drawing (as in the ELK engine) -------------------------
+  // --- arc classes for the drawing ---------------------------------------------------
   const selfByNode = new Map<string, LabArc[]>();
   const hiddenArcs: string[] = [];
   const curved: LabArc[] = [];
