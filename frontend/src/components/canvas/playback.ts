@@ -68,14 +68,65 @@ export const fmtPlaybackTime = (time: number) =>
     time * 1000,
   ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 
+/** The date of the compact panel's readout: "4 Mar 2024". */
+export const fmtPlaybackDate = (time: number) =>
+  new Date(time * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** The line below it: the clock, and on logs of two days and more the day: "14:30 · day 12 of 92". */
+export function fmtPlaybackClock(time: number, timeline: { start: number; end: number }): string {
+  const clock = new Date(time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const days = Math.ceil((timeline.end - timeline.start) / 86400);
+  if (!(days >= 2)) return clock;
+  const day = Math.min(days, Math.floor((time - timeline.start) / 86400) + 1);
+  return `${clock} · day ${Math.max(1, day)} of ${days}`;
+}
+
+// --- timeline keys ----------------------------------------------------------------
+
+/**
+ * The keys of the timelines (the card's time slider, the chart), as on a
+ * slider: arrows 1 %, page keys 10 %, Home/End. The moment a key goes to,
+ * or null for other keys.
+ */
+export function timelineKeyTarget(key: string, time: number, timeline: { start: number; end: number }): number | null {
+  const { start, end } = timeline;
+  const step = ({ ArrowRight: 0.01, ArrowUp: 0.01, ArrowLeft: -0.01, ArrowDown: -0.01, PageUp: 0.1, PageDown: -0.1 } as Record<string, number>)[key];
+  let next: number | null = null;
+  if (step != null) next = time + step * Math.max(end - start, 1e-9);
+  else if (key === 'Home') next = start;
+  else if (key === 'End') next = end;
+  return next == null ? null : Math.min(end, Math.max(start, next));
+}
+
+// --- activity strip ---------------------------------------------------------------
+
+/** Bars of the activity strip behind the compact panel's time slider. */
+export const STRIP_BINS = 60;
+
+/**
+ * The activity strip: how much goes on over the log, `bins` values from 0 to
+ * 1 (the busiest bin), taken from a metric's curves (all lines summed, each at
+ * the bin's middle). Empty without a timeline or curves.
+ */
+export function activityStrip(series: ActivitySeries, timeline: { start: number; end: number }, bins = STRIP_BINS): number[] {
+  const span = timeline.end - timeline.start;
+  if (!(span > 0) || series.lines.length === 0) return [];
+  const sums = Array.from({ length: bins }, (_, i) => {
+    const values = series.valueAt(timeline.start + ((i + 0.5) / bins) * span);
+    return Object.values(values).reduce((acc, v) => acc + (Number.isFinite(v) ? Math.abs(v) : 0), 0);
+  });
+  const max = Math.max(0, ...sums);
+  return max > 0 ? sums.map((v) => v / max) : sums.map(() => 0);
+}
+
 // --- panel size -------------------------------------------------------------------
 
 export type PlaybackPanelSize = { width: number; chartHeight: number };
 /**
- * The narrowest the panel gets: wide enough for the bottom row (play, loop,
- * stop, "Speed", its slider and the longest value, "100M×") on one line.
+ * The narrowest the panel gets: wide enough for its top row (play, the date
+ * and time, the speed with its longest value, "100M×", and the chevron).
  */
-export const PLAYBACK_PANEL_MIN: PlaybackPanelSize = { width: 260, chartHeight: 56 };
+export const PLAYBACK_PANEL_MIN: PlaybackPanelSize = { width: 300, chartHeight: 56 };
 export const PLAYBACK_PANEL_MAX: PlaybackPanelSize = { width: 720, chartHeight: 420 };
 
 export const clampPlaybackPanelSize = (size: PlaybackPanelSize): PlaybackPanelSize => ({

@@ -8,7 +8,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ActivityChart } from '@/components/canvas/ActivityChart';
 import { PlaybackPanel, type PlaybackStatus } from '@/components/canvas/PlaybackPanel';
-import { defaultSpeed, fmtPlaybackTime } from '@/components/canvas/playback';
+import { activityStrip, defaultSpeed, fmtPlaybackTime } from '@/components/canvas/playback';
 import type { PillRegion } from '@/components/canvas/pillSpots';
 import {
   ACTIVITY_METRICS,
@@ -47,6 +47,8 @@ export interface AnimationPanelProps {
   pillRegion?: PillRegion | null;
   /** The object type highlighted in the legend (hover): the other types' tokens fade. */
   highlightType?: string | null;
+  /** Where the panel goes instead of the canvas' top right (PlaybackPanel's `host`). */
+  host?: HTMLElement | null;
 }
 
 export default function AnimationPanel({
@@ -54,6 +56,7 @@ export default function AnimationPanel({
   onClose,
   pillRegion = null,
   highlightType = null,
+  host = null,
   active,
   onStop,
   state,
@@ -123,7 +126,7 @@ export default function AnimationPanel({
   // --- playback ---------------------------------------------------------------
   const [time, setTime] = useState(0);
   const [speed, setSpeed] = useState(100);
-  const [loop, setLoop] = useState(false);
+  const [loop, setLoop] = useState(true);
   const [playing, setPlaying] = useState(false);
   const timeRef = useRef(0);
   const speedRef = useRef(speed);
@@ -131,7 +134,7 @@ export default function AnimationPanel({
   const loopRef = useRef(loop);
   loopRef.current = loop;
   const frame = useRef<number | null>(null);
-  /** Moves the chart's playhead without a render (set by ActivityChart). */
+  /** Moves the slider and the chart's playhead without a render (set by the PlaybackPanel). */
   const playheadMover = useRef<((time: number) => void) | null>(null);
   const lastWall = useRef<number | null>(null);
   const frameCount = useRef(0);
@@ -215,6 +218,12 @@ export default function AnimationPanel({
     [tokens, shown, shownNow, colors],
   );
 
+  // The faint strip behind the time slider: the objects between events over the log.
+  const strip = useMemo(
+    () => (tokens ? activityStrip(seriesFor(ACTIVITY_METRICS[0].value), tokens.timeline) : undefined),
+    [tokens, seriesFor],
+  );
+
   let status: PlaybackStatus;
   if (!active || state.status === 'idle' || state.status === 'loading') {
     // Opening the panel starts the animation; until its steps are there.
@@ -232,7 +241,12 @@ export default function AnimationPanel({
       open={open}
       onClose={onClose}
       status={status}
-      renderChart={(height) =>
+      timeline={tokens?.timeline ?? null}
+      time={time}
+      onScrub={scrub}
+      moverRef={playheadMover}
+      strip={strip}
+      renderChart={(height, chartMover) =>
         tokens && (
           <ActivityChart
             metrics={ACTIVITY_METRICS}
@@ -241,7 +255,7 @@ export default function AnimationPanel({
             time={time}
             onScrub={scrub}
             height={height}
-            moverRef={playheadMover}
+            moverRef={chartMover}
             timeLabel={fmtPlaybackTime(time)}
             testIdPrefix="ocdfg"
           />
@@ -256,6 +270,7 @@ export default function AnimationPanel({
       speed={speed}
       onSpeedChange={setSpeed}
       pillRegion={pillRegion}
+      host={host}
       sizeKey={PANEL_SIZE_KEY}
       testIdPrefix="ocdfg"
     />

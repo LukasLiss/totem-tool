@@ -83,6 +83,11 @@ export interface OcdfgViewProps {
   /** Show the layout button and panel. */
   layoutEditable?: boolean;
   onSizeChange?: (size: OcdfgBoxSize) => void;
+  /**
+   * Where the animation card goes instead of the canvas' top right, e.g. an
+   * overlay over the analysis card, so it sits in its header.
+   */
+  animationHost?: HTMLElement | null;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
 }
@@ -110,6 +115,7 @@ export default function OcdfgView({
   layoutScope,
   layoutEditable = true,
   onSizeChange,
+  animationHost = null,
   children,
 }: OcdfgViewProps) {
   const detail = variant === 'detail';
@@ -642,6 +648,7 @@ export default function OcdfgView({
           open={animationOpen}
           onClose={() => setAnimationOpen(false)}
           pillRegion={pillRegion}
+          host={animationHost}
           highlightType={hoverType}
           active={tokensOn}
           onStop={() => {

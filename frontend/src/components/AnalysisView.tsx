@@ -65,6 +65,8 @@ export function AnalysisView() {
   const [ocHandoverFilter, setOcHandoverFilter] = usePersistedLocalFilter(projectId, "ocHandover");
   // The OC-DFG layout is stored with the project (shared with the overview).
   const viewComponent = viewMode.type === "analysis" ? viewMode.component : null;
+  // The OC-DFG's animation card goes into its card's header (an overlay over the card).
+  const [ocdfgAnimationHost, setOcdfgAnimationHost] = useState<HTMLDivElement | null>(null);
   const ocdfgLayout = useProjectLayoutStorage(
     viewComponent === "ocdfg" ? selectedFile?.project : undefined,
     OCDFG_PROJECT_LAYOUT_KEY,
@@ -94,7 +96,9 @@ export function AnalysisView() {
         // FILLS_PAGE); on a phone it keeps the capped canvas height.
         return (
           <div className="w-full min-w-0 md:flex md:flex-col">
-            <Card className="gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
+            <Card className="relative gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
+              {/* The animation card sits top right in the header, reaching down over the canvas when expanded. */}
+              <div ref={setOcdfgAnimationHost} className="pointer-events-none absolute inset-0 z-20" />
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -115,6 +119,7 @@ export function AnalysisView() {
                   storedLayout={ocdfgLayout.stored}
                   onLayoutChange={ocdfgLayout.save}
                   layoutScope={ocdfgLayout.scope}
+                  animationHost={ocdfgAnimationHost}
                 />
               </CardContent>
             </Card>

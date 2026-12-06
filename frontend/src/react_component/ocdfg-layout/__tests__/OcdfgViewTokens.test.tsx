@@ -54,6 +54,9 @@ async function startAnimation(utils: ReturnType<typeof view>) {
   });
 }
 
+/** Expands the card to the chart, loop and stop (it starts compact). */
+const expand = (utils: ReturnType<typeof view>) => fireEvent.click(utils.getByRole('button', { name: 'Show the chart' }));
+
 const dots = (container: HTMLElement) =>
   container.querySelector('[data-testid="ocdfg-token-layer"]')?.querySelectorAll('circle').length ?? null;
 
@@ -61,7 +64,10 @@ beforeEach(() => {
   get.mockReset();
   get.mockResolvedValue({ data: payload });
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem('ocdfg.animationPanelSize.expanded');
+});
 
 describe('OcdfgView animation panel', () => {
   it('is offered (in the control pill) only for a view of an event log', () => {
@@ -71,15 +77,23 @@ describe('OcdfgView animation panel', () => {
     expect(animationButton(utils).closest('[data-pill-spot]')).not.toBeNull();
   });
 
-  it('has the object type panel’s header, with a "Hide" button of its buttons’ height', async () => {
+  it('is a compact card: play, the moment, the speed and the time slider; the chart behind the chevron', async () => {
     const utils = view({ fileId: 7 });
     await startAnimation(utils);
-    const animationHide = utils.getByRole('button', { name: 'Hide Animation' });
-    const typesClose = utils.getByRole('button', { name: 'Hide object types' });
-    expect(animationHide.textContent).toBe('Hide');
-    // The same header row, and both buttons 24 px tall, so both headers are equally high.
-    expect(animationHide.parentElement!.className).toBe(typesClose.parentElement!.className);
-    for (const button of [animationHide, typesClose]) expect(button.className.split(' ')).toContain('h-6');
+    expect(utils.getByRole('button', { name: 'Play' })).not.toBeNull();
+    expect(utils.getByRole('button', { name: 'Playback speed: 5×' })).not.toBeNull();
+    expect(utils.getByRole('slider', { name: 'Point in time' })).not.toBeNull();
+    expect(utils.getByTitle('Stop')).not.toBeNull();
+    // Loop beside the speed, on from the start.
+    expect(utils.getByRole('button', { name: 'Loop', pressed: true })).not.toBeNull();
+    expect(utils.queryByTestId('ocdfg-activity-chart')).toBeNull();
+    expand(utils);
+    expect(utils.getByTestId('ocdfg-activity-chart')).not.toBeNull();
+    // Kept for the next time: it opens expanded.
+    cleanup();
+    const again = view({ fileId: 7 });
+    await startAnimation(again);
+    expect(again.getByTestId('ocdfg-activity-chart')).not.toBeNull();
   });
 
   it('starts closed; the pill button opens the panel and starts the animation at once', async () => {
@@ -134,6 +148,7 @@ describe('OcdfgView animation panel', () => {
     // Paused at the start: the three steps leaving "place" are on their arcs.
     expect(dots(utils.container)).toBe(3);
 
+    expand(utils);
     const chart = utils.getByTestId('ocdfg-activity-chart');
     expect(within(chart).getByText('Objects between events')).not.toBeNull();
     // Legend values at t = 0: one order and two items between events.
@@ -166,6 +181,7 @@ describe('OcdfgView animation panel', () => {
     });
     await startAnimation(utils);
     expect(dots(utils.container)).toBe(1);
+    expand(utils);
     const chart = utils.getByTestId('ocdfg-activity-chart');
     expect(within(chart).queryByTitle('item · click to show only this')).toBeNull();
     expect(within(chart).getByTitle('order · click to show only this').textContent).toBe('1');
@@ -175,7 +191,8 @@ describe('OcdfgView animation panel', () => {
     const utils = view({ fileId: 7 });
     await startAnimation(utils);
     expect(utils.queryByTestId('pill-toggle-running')).toBeNull();
-    fireEvent.click(utils.getByRole('button', { name: 'Hide Animation' }));
+    // Escape hides the card (as the pill button does).
+    fireEvent.keyDown(utils.getByRole('group', { name: 'Animation' }), { key: 'Escape' });
     expect(utils.queryByTestId('ocdfg-animation-panel')).toBeNull();
     expect(dots(utils.container)).toBe(3);
     expect(utils.queryByTestId('pill-toggle-running')).not.toBeNull();
@@ -214,6 +231,7 @@ describe('OcdfgView animation panel', () => {
       viewHeight = 2000;
       let utils = view({ fileId: 7 });
       await startAnimation(utils);
+      expand(utils);
       expect(plotHeight(utils)).toBe(300);
       cleanup();
       // 500 px view: 500 − 16 top − 24 kept above the pill (in this 0 px wide
@@ -234,7 +252,8 @@ describe('OcdfgView animation panel', () => {
   it('sets the speed with a slider in steps of 1, 2, 5, shown as a multiplier', async () => {
     const utils = view({ fileId: 7 });
     await startAnimation(utils);
-    // The steps run 0 → 200 s: played in ~30 s that is closest to 5×.
+    // The steps run 0 → 200 s: played in ~30 s that is closest to 5×. The chip opens the slider.
+    fireEvent.click(utils.getByRole('button', { name: 'Playback speed: 5×' }));
     const speedRow = () => utils.getByText('Speed').parentElement as HTMLElement;
     expect(speedRow().textContent).toBe('Speed5×');
     const thumb = utils.getByRole('slider', { name: 'Playback speed' });
@@ -246,12 +265,12 @@ describe('OcdfgView animation panel', () => {
     expect(utils.queryByTitle(/Playback settings/)).toBeNull();
   });
 
-  it('uses the chart as the timeline: the moment above the playhead, keys like a slider', async () => {
+  it('uses the chart as the timeline: keys like a slider, no moment of its own (the card shows it)', async () => {
     const utils = view({ fileId: 7 });
     await startAnimation(utils);
+    expand(utils);
     const chart = utils.getByTestId('ocdfg-activity-chart');
-    // At the start the label and the line sit at the chart's left edge.
-    expect(within(chart).getByTestId('ocdfg-animation-time').style.transform).toBe('translateX(0px)');
+    expect(within(chart).queryByTestId('ocdfg-animation-time')).toBeNull();
     const timeline = within(chart).getByRole('slider', { name: 'Animation time' });
     expect(timeline.getAttribute('aria-valuenow')).toBe('0');
     // The steps run 0 → 200 s: an arrow key moves 1 % (2 s), End to the end.
@@ -259,15 +278,17 @@ describe('OcdfgView animation panel', () => {
     expect(timeline.getAttribute('aria-valuenow')).toBe('2');
     fireEvent.keyDown(timeline, { key: 'End' });
     expect(timeline.getAttribute('aria-valuenow')).toBe('200');
-    // No separate timeline slider: the chart is the only one.
-    expect(utils.queryAllByRole('slider', { name: 'Animation time' })).toHaveLength(1);
-    // Play sits with loop and stop.
-    expect(utils.getByTitle('Play').parentElement!.contains(utils.getByTitle('Stop'))).toBe(true);
+    // The card's slider follows, and moves the chart's in turn.
+    const slider = utils.getByRole('slider', { name: 'Point in time' });
+    expect(slider.getAttribute('aria-valuenow')).toBe('200');
+    fireEvent.keyDown(slider, { key: 'Home' });
+    expect(timeline.getAttribute('aria-valuenow')).toBe('0');
   });
 
   it('marks the highest value with a faint line and its number', async () => {
     const utils = view({ fileId: 7 });
     await startAnimation(utils);
+    expand(utils);
     const chart = utils.getByTestId('ocdfg-activity-chart');
     expect(within(chart).getByTestId('ocdfg-activity-peak-line').getAttribute('stroke-dasharray')).toBe('3 3');
     // One line per object type; the highest is the two items between events at t = 0.
@@ -293,6 +314,7 @@ describe('OcdfgView animation panel', () => {
   it('marks the lowest value too in the step balance, which goes below zero', async () => {
     const utils = view({ fileId: 7 });
     await startAnimation(utils);
+    expand(utils);
     const chart = utils.getByTestId('ocdfg-activity-chart');
     // Objects between events never go below zero: no lower marker.
     expect(within(chart).queryByTestId('ocdfg-activity-trough')).toBeNull();

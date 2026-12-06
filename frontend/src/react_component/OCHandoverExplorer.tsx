@@ -47,7 +47,7 @@ import { ObjectTypePanel } from "@/components/canvas/ObjectTypePanel";
 import { ActivityChart as PlaybackChart } from "@/components/canvas/ActivityChart";
 import { PillToggle } from "@/components/canvas/PillToggle";
 import { PlaybackPanel, type PlaybackStatus } from "@/components/canvas/PlaybackPanel";
-import { defaultSpeed, fmtPlaybackTime } from "@/components/canvas/playback";
+import { activityStrip, defaultSpeed, fmtPlaybackTime } from "@/components/canvas/playback";
 import { panelAtPill, roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
 import { FIT_GAP, bestFit, pillRect, type FitRect } from "@/components/canvas/canvasFit";
 import { useCanvasGestures } from "@/components/canvas/useCanvasGestures";
@@ -532,7 +532,7 @@ export default function OCHandoverExplorer({
   const [animIsPlaying, setAnimIsPlaying] = useState(false);
   const [animSliderTime, setAnimSliderTime] = useState(0);
   const [animPlaySpeed, setAnimPlaySpeed] = useState(100);
-  const [animLoop, setAnimLoop] = useState(false);
+  const [animLoop, setAnimLoop] = useState(true);
   // The dashboard's animation panel (opened from the pill) and its chart's playhead mover.
   const [animationOpen, setAnimationOpen] = useState(false);
   const playheadMover = useRef<((time: number) => void) | null>(null);
@@ -1080,6 +1080,11 @@ export default function OCHandoverExplorer({
     },
     [flowsData, typeColorMap],
   );
+  // The faint strip behind the animation card's time slider: objects in transit over the log.
+  const activityStripData = useMemo(
+    () => (flowsData ? activityStrip(seriesFor("objects"), flowsData.timeline) : undefined),
+    [flowsData, seriesFor],
+  );
   const stopAnimation = () => {
     animPauseRef.current?.();
     setFlowsData(null);
@@ -1304,7 +1309,12 @@ export default function OCHandoverExplorer({
                 open={animationOpen}
                 onClose={() => setAnimationOpen(false)}
                 status={playbackStatus}
-                renderChart={(height) =>
+                timeline={flowsData?.timeline ?? null}
+                time={animSliderTime}
+                onScrub={t => animScrubRef.current?.(t)}
+                moverRef={playheadMover}
+                strip={activityStripData}
+                renderChart={(height, chartMover) =>
                   flowsData && (
                     <PlaybackChart
                       metrics={ACTIVITY_METRICS}
@@ -1313,7 +1323,7 @@ export default function OCHandoverExplorer({
                       time={animSliderTime}
                       onScrub={t => animScrubRef.current?.(t)}
                       height={height}
-                      moverRef={playheadMover}
+                      moverRef={chartMover}
                       timeLabel={fmtPlaybackTime(animSliderTime)}
                       testIdPrefix="handover"
                     />

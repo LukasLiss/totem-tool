@@ -39,6 +39,8 @@ interface NewOCDFGVariantsVisualizerProps {
   storedLayout?: unknown;
   onLayoutChange?: SaveLayout;
   layoutScope?: string;
+  /** Where the animation card goes instead of the canvas' top right (OcdfgView). */
+  animationHost?: HTMLElement | null;
 }
 
 /**
@@ -65,6 +67,7 @@ function NewOCDFGVariantsVisualizer({
   storedLayout,
   onLayoutChange,
   layoutScope,
+  animationHost,
 }: NewOCDFGVariantsVisualizerProps) {
   const filterVersion = useFilterVersion();
   const effectiveFilterVersion = filterEnabled ? filterVersion : 0;
@@ -152,6 +155,7 @@ function NewOCDFGVariantsVisualizer({
       layoutScope={layoutScope}
       layoutEditable={!detail}
       onSizeChange={onSizeChange}
+      animationHost={animationHost}
     >
       {loading && (
         <WidgetStatus
