@@ -1595,6 +1595,20 @@ export function dedupe(points: Pt[]): Pt[] {
  * Polyline with rounded corners as an SVG path: one radius for all corners or
  * one per point (0: a sharp corner); it shrinks on short segments.
  */
+/**
+ * An arc's SVG path as drawn: its line (beside the lines it shares a stretch
+ * with, into its dots) with rounded corners, or an interleaving arc's curve.
+ * a→b and b→a share one curve: both are written from the same end, so their
+ * dashes coincide.
+ */
+export function metroArcD(arc: MetroArc): string {
+  if (arc.curve) {
+    const cp = arc.source > arc.target ? [...arc.points].reverse() : arc.points;
+    return `M${cp[0].x},${cp[0].y} C${cp[1].x},${cp[1].y} ${cp[2].x},${cp[2].y} ${cp[3].x},${cp[3].y}`;
+  }
+  return roundedPath(arc.path?.points ?? arc.points, arc.path?.radii);
+}
+
 export function roundedPath(points: Pt[], radius: number | number[] = METRO.cornerR): string {
   if (points.length === 0) return '';
   let d = `M${points[0].x},${points[0].y}`;

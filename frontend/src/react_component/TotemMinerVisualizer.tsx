@@ -439,7 +439,7 @@ function TotemMinerVisualizer({
 
   const containerRef = useRef<HTMLDivElement>(null);
   // The lock: the page scrolls over the model; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
-  const lock = useCanvasLock(true, containerRef);
+  const lock = useCanvasLock(true);
   // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
   const panLocked = !lock.open;
   const setPanLocked = lock.setLocked;

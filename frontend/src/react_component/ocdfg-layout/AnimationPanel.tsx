@@ -17,7 +17,7 @@ import {
   computeObjectSeries,
   type ActivityMetric,
 } from './animationCharts';
-import { tokensAt, type TokenPath } from './tokenAnimation';
+import { FLASH_SECONDS, tokensAt, type AnimationEffects, type TokenPath } from './tokenAnimation';
 import type { FlowsState } from './useOcdfgFlows';
 
 const DOT_RADIUS = 4;
@@ -47,8 +47,12 @@ export interface AnimationPanelProps {
   pillRegion?: PillRegion | null;
   /** The object type highlighted in the legend (hover): the other types' tokens fade. */
   highlightType?: string | null;
+  /** The arcs kept in view while hovering the map (the metro map's hover highlight): tokens on the others fade, as the arcs. */
+  focusArcs?: ReadonlySet<string> | null;
   /** Where the panel goes instead of the canvas' top right (PlaybackPanel's `host`). */
   host?: HTMLElement | null;
+  /** What the map draws besides the tokens (the metro map's flashes and self loop counts). */
+  effects?: AnimationEffects | null;
 }
 
 export default function AnimationPanel({
@@ -56,7 +60,9 @@ export default function AnimationPanel({
   onClose,
   pillRegion = null,
   highlightType = null,
+  focusArcs = null,
   host = null,
+  effects = null,
   active,
   onStop,
   state,
@@ -96,19 +102,34 @@ export default function AnimationPanel({
   const shown = useDeferredValue(shownNow);
 
   // --- drawing --------------------------------------------------------------
+  const frameEffects = useMemo(() => (tokens && effects ? effects.prepare(tokens, showObject) : null), [tokens, effects, showObject]);
+  useEffect(() => () => frameEffects?.clear(), [frameEffects]);
   const drawRef = useRef<(time: number) => void>(() => undefined);
   drawRef.current = (time: number) => {
     const g = layer.current;
     if (!g) return;
     while (g.firstChild) g.removeChild(g.firstChild);
     if (!tokens) return;
-    // While a type is highlighted (legend hover), the others' tokens fade like
-    // their arcs; the highlighted ones are drawn last, so they lie on top.
+    // While a type is highlighted (legend hover) or the map keeps some lines in
+    // view (hovering it), the other tokens and flashes fade like their arcs.
+    const fade = (type: string, arc: string) =>
+      (highlightType != null && type !== highlightType) || (focusArcs != null && !focusArcs.has(arc)) ? FADED_TOKEN_OPACITY : 1;
+    // The effects first, so the tokens lie on top; a flash lasts the same on screen at any speed.
+    frameEffects?.draw(g, time, FLASH_SECONDS * speedRef.current, fade);
+    // The faded tokens in one layer faded as a whole, so where they overlap
+    // they don't add up to a stronger colour; the tokens in view after it, on top.
     const dots = tokensAt(tokens, pathByArc, time, showObject);
-    const faded = (type: string) => highlightType != null && type !== highlightType;
+    const faded = (dot: { type: string; arc: number }) => fade(dot.type, tokens.arcKeys[dot.arc]) < 1;
+    let fadedLayer: SVGGElement | null = null;
     for (const pass of [true, false]) {
       for (const dot of dots) {
-        if (faded(dot.type) !== pass) continue;
+        if (faded(dot) !== pass) continue;
+        if (pass && !fadedLayer) {
+          fadedLayer = document.createElementNS(SVG_NS, 'g');
+          fadedLayer.setAttribute('opacity', String(FADED_TOKEN_OPACITY));
+          fadedLayer.setAttribute('data-faded-tokens', '');
+          g.appendChild(fadedLayer);
+        }
         const c = document.createElementNS(SVG_NS, 'circle');
         c.setAttribute('cx', String(dot.x));
         c.setAttribute('cy', String(dot.y));
@@ -116,8 +137,7 @@ export default function AnimationPanel({
         c.setAttribute('fill', colors[dot.type] ?? '#64748b');
         c.setAttribute('stroke', '#ffffff');
         c.setAttribute('stroke-width', '1.2');
-        if (pass) c.setAttribute('opacity', String(FADED_TOKEN_OPACITY));
-        g.appendChild(c);
+        (pass ? fadedLayer! : g).appendChild(c);
       }
     }
   };
@@ -153,10 +173,10 @@ export default function AnimationPanel({
     if (tokens) setSpeed(defaultSpeed(tokens.timeline.end - tokens.timeline.start));
   }, [tokens, pause]);
 
-  // Redraw the current moment when anything but the time changes.
+  // Redraw the current moment when anything but the time changes (the speed: the flashes' length).
   useEffect(() => {
     if (!playing) drawRef.current(timeRef.current);
-  }, [tokens, pathByArc, showObject, colors, highlightType, playing]);
+  }, [tokens, pathByArc, showObject, colors, highlightType, focusArcs, playing, frameEffects, speed]);
 
   // Stop the frames and leave an empty layer behind.
   useEffect(

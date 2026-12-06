@@ -4,9 +4,10 @@
  * scrolling page or dashboard). Holding ⌘ or Ctrl opens it while held: the
  * graph then moves and zooms as unlocked (dragging, two fingers, the wheel,
  * a pinch; useCanvasGestures). Scrolling or pinching over it shows how.
- * A graph that starts locked locks itself again once the pointer has left it.
+ * The lock only changes by the button: it is never switched on by itself
+ * (leaving the graph, another window), only set at the start.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { modifierHeld, subscribeModifiers } from './modifierKeys';
 
 /** How long the hint stays (ms). */
@@ -24,11 +25,7 @@ export interface CanvasLock {
   gestures: { onLockedWheel: () => void; isLocked: () => boolean };
 }
 
-/**
- * `areaRef`: the whole component, controls included: leaving it locks the
- * graph again (only if it starts locked).
- */
-export function useCanvasLock(initialLocked: boolean, areaRef: RefObject<HTMLElement | null>): CanvasLock {
+export function useCanvasLock(initialLocked: boolean): CanvasLock {
   const [locked, setLocked] = useState(initialLocked);
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
@@ -47,24 +44,6 @@ export function useCanvasLock(initialLocked: boolean, areaRef: RefObject<HTMLEle
     setHint(true);
     timer.current = setTimeout(() => setHint(false), WHEEL_HINT_MS);
   }, []);
-
-  // Lock again once the pointer has been over the component and left it (not
-  // while a button is held: a drag may run out of the box). Only after it was
-  // inside, so a switch outside the box (a host's toolbar) still unlocks.
-  useEffect(() => {
-    if (!initialLocked || locked) return;
-    let entered = false;
-    const onMove = (e: PointerEvent) => {
-      const el = areaRef.current;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      if (inside) entered = true;
-      else if (entered && e.buttons === 0) setLocked(true);
-    };
-    window.addEventListener('pointermove', onMove);
-    return () => window.removeEventListener('pointermove', onMove);
-  }, [initialLocked, locked, areaRef]);
 
   const isLocked = useCallback(() => lockedRef.current, []);
   const gestures = useMemo(() => ({ onLockedWheel, isLocked }), [onLockedWheel, isLocked]);

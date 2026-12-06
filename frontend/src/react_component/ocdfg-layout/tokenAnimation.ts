@@ -18,7 +18,26 @@ export interface FlowsPayload {
   object_types: string[];
   objects: { type: number[]; variant_rank: number[] | null };
   flows: { object: number[]; source: number[]; target: number[]; start: number[]; duration: number[] };
+  /** Each object's first and last event, sorted by time (absent in older responses). */
+  starts?: LifecycleEventsPayload;
+  ends?: LifecycleEventsPayload;
   total_objects: number;
+}
+
+export interface LifecycleEventsPayload {
+  object: number[];
+  activity: number[];
+  time: number[];
+}
+
+/** Objects' first (or last) events: an object is created by its first event and leaves with its last. */
+export interface LifecycleEvents {
+  count: number;
+  object: Int32Array;
+  /** Index into Tokens.activities. */
+  activity: Int32Array;
+  /** Sorted. */
+  time: Float64Array;
 }
 
 /**
@@ -37,9 +56,15 @@ export interface Tokens {
   start: Float64Array;
   /** Shown duration: the real one, at least MIN_STEP_SECONDS. */
   duration: Float64Array;
-  /** Arc keys (`source→target@type`, the layout's arc ids) and their object type. */
+  /** Arc keys (`source→target@type`, the layout's arc ids), their object type and their activities. */
   arcKeys: string[];
   arcType: Int32Array;
+  arcSource: string[];
+  arcTarget: string[];
+  activities: string[];
+  /** Each object's first and last event (empty if the response has none). */
+  starts: LifecycleEvents;
+  ends: LifecycleEvents;
   /** Per object: its type and variant rank (0 = unknown). */
   objectType: Int32Array;
   objectRank: Int32Array | null;
@@ -63,6 +88,8 @@ export function decodeFlows(payload: FlowsPayload): Tokens {
   const keyIndex = new Map<string, number>();
   const arcKeys: string[] = [];
   const arcTypes: number[] = [];
+  const arcSource: string[] = [];
+  const arcTarget: string[] = [];
   let longest = 0;
   let end = -Infinity;
   for (let i = 0; i < count; i++) {
@@ -74,6 +101,8 @@ export function decodeFlows(payload: FlowsPayload): Tokens {
       keyIndex.set(key, k);
       arcKeys.push(key);
       arcTypes.push(type);
+      arcSource.push(payload.activities[f.source[i]]);
+      arcTarget.push(payload.activities[f.target[i]]);
     }
     arc[i] = k;
     const d = Math.max(MIN_STEP_SECONDS, f.duration[i]);
@@ -92,25 +121,59 @@ export function decodeFlows(payload: FlowsPayload): Tokens {
       order.forEach((from, to) => (out[to] = src[from]));
       return out;
     };
-    return {
+    return withLifecycle(payload, {
       ...tokensFrom(payload, permute(object), permute(arc), permute(start), permute(duration)),
       arcKeys,
       arcType: Int32Array.from(arcTypes),
+      arcSource,
+      arcTarget,
       objectType,
       objectRank,
       longest,
       timeline: { start: start[order[0]], end },
-    };
+    });
   }
-  return {
+  return withLifecycle(payload, {
     ...tokensFrom(payload, object, arc, start, duration),
     arcKeys,
     arcType: Int32Array.from(arcTypes),
+    arcSource,
+    arcTarget,
     objectType,
     objectRank,
     longest,
     timeline: count > 0 ? { start: start[0], end } : { start: 0, end: 0 },
+  });
+}
+
+function lifecycleEvents(p: LifecycleEventsPayload | undefined): LifecycleEvents {
+  const time = Float64Array.from(p?.time ?? []);
+  const object = Int32Array.from(p?.object ?? []);
+  const activity = Int32Array.from(p?.activity ?? []);
+  let sorted = true;
+  for (let i = 1; i < time.length && sorted; i++) sorted = time[i] >= time[i - 1];
+  if (sorted) return { count: time.length, object, activity, time };
+  const order = Array.from({ length: time.length }, (_, i) => i).sort((a, b) => time[a] - time[b]);
+  return {
+    count: time.length,
+    object: Int32Array.from(order, (i) => object[i]),
+    activity: Int32Array.from(order, (i) => activity[i]),
+    time: Float64Array.from(order, (i) => time[i]),
   };
+}
+
+/** Adds the first and last events, the timeline spanning them too (an object with a single event has no step). */
+function withLifecycle(payload: FlowsPayload, tokens: Omit<Tokens, 'activities' | 'starts' | 'ends'>): Tokens {
+  const starts = lifecycleEvents(payload.starts);
+  const ends = lifecycleEvents(payload.ends);
+  let { start, end } = tokens.timeline;
+  if (tokens.count === 0 && (starts.count > 0 || ends.count > 0)) {
+    start = Infinity;
+    end = -Infinity;
+  }
+  if (starts.count > 0) start = Math.min(start, starts.time[0]);
+  if (ends.count > 0) end = Math.max(end, ends.time[ends.count - 1]);
+  return { ...tokens, activities: payload.activities, starts, ends, timeline: { start, end } };
 }
 
 function tokensFrom(payload: FlowsPayload, object: Int32Array, arc: Int32Array, start: Float64Array, duration: Float64Array) {
@@ -191,6 +254,29 @@ export function metroArcPaths(layout: MetroDfgLayout): Map<string, TokenPath> {
   return paths;
 }
 
+/**
+ * What a map draws of the animation besides the tokens (e.g. the metro map's
+ * flashes, metroAnimationEffects): prepared per tokens and shown objects,
+ * drawn with them every frame.
+ */
+export interface AnimationEffects {
+  prepare(
+    tokens: Tokens,
+    showObject?: (object: number) => boolean,
+  ): {
+    /**
+     * `below`: the token layer (drawn into before the tokens); `window`: a
+     * flash's length in log seconds now; `fade`: an opacity factor per type
+     * and arc, as the tokens get (the highlighted type, the hovered lines).
+     */
+    draw(below: SVGGElement | null, time: number, window: number, fade: (type: string, arc: string) => number): void;
+    clear(): void;
+  };
+}
+
+/** Screen time a flash of the effects lasts, in seconds, whatever the speed. */
+export const FLASH_SECONDS = 0.3;
+
 /** Opacity of the arcs while the token animation runs, so the tokens stand out. */
 export const DIMMED_ARC_OPACITY = 0.3;
 
@@ -198,6 +284,8 @@ export interface TokenDot {
   x: number;
   y: number;
   type: string;
+  /** Index of its arc key (Tokens.arcKeys). */
+  arc: number;
 }
 
 /**
@@ -229,7 +317,7 @@ export function tokensAt(
     const object = tokens.object[i];
     if (!showObject(object)) continue;
     const p = pointOnPath(path, (time - start[i]) / d);
-    dots.push({ x: p.x, y: p.y, type: tokens.objectTypes[tokens.objectType[object]] });
+    dots.push({ x: p.x, y: p.y, type: tokens.objectTypes[tokens.objectType[object]], arc: tokens.arc[i] });
   }
   return dots;
 }

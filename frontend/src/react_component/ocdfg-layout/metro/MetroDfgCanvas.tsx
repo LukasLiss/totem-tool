@@ -37,9 +37,12 @@ interface Props {
   hoverFocus?: boolean;
   fadeHidden?: boolean;
   onSized?: () => void;
-  /** The token animation's layer and whether the lines fade for it (MetroDfgSvg). */
+  /** The token animation's layers and whether the map fades for it (MetroDfgSvg). */
   tokenLayerRef?: Ref<SVGGElement>;
+  pulseLayerRef?: Ref<SVGGElement>;
   dimArcs?: boolean;
+  /** Told the arcs kept in view (hover highlight, the legend's type), null when all are: the token animation fades the others' tokens. */
+  onFocusChange?: (arcs: ReadonlySet<string> | null) => void;
 }
 
 const PAD = 36;
@@ -70,7 +73,9 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
     fadeHidden,
     onSized,
     tokenLayerRef,
+    pulseLayerRef,
     dimArcs = false,
+    onFocusChange,
   },
   ref,
 ) {
@@ -243,6 +248,7 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
     if (hoverFocus && target && !grabbing) return metroFocus(layout, target);
     return highlightType ? metroFocus(layout, { kind: 'type', type: highlightType }) : null;
   }, [hoverFocus, target, grabbing, layout, highlightType]);
+  useEffect(() => onFocusChange?.(focus?.arcs ?? null), [focus, onFocusChange]);
   const labelOf = useMemo(() => {
     const byId = new Map(layout.stations.map((s) => [s.id, s]));
     return (id: string) => {
@@ -302,6 +308,7 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
             showFrequencies={showFrequencies}
             onHover={onHover}
             tokenLayerRef={tokenLayerRef}
+            pulseLayerRef={pulseLayerRef}
             dimArcs={dimArcs}
           />
         </g>

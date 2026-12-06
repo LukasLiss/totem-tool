@@ -3603,8 +3603,7 @@ function HandoverGraph({
    * The lock (pill) switches all of it off, so the page scrolls over the
    * tile; it starts locked, as the DFG does.
    */
-  const lockAreaRef = useRef<HTMLDivElement | null>(null);
-  const lock = useCanvasLock(true, lockAreaRef);
+  const lock = useCanvasLock(true);
   // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
   const interactionLocked = !lock.open;
   useCanvasGestures(svgRef, interactionLocked ? 'locked' : true, {
@@ -4043,7 +4042,7 @@ function HandoverGraph({
 
   return (
     <div className={embedded ? "absolute inset-0" : "space-y-3"}>
-      <div ref={lockAreaRef} className={embedded ? "w-full h-full relative" : "relative"}>
+      <div className={embedded ? "w-full h-full relative" : "relative"}>
       <CanvasLockHint hint={lock.hint} />
       <div
         ref={containerRef}

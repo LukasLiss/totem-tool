@@ -305,10 +305,13 @@ describe('OcdfgView animation panel', () => {
     expect(circles().every((c) => !c.hasAttribute('opacity'))).toBe(true);
     const itemRow = utils.container.querySelector('[data-object-type="item"]')!;
     fireEvent.mouseEnter(itemRow);
-    // The order fades and lies below; the two items stay and are drawn last.
-    expect(circles().map((c) => c.getAttribute('opacity'))).toEqual(['0.15', null, null]);
-    fireEvent.mouseLeave(itemRow);
+    // The order fades and lies below (in the faded layer, faded as a whole, so
+    // overlapping faded tokens don't add up); the two items stay, drawn last.
+    const fadedOf = (c: Element) => c.parentElement!.getAttribute('opacity');
+    expect(circles().map(fadedOf)).toEqual(['0.15', null, null]);
     expect(circles().every((c) => !c.hasAttribute('opacity'))).toBe(true);
+    fireEvent.mouseLeave(itemRow);
+    expect(circles().every((c) => fadedOf(c) == null)).toBe(true);
   });
 
   it('marks the lowest value too in the step balance, which goes below zero', async () => {

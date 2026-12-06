@@ -12,6 +12,7 @@ import {
   tokensAt,
   type FlowsPayload,
   type TokenPath,
+  type TokenDot,
 } from '../tokenAnimation';
 import type { LayoutResult } from '../types';
 import type { MetroArc, MetroDfgLayout } from '../metro/metroDfgLayout';
@@ -32,6 +33,9 @@ const payload: FlowsPayload = {
 };
 
 const straight = (x0: number, x1: number): TokenPath => ({ points: [{ x: x0, y: 0 }, { x: x1, y: 0 }], cumulative: [0, x1 - x0] });
+
+/** Tokens as position and type (their arc aside). */
+const at = (dots: TokenDot[]) => dots.map(({ x, y, type }) => ({ x, y, type }));
 
 describe('decodeFlows', () => {
   const tokens = decodeFlows(payload);
@@ -80,7 +84,7 @@ describe('tokensAt', () => {
   const paths = [straight(0, 100), straight(0, 10), straight(0, 50)];
 
   it('places each running step at its share of the elapsed time', () => {
-    expect(tokensAt(tokens, paths, 25)).toEqual([
+    expect(at(tokensAt(tokens, paths, 25))).toEqual([
       { x: 25, y: 0, type: 'order' }, // o0: 25 of 100 s
       { x: 5, y: 0, type: 'item' }, // o2: 25 of 50 s
       { x: 1.5, y: 0, type: 'order' }, // o1: 15 of 1000 s
@@ -90,17 +94,17 @@ describe('tokensAt', () => {
   it('shows a step from its start up to (not including) its end', () => {
     expect(tokensAt(tokens, paths, 50).map((d) => d.type)).toEqual(['order', 'order']);
     // At 100, o0's first step has ended and its 0 s step is shown for the minimum.
-    expect(tokensAt(tokens, paths, 100)).toContainEqual({ x: 0, y: 0, type: 'order' });
+    expect(at(tokensAt(tokens, paths, 100))).toContainEqual({ x: 0, y: 0, type: 'order' });
     expect(tokensAt(tokens, paths, 100 + MIN_STEP_SECONDS)).toHaveLength(1);
   });
 
   it('finds long steps that started long before', () => {
     // o1's 1000 s step started at 10 (890 of 1000 s along a 100 long arc), while the shorter ones have ended.
-    expect(tokensAt(tokens, paths, 900)).toEqual([{ x: 89, y: 0, type: 'order' }]);
+    expect(at(tokensAt(tokens, paths, 900))).toEqual([{ x: 89, y: 0, type: 'order' }]);
   });
 
   it('draws no token on arcs the layout does not draw', () => {
-    expect(tokensAt(tokens, [null, straight(0, 10), null], 25)).toEqual([{ x: 5, y: 0, type: 'item' }]);
+    expect(at(tokensAt(tokens, [null, straight(0, 10), null], 25))).toEqual([{ x: 5, y: 0, type: 'item' }]);
   });
 
   it('leaves out objects the caller hides (variant coverage)', () => {

@@ -161,7 +161,7 @@ function OCCNVisualizer({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   // The lock: the page scrolls over the net; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
-  const lock = useCanvasLock(initialInteractionLocked, containerRef);
+  const lock = useCanvasLock(initialInteractionLocked);
   const interactionLocked = lock.locked;
   // The shared legend (collapsed at first) and where the movable pill sits.
   const [legendCollapsed, setLegendCollapsed] = useState(true);

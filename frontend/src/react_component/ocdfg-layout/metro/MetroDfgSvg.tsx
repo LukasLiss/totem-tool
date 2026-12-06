@@ -9,7 +9,7 @@ import { bundleChevrons } from './chevrons';
 import { curveHead } from './curveHead';
 import type { MetroFocus } from './hoverFocus';
 import { arcShapes, nearestArc } from './nearestArc';
-import { METRO, roundedPath, type MetroArc, type MetroDfgLayout, type MetroStation } from './metroDfgLayout';
+import { METRO, metroArcD, type MetroArc, type MetroDfgLayout, type MetroStation } from './metroDfgLayout';
 
 export type MetroHover =
   | { kind: 'arc'; arc: MetroArc; x: number; y: number }
@@ -25,7 +25,14 @@ interface Props {
   onHover?: (hover: MetroHover | null) => void;
   /** The token animation's layer (AnimationPanel draws into it): above the lines, below the stations, so tokens run into them. */
   tokenLayerRef?: Ref<SVGGElement>;
-  /** Fade the lines while the tokens run, so they stand out. */
+  /** The animation's layer above the stations (the start and end places' flashes, metroPulses). */
+  pulseLayerRef?: Ref<SVGGElement>;
+  /**
+   * While the tokens run: the lines and the start and end places fade (the
+   * places flash when objects start or end there), and the cards' self loop
+   * counts are left empty for the animation to fill in (objects in a self
+   * loop at the moment).
+   */
   dimArcs?: boolean;
 }
 
@@ -41,7 +48,16 @@ const INTERLEAVE_OPACITY = 0.4;
 /** Below this width a chevron is drawn in the line's colour around it, above it white inside. */
 const THIN = 5;
 
-function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true, onHover, tokenLayerRef, dimArcs = false }: Props) {
+function MetroDfgSvgInner({
+  layout,
+  colors,
+  focus = null,
+  showFrequencies = true,
+  onHover,
+  tokenLayerRef,
+  pulseLayerRef,
+  dimArcs = false,
+}: Props) {
   const color = (t: string) => colors[t] ?? FALLBACK;
   const arcFade = (id: string) => (focus && !focus.arcs.has(id) ? FADED : 1);
   const stationFade = (id: string) => (focus && !focus.stations.has(id) ? FADED : 1);
@@ -67,13 +83,7 @@ function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true
     if (arc.points.length < 2) return null;
     const c = color(arc.type);
     const faint = arc.cls === 'interleave';
-    // The line as drawn: beside the lines it shares a stretch with, into its dots.
-    const line = arc.path?.points ?? arc.points;
-    // a→b and b→a share one curve: both are written from the same end so their dashes coincide.
-    const cp = arc.curve && arc.source > arc.target ? [...arc.points].reverse() : arc.points;
-    const d = arc.curve
-      ? `M${cp[0].x},${cp[0].y} C${cp[1].x},${cp[1].y} ${cp[2].x},${cp[2].y} ${cp[3].x},${cp[3].y}`
-      : roundedPath(line, arc.path?.radii);
+    const d = metroArcD(arc);
     let head: string | null = null;
     const target = stationById.get(arc.target);
     if (arc.curve && target) {
@@ -153,22 +163,29 @@ function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true
           const dot = st.dots[0];
           const c = color(type);
           return (
-            <g key={st.id} opacity={opacity} style={SOFT} {...hover}>
-              <circle cx={dot.x} cy={dot.y} r={METRO.terminalR} fill="#fff" stroke={c} strokeWidth={3} />
-              {st.kind === 'end' && <circle cx={dot.x} cy={dot.y} r={2.6} fill={c} />}
-              {st.kind === 'start' && (
-                <text x={dot.x + METRO.terminalR + 5} y={dot.y + 3.8} fontSize={10.5} fontWeight={600} fill={c}>
-                  {type}
-                </text>
-              )}
+            <g key={st.id} {...hover}>
+              {/* Faded, the place lets the line through its white middle: an opaque disc keeps the line's end covered. */}
+              <circle cx={dot.x} cy={dot.y} r={METRO.terminalR + 1.5} fill="#fff" />
+              <g opacity={opacity * (dimArcs ? DIMMED_ARC_OPACITY : 1)} style={SOFT}>
+                <circle cx={dot.x} cy={dot.y} r={METRO.terminalR} fill="#fff" stroke={c} strokeWidth={3} />
+                {st.kind === 'end' && <circle cx={dot.x} cy={dot.y} r={2.6} fill={c} />}
+                {st.kind === 'start' && (
+                  <text x={dot.x + METRO.terminalR + 5} y={dot.y + 3.8} fontSize={10.5} fontWeight={600} fill={c}>
+                    {type}
+                  </text>
+                )}
+              </g>
             </g>
           );
         }
         const cap = st.capsule;
         const card = st.card!;
-        const second: Array<{ text: string; fill: string }> = [];
+        const second: Array<{ text: string; fill: string; loopType?: string }> = [];
         if (showFrequencies) second.push({ text: st.frequency.toLocaleString(), fill: '#64748b' });
-        for (const s of st.selfLoops) second.push({ text: `↻ ${s.weight.toLocaleString()}`, fill: color(s.type) });
+        // While animating, the number is the objects in the loop now (filled in by metroPulses; never wider
+        // than the total the card is sized for).
+        for (const s of st.selfLoops)
+          second.push(dimArcs ? { text: '↻ ', fill: color(s.type), loopType: s.type } : { text: `↻ ${s.weight.toLocaleString()}`, fill: color(s.type) });
         return (
           <g key={st.id} opacity={opacity} style={SOFT} {...hover}>
             <rect
@@ -210,6 +227,7 @@ function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true
                 {second.map((s, i) => (
                   <tspan key={i} fill={s.fill} dx={i === 0 ? 0 : 8}>
                     {s.text}
+                    {s.loopType != null && <tspan data-loop-station={st.id} data-loop-type={s.loopType} />}
                   </tspan>
                 ))}
               </text>
@@ -217,6 +235,8 @@ function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true
           </g>
         );
       })}
+
+      {pulseLayerRef && <g ref={pulseLayerRef} pointerEvents="none" data-testid="ocdfg-pulse-layer" />}
     </g>
   );
 }

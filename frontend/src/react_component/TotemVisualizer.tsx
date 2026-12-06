@@ -4479,8 +4479,7 @@ function TotemVisualizer({
   const [panY, setPanY] = useState(0);
   const [viewZoom, setViewZoom] = useState(1);
   // The lock: the page scrolls over the model; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
-  const lockAreaRef = useRef<HTMLDivElement | null>(null);
-  const lock = useCanvasLock(true, lockAreaRef);
+  const lock = useCanvasLock(true);
   // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
   const panLocked = !lock.open;
   const setPanLocked = lock.setLocked;
@@ -5679,7 +5678,7 @@ function TotemVisualizer({
   ]);
 
   const visualizerContent = (
-    <div ref={lockAreaRef} className="relative flex-1" style={{ height: computedHeight, width: '100%' }}>
+    <div className="relative flex-1" style={{ height: computedHeight, width: '100%' }}>
       <CanvasLockHint hint={lock.hint} />
       {!eventLogId && (
         <VisualizerEmptyState

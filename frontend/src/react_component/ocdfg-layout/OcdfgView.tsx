@@ -35,6 +35,7 @@ import { useLayoutExtras } from './useLayoutExtras';
 import { useLayoutOptions, type SaveLayout } from './useLayoutOptions';
 import AnimationPanel from './AnimationPanel';
 import { arcPaths, metroArcPaths } from './tokenAnimation';
+import { metroAnimationEffects } from './metro/metroPulses';
 import { useOcdfgFlows } from './useOcdfgFlows';
 import MetroDfgCanvas from './metro/MetroDfgCanvas';
 import { useMetroDfgLayout } from './metro/useMetroDfgLayout';
@@ -265,6 +266,14 @@ export default function OcdfgView({
     [tokensShown, metroLayout, result],
   );
   const dimForTokens = tokensShown && flows.status === 'ready' && flows.tokens.count > 0;
+  // The metro map's hover highlight: the tokens and flashes fade with the lines.
+  const [focusArcs, setFocusArcs] = useState<ReadonlySet<string> | null>(null);
+  // On the metro map: the start and end places flash, the self loops count (metroPulses).
+  const pulseLayer = useRef<SVGGElement | null>(null);
+  const tokenEffects = useMemo(
+    () => (tokensShown && metroLayout ? metroAnimationEffects(metroLayout, colors, pulseLayer) : null),
+    [tokensShown, metroLayout, colors],
+  );
   const [hoverType, setHoverType] = useState<string | null>(null);
 
   // --- per-type filter, folded into the object type panel ----------------------
@@ -335,7 +344,7 @@ export default function OcdfgView({
   // layout panel keeps the graph clear when there is room for that.
   const wrapRef = useRef<HTMLDivElement | null>(null);
   // The lock: the page scrolls over the graph; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
-  const lock = useCanvasLock(initialInteractionLocked, wrapRef);
+  const lock = useCanvasLock(initialInteractionLocked);
   const locked = lock.locked;
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -438,7 +447,9 @@ export default function OcdfgView({
           highlightType={hoverType}
           hoverFocus={deferredOptions.metroHoverFocus}
           tokenLayerRef={tokensShown ? tokenLayer : undefined}
+          pulseLayerRef={tokensShown ? pulseLayer : undefined}
           dimArcs={dimForTokens}
+          onFocusChange={tokensShown ? setFocusArcs : undefined}
         />
       )}
       {!metro && result && result.nodes.length > 0 && (
@@ -668,6 +679,8 @@ export default function OcdfgView({
           state={flows}
           layer={tokenLayer}
           paths={tokenPaths}
+          effects={tokenEffects}
+          focusArcs={metroLayout ? focusArcs : null}
           colors={colors}
           variantLimit={sliderMode === 'variants' ? sliderValue : undefined}
         />

@@ -143,7 +143,7 @@ export function OcpnNetCanvas({
   const flowRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   // The lock: the page scrolls over the net; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
-  const lock = useCanvasLock(initialInteractionLocked, containerRef);
+  const lock = useCanvasLock(initialInteractionLocked);
   // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
   const locked = !lock.open;
   /**

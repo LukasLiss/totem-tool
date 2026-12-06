@@ -4,8 +4,11 @@ The individual directly-follows steps of the OC-DFG, for its token animation.
 Every step is one object moving from one of its events to its next event:
 object ``o`` of type ``T`` goes from activity ``A`` (at its event's time) to
 activity ``B`` (at the next event's time). Aggregated per ``(T, A, B)`` these
-steps are exactly the arcs of ``NewOCDFGDb.from_ocel_db``; start and end arcs
-have no time of their own and are left out.
+steps are exactly the arcs of ``NewOCDFGDb.from_ocel_db``. Start and end arcs
+are no movement: an object is created by its first event and leaves with its
+last one. So instead of steps, each object's first and last event are listed
+(``starts``, ``ends``); per ``(T, A)`` they add up to the start arc into ``A``
+and the end arc out of ``A``. An object with a single event is in both.
 
 This module deliberately repeats the per-object event sequence of
 ``NewOCDFGDb.from_ocel_db`` instead of sharing code with it, so the graph
@@ -49,7 +52,7 @@ def ocdfg_flows_from_ocel_db(
             {
                 "activities":   [str, ...],
                 "object_types": [str, ...],
-                "objects": {
+                "objects": {        # those with a step first, then those with one event
                     "type":         [index into object_types, ...],
                     "variant_rank": [int, ...] or None,
                 },
@@ -60,6 +63,12 @@ def ocdfg_flows_from_ocel_db(
                     "start":    [unix seconds, ...],
                     "duration": [seconds, ...],   # raw, may be 0
                 },
+                "starts": {         # each object's first event, sorted by time
+                    "object":   [index into objects, ...],
+                    "activity": [index into activities, ...],
+                    "time":     [unix seconds, ...],
+                },
+                "ends": {...},      # each object's last event, likewise
                 "total_objects": int,   # objects with at least one step
             }
     """
@@ -100,27 +109,59 @@ def ocdfg_flows_from_ocel_db(
         WHERE next_activity IS NOT NULL
         ORDER BY timestamp_unix, obj_id, event_id
     """
-    steps = (
-        ocel_db.conn.execute(sql, params).pl()
-        if params
-        else ocel_db.conn.execute(sql).pl()
-    )
+    # Each object's first and last event (one row for both if it has one event).
+    ends_sql = f"""
+        WITH numbered AS (
+            SELECT
+                o.obj_id,
+                o.obj_type,
+                e.activity,
+                e.timestamp_unix,
+                ROW_NUMBER() OVER (PARTITION BY eo.obj_id ORDER BY e.timestamp_unix, e.event_id) AS first_rank,
+                ROW_NUMBER() OVER (PARTITION BY eo.obj_id ORDER BY e.timestamp_unix DESC, e.event_id DESC) AS last_rank
+            FROM events e
+            JOIN event_object eo ON e.event_id = eo.event_id
+            JOIN objects o       ON eo.obj_id  = o.obj_id
+            {type_filter}
+        )
+        SELECT obj_id, obj_type, activity, timestamp_unix AS time,
+               first_rank = 1 AS is_first, last_rank = 1 AS is_last
+        FROM numbered
+        WHERE first_rank = 1 OR last_rank = 1
+        ORDER BY timestamp_unix, obj_id
+    """
+
+    def run(query: str) -> pl.DataFrame:
+        return ocel_db.conn.execute(query, params).pl() if params else ocel_db.conn.execute(query).pl()
+
+    steps = run(sql)
+    lifecycle = run(ends_sql)
     progress.report(0.6, "Preparing the animation data")
 
-    if steps.is_empty():
+    if steps.is_empty() and lifecycle.is_empty():
+        empty_events = {"object": [], "activity": [], "time": []}
         return {
             "activities": [],
             "object_types": [],
             "objects": {"type": [], "variant_rank": [] if variant_ranks else None},
             "flows": {"object": [], "source": [], "target": [], "start": [], "duration": []},
+            "starts": empty_events,
+            "ends": dict(empty_events),
             "total_objects": 0,
         }
 
     activities = sorted(
-        pl.concat([steps["source"], steps["target"]]).unique().to_list()
+        pl.concat([steps["source"], steps["target"], lifecycle["activity"]]).unique().to_list()
     )
-    # One row per object, in order of its first step.
-    objects = steps.select(["obj_id", "obj_type"]).unique("obj_id", keep="first", maintain_order=True)
+    # One row per object: those with a step in order of their first step (as
+    # before), then those with a single event.
+    stepped = steps.select(["obj_id", "obj_type"]).unique("obj_id", keep="first", maintain_order=True)
+    single = (
+        lifecycle.select(["obj_id", "obj_type"])
+        .unique("obj_id", keep="first", maintain_order=True)
+        .join(stepped.select("obj_id"), on="obj_id", how="anti")
+    )
+    objects = pl.concat([stepped, single])
     object_ids = objects["obj_id"].to_list()
     object_type_names = sorted(objects["obj_type"].unique().to_list())
 
@@ -138,6 +179,13 @@ def ocdfg_flows_from_ocel_db(
                     rank_of[obj_id] = rank
         ranks = [rank_of.get(obj_id, 0) for obj_id in object_ids]
 
+    def events(rows: pl.DataFrame) -> dict:
+        return {
+            "object": indices(rows["obj_id"], object_ids),
+            "activity": indices(rows["activity"], activities),
+            "time": rows["time"].to_list(),
+        }
+
     progress.report(0.9, "Serializing the animation data")
     return {
         "activities": activities,
@@ -153,5 +201,7 @@ def ocdfg_flows_from_ocel_db(
             "start": steps["start"].to_list(),
             "duration": steps["duration"].to_list(),
         },
-        "total_objects": len(object_ids),
+        "starts": events(lifecycle.filter(pl.col("is_first"))),
+        "ends": events(lifecycle.filter(pl.col("is_last"))),
+        "total_objects": len(stepped),
     }
