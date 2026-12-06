@@ -11,7 +11,11 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
 import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
-import { LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
+import { Download, LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
+import { toast } from 'sonner';
+import { downloadSvgView } from '@/components/canvas/exportImage';
+import { metroExportLegend } from './metro/metroExportLegend';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { PillToggle } from '@/components/canvas/PillToggle';
 import { useFadeIn } from '@/components/canvas/fadeIn';
 import { Button } from '@/components/ui/button';
@@ -313,6 +317,26 @@ export default function OcdfgView({
     return sliderMode === 'weight'
       ? { text: `≥ ${value}`, active: value > 0 }
       : { text: `${value}/${max}`, active: value < max };
+  };
+  /** Download the metro map as on screen; with the legend, its types (and filters) and settings below it. */
+  const downloadView = (withLegend: boolean) => {
+    const svg = canvasRef.current?.svg();
+    if (!svg) return;
+    const legend =
+      withLegend && metroLayout
+        ? metroExportLegend({
+            types,
+            colors,
+            drawn: new Set(metroLayout.arcs.map((a) => a.type)),
+            sliderMode,
+            slider: (t) => (sliderMax[t] === undefined ? null : { value: sliderOf(t), max: sliderMax[t] }),
+            options: deferredOptions,
+          })
+        : null;
+    downloadSvgView(svg, 'ocdfg', 'png', { legend }).catch((err) => {
+      console.error(err);
+      toast.error('Export failed');
+    });
   };
   const resetTypeFilters = useCallback(
     () =>
@@ -650,6 +674,27 @@ export default function OcdfgView({
               >
                 <SlidersHorizontal className="h-4 w-4" />
               </Button>
+            )}
+            {metro && (
+              // What the canvas shows, as a PNG; with the legend, its object types in a strip below.
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="rounded-full h-9 w-9"
+                    title="Download the view as PNG"
+                    aria-label="Download the view as PNG"
+                  >
+                    <Download className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuItem onSelect={() => downloadView(false)}>PNG – graph only</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => downloadView(true)}>PNG – with legend</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             {canSaveAsset && fileId != null && (
               <SaveModelAssetButton

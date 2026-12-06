@@ -14,6 +14,7 @@ import {
 } from "@/react_component/orgamining/settings";
 import TooltipBox from "@/react_component/ResourceTooltip";
 import { toast } from "sonner";
+import { captureSvg, pageFontFamily, snapshotImage } from "@/components/canvas/exportImage";
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Download, Info, Loader2, LockIcon, MinusIcon, Network, Pause, Play, PlusIcon, ScanIcon, Search, SlidersHorizontal, Square, Timer, UnlockIcon, Users, Waypoints, X } from "lucide-react";
 import {
   forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, forceRadial,
@@ -3715,20 +3716,11 @@ function HandoverGraph({
     const PANEL_H = HEADER_H + PAD + CONTENT_ROWS * ROW_H + PAD;
     const TOTAL_H = GRAPH_H + PANEL_H;
 
-    // Render SVG to image (shared by both canvases)
-    const clone = svg.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    clone.setAttribute("width", String(EXPORT_W));
-    clone.setAttribute("height", String(GRAPH_H));
-    const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    bg.setAttribute("x", String(vb.x)); bg.setAttribute("y", String(vb.y));
-    bg.setAttribute("width", String(vb.w)); bg.setAttribute("height", String(vb.h));
-    bg.setAttribute("fill", "white");
-    clone.insertBefore(bg, clone.firstChild);
-    const svgUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml;charset=utf-8" }));
-    const img = new Image();
-    await new Promise<void>(resolve => { img.onload = () => resolve(); img.src = svgUrl; });
-    URL.revokeObjectURL(svgUrl);
+    // Render SVG to image (shared by both canvases), with the page's font.
+    const img = await snapshotImage(captureSvg(svg, {
+      frame: { viewBox: vb, width: EXPORT_W, height: GRAPH_H },
+      background: "white",
+    }));
 
     // The graph area is the same in every detail level; only what sits under
     // it differs, so the recorder can always paint dots into this rectangle.
@@ -3745,7 +3737,7 @@ function HandoverGraph({
     }
 
     // ── Graph-only canvas (graph + compact color legend, three columns) ──
-    const FONT = "-apple-system, BlinkMacSystemFont, sans-serif";
+    const FONT = pageFontFamily(svg);
     const COLOR_ROWS = 1 + Math.max(nodeTypes.length, boTypes.length, scaleRows);
     const COLOR_PANEL_H = PAD + Math.ceil(COLOR_ROWS) * ROW_H + PAD;
     const GRAPH_ONLY_H = GRAPH_H + COLOR_PANEL_H;
@@ -4067,7 +4059,11 @@ function HandoverGraph({
             setNodeTooltip(t => t?.pinned ? null : t);
             setHighlightedObjectType(null);
           }}
-          style={{ cursor: dragId || isPanning ? "grabbing" : interactionLocked ? "default" : "grab", display: "block", ...fadeInStyle(awaitingFit) }}
+          style={{
+            cursor: dragId || isPanning ? "grabbing" : interactionLocked ? "default" : "grab",
+            display: "block",
+            ...fadeInStyle(awaitingFit),
+          }}
         >
           <defs>
             {boTypes.map(bt => {

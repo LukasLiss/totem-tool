@@ -22,6 +22,9 @@ export interface Aspect {
 
 export type AspectGroup = 'Structure' | 'Object types' | 'Arcs' | 'Look';
 
+/** The aspects the metro style follows; the others only shape the lanes style. */
+export const METRO_ASPECTS = new Set<string>(['blockDetection', 'flowMethod', 'parallelArcs', 'metroWidthScope']);
+
 export const ASPECTS: Aspect[] = [
   // ------------------------------------------------------------- Structure
   {

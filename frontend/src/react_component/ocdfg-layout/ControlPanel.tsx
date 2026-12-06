@@ -1,6 +1,6 @@
 /** The option controls of the OC-DFG layout panel, grouped by aspect. */
 import { ArrowDown, ArrowUp, LayoutGrid } from 'lucide-react';
-import { ASPECTS, NUMERIC_BOUNDS, type Aspect, type AspectGroup, type NumericOption } from './options';
+import { ASPECTS, METRO_ASPECTS, NUMERIC_BOUNDS, type Aspect, type AspectGroup, type NumericOption } from './options';
 import type { LayoutOptions } from './types';
 
 interface ControlPanelProps {
@@ -13,9 +13,6 @@ interface ControlPanelProps {
   /** The metro style: only the options it reads (see metroDfgLayout). */
   metro?: boolean;
 }
-
-/** The aspects the metro style follows; the others only shape the lanes style. */
-const METRO_ASPECTS = new Set<string>(['blockDetection', 'flowMethod', 'parallelArcs', 'metroWidthScope']);
 
 const GROUPS: AspectGroup[] = ['Structure', 'Object types', 'Arcs', 'Look'];
 
