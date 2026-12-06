@@ -81,13 +81,14 @@ export function chevronMarks(points: Pt[], chosen: number[] = [], rows: number[]
 export function bundleChevrons(
   arcs: MetroArc[],
   stations: ReadonlyArray<{ y: number; h: number }> = [],
-): Array<ChevronMark & { width: number; type: string }> {
+): Array<ChevronMark & { width: number; type: string; arcs: string[] }> {
   const rows = stationRows(stations);
   const chosen = chevronRows(rows);
-  const all: Array<ChevronMark & { width: number; type: string }> = [];
+  // `arcs`: the lines a (merged) chevron stands on, so it fades with them.
+  const all: Array<ChevronMark & { width: number; type: string; arcs: string[] }> = [];
   for (const arc of arcs) {
     if (!arc.detour) continue;
-    for (const m of chevronMarks(arc.path?.points ?? arc.points, chosen, rows)) all.push({ ...m, width: arc.width, type: arc.type });
+    for (const m of chevronMarks(arc.path?.points ?? arc.points, chosen, rows)) all.push({ ...m, width: arc.width, type: arc.type, arcs: [arc.id] });
   }
   // Touching neighbours, left to right, at (nearly) the same height become one.
   all.sort((a, b) => a.type.localeCompare(b.type) || a.angle - b.angle || a.x - b.x || a.y - b.y);
@@ -101,8 +102,9 @@ export function bundleChevrons(
     if (join) {
       join.m.width = m.x + m.width / 2 - join.lo;
       join.m.x = join.lo + join.m.width / 2;
+      join.m.arcs.push(...m.arcs);
     } else {
-      const own = { ...m };
+      const own = { ...m, arcs: [...m.arcs] };
       out.push(own);
       spans.push({ lo: left, m: own });
     }

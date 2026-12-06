@@ -324,6 +324,12 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
       0.1 + 0.75 * (longest > 0 ? (a.avgLeadTime ?? 0) / longest : 0);
   }, [options.arcDurationShade, result.arcs, result.selfLoops]);
 
+  // The open hand only on the background, where grabbing is what one does:
+  // over lines and nodes the arrow, whose tip points exactly (the hand's
+  // middle can't tell two neighbouring lines apart). While dragging, the
+  // closed hand everywhere.
+  const itemCursor = grabbing ? 'inherit' : 'default';
+
   return (
     <div ref={wrapRef} className={`relative h-full w-full overflow-hidden ${className ?? ''}`}>
       <svg
@@ -367,7 +373,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
                 <rect x={l.x} y={l.y} width={l.width} height={l.height} rx={12} fill={color(l.type)} fillOpacity={active ? 0.1 : 0.06} stroke={color(l.type)} strokeOpacity={active ? 0.45 : 0.18} strokeDasharray="4 4" />
                 <g
                   data-testid={`lane-title-${l.type}`}
-                  style={{ cursor: 'pointer' }}
+                  style={{ cursor: grabbing ? 'inherit' : 'pointer' }}
                   onMouseEnter={() => setLaneHover(l.type)}
                   onMouseLeave={() => setLaneHover((t) => (t === l.type ? null : t))}
                 >
@@ -398,7 +404,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
           ))}
 
         {/* Everything arc-like sits in one group, so the token animation can fade it. */}
-        <g opacity={dimArcs ? DIMMED_ARC_OPACITY : undefined} data-testid="ocdfg-arc-layer">
+        <g opacity={dimArcs ? DIMMED_ARC_OPACITY : undefined} style={{ cursor: itemCursor }} data-testid="ocdfg-arc-layer">
         {/* Halos first, so crossings read as over/under. */}
         {o.arcHalo &&
           result.arcs.map((a) =>
@@ -466,6 +472,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         })}
         </g>
 
+        <g style={{ cursor: itemCursor }}>
         {result.nodes.map((n) => (
           <NodeShape
             key={n.id}
@@ -478,6 +485,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
             onLeave={() => setHover(null)}
           />
         ))}
+        </g>
 
         {o.arcLabels === 'frequency' && (
           <g opacity={dimArcs ? DIMMED_ARC_OPACITY : undefined}>

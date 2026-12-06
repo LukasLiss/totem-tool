@@ -100,6 +100,13 @@ export default function ControlPanel({ options, onChange, onGallery, laneOrder =
               <>
                 {!metro && <Toggle label="Node width fits label" checked={o.fitNodeWidth} onChange={(v) => onChange({ fitNodeWidth: v })} />}
                 <Toggle label="Show frequencies" checked={o.showFrequencies} onChange={(v) => onChange({ showFrequencies: v })} />
+                {metro && (
+                  <Toggle
+                    label="Highlight connections on hover"
+                    checked={o.metroHoverFocus}
+                    onChange={(v) => onChange({ metroHoverFocus: v })}
+                  />
+                )}
                 {!metro && <Toggle label="Show layers (debug)" checked={o.showRanks} onChange={(v) => onChange({ showRanks: v })} />}
               </>
             )}

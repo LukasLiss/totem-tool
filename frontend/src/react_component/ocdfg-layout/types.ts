@@ -135,6 +135,8 @@ export interface LayoutOptions {
   widthNormalization: WidthNormalization;
   /** Metro style: line widths scaled within each object type, or on one scale for the whole map. */
   metroWidthScope: MetroWidthScope;
+  /** Metro style: pointing at an activity, a line or a terminal keeps its connections in view and fades the rest. */
+  metroHoverFocus: boolean;
   minWidth: number;
   maxWidth: number;
   arrowStyle: ArrowStyle;

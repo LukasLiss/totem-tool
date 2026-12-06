@@ -12,6 +12,7 @@ import { HoverTooltip, type TooltipRow } from '../../MetricTooltip';
 import { bestFit, type FitRect } from '../fitMargins';
 import type { LabCanvasHandle } from '../LabCanvas';
 import type { MetroArc, MetroDfgLayout } from './metroDfgLayout';
+import { metroFocus, sameTarget, stationNeighbours, type MetroFocus, type MetroFocusTarget, type Neighbour } from './hoverFocus';
 import { MetroDfgDefs, MetroDfgSvg, type MetroHover } from './MetroDfgSvg';
 import { METRO_FONT } from './useMetroDfgLayout';
 
@@ -32,6 +33,8 @@ interface Props {
   fitKey?: string;
   onFittedChange?: (fitted: boolean) => void;
   highlightType?: string | null;
+  /** Pointing at an activity, a dot, a line or a terminal keeps its connections in view and fades the rest. */
+  hoverFocus?: boolean;
   fadeHidden?: boolean;
   onSized?: () => void;
 }
@@ -60,6 +63,7 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
     fitKey,
     onFittedChange,
     highlightType = null,
+    hoverFocus = true,
     fadeHidden,
     onSized,
   },
@@ -209,6 +213,31 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
   };
 
   const [hover, setHover] = useState<MetroHover | null>(null);
+  // What the focus follows: set at once, let go only after a moment, so the
+  // pointer crossing the gap between two things doesn't flash the whole map.
+  const [target, setTarget] = useState<MetroFocusTarget | null>(null);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    },
+    [],
+  );
+  const onHover = useCallback((h: MetroHover | null) => {
+    setHover(h);
+    if (leaveTimer.current) {
+      clearTimeout(leaveTimer.current);
+      leaveTimer.current = null;
+    }
+    const next = h ? focusTargetOf(h) : null;
+    if (next) setTarget((prev) => (sameTarget(prev, next) ? prev : next));
+    else leaveTimer.current = setTimeout(() => setTarget(null), LEAVE_GRACE_MS);
+  }, []);
+  // Not while dragging the map; the legend's type when nothing is pointed at.
+  const focus = useMemo<MetroFocus | null>(() => {
+    if (hoverFocus && target && !grabbing) return metroFocus(layout, target);
+    return highlightType ? metroFocus(layout, { kind: 'type', type: highlightType }) : null;
+  }, [hoverFocus, target, grabbing, layout, highlightType]);
   const labelOf = useMemo(() => {
     const byId = new Map(layout.stations.map((s) => [s.id, s]));
     return (id: string) => {
@@ -222,7 +251,14 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
     const byEnds = new Map(layout.arcs.filter((a) => a.cls === 'interleave').map((a) => [`${a.type}|${a.source}|${a.target}`, a]));
     return (a: MetroArc) => byEnds.get(`${a.type}|${a.target}|${a.source}`);
   }, [layout.arcs]);
-  const tooltip = useMemo(() => (hover ? describe(hover, labelOf, reverseOf) : null), [hover, labelOf, reverseOf]);
+  const neighboursOf = useCallback(
+    (id: string, type?: string) => stationNeighbours(layout, id, type),
+    [layout],
+  );
+  const tooltip = useMemo(
+    () => (hover ? describe(hover, labelOf, reverseOf, hoverFocus ? neighboursOf : null) : null),
+    [hover, labelOf, reverseOf, hoverFocus, neighboursOf],
+  );
 
   return (
     <div ref={wrapRef} className="relative h-full w-full overflow-hidden">
@@ -250,7 +286,12 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
         data-testid="ocdfg-metro"
       >
         <MetroDfgDefs />
-        <MetroDfgSvg layout={layout} colors={colors} focusType={highlightType} showFrequencies={showFrequencies} onHover={setHover} />
+        {/* The open hand only on the background, where grabbing is what one does: over
+            lines and stations the arrow, whose tip points exactly (the hand's middle
+            can't tell two neighbouring lines apart). While dragging, the closed hand. */}
+        <g style={{ cursor: grabbing ? 'inherit' : 'default' }}>
+          <MetroDfgSvg layout={layout} colors={colors} focus={focus} showFrequencies={showFrequencies} onHover={onHover} />
+        </g>
       </svg>
       {hover && tooltip && !grabbing && <HoverTooltip x={hover.x} y={hover.y} title={tooltip.title} rows={tooltip.rows} />}
     </div>
@@ -259,10 +300,24 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
 
 export default MetroDfgCanvas;
 
+/** How long the focus stays after the pointer left (ms). */
+const LEAVE_GRACE_MS = 120;
+/** Neighbours named in the tooltip's before/after rows; the rest are counted. */
+const NEIGHBOURS_SHOWN = 3;
+
+/** What pointing at `h` focuses: a terminal stands for its object type's route. */
+function focusTargetOf(h: MetroHover): MetroFocusTarget {
+  if (h.kind === 'arc') return { kind: 'arc', id: h.arc.id };
+  const s = h.station;
+  if (s.kind !== 'activity') return { kind: 'type', type: s.types[0] };
+  return h.type ? { kind: 'station', id: s.id, type: h.type } : { kind: 'station', id: s.id };
+}
+
 function describe(
   hover: MetroHover,
   labelOf: (id: string) => string,
   reverseOf: (a: MetroArc) => MetroArc | undefined,
+  neighboursOf: ((id: string, type?: string) => { before: Neighbour[]; after: Neighbour[] }) | null,
 ): { title: string; rows: TooltipRow[] } {
   if (hover.kind === 'arc') {
     const a = hover.arc;
@@ -291,11 +346,26 @@ function describe(
   }
   const s = hover.station;
   if (s.kind !== 'activity') return { title: `${s.types[0]} ${s.kind}`, rows: [] };
+  const type = hover.type;
   const rows: TooltipRow[] = [
     { label: 'Frequency', value: s.frequency.toLocaleString() },
-    { label: s.types.length > 1 ? 'Object types' : 'Object type', value: s.types.join(', ') },
+    type
+      ? { label: 'Object type', value: type }
+      : { label: s.types.length > 1 ? 'Object types' : 'Object type', value: s.types.join(', ') },
   ];
+  if (neighboursOf) {
+    // Who comes directly before and after (of the dot's type, if on a dot).
+    const { before, after } = neighboursOf(s.id, type);
+    const list = (ns: Neighbour[]) => {
+      const named = ns.slice(0, NEIGHBOURS_SHOWN).map((n) => `${labelOf(n.id)} (${n.weight.toLocaleString()})`);
+      if (ns.length > NEIGHBOURS_SHOWN) named.push(`+${ns.length - NEIGHBOURS_SHOWN} more`);
+      return named.join(', ');
+    };
+    if (before.length) rows.push({ label: 'Before', value: list(before) });
+    if (after.length) rows.push({ label: 'After', value: list(after) });
+  }
   for (const l of s.selfLoops) {
+    if (type && l.type !== type) continue;
     const time = l.avgLeadTime != null ? ` · ${formatDuration(l.avgLeadTime)}` : '';
     rows.push({ label: `Repeats (${l.type})`, value: `${l.weight.toLocaleString()}${time}` });
   }

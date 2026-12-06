@@ -6,36 +6,57 @@
 import { memo, useMemo } from 'react';
 import { bundleChevrons } from './chevrons';
 import { curveHead } from './curveHead';
+import type { MetroFocus } from './hoverFocus';
+import { arcShapes, nearestArc } from './nearestArc';
 import { METRO, roundedPath, type MetroArc, type MetroDfgLayout, type MetroStation } from './metroDfgLayout';
 
 export type MetroHover =
   | { kind: 'arc'; arc: MetroArc; x: number; y: number }
-  | { kind: 'station'; station: MetroStation; x: number; y: number };
+  /** `type`: the dot pointed at, if the pointer is on one. */
+  | { kind: 'station'; station: MetroStation; type?: string; x: number; y: number };
 
 interface Props {
   layout: MetroDfgLayout;
   colors: Record<string, string>;
-  /** Object type to emphasise; the others fade. */
-  focusType?: string | null;
+  /** What stays in view (hoverFocus); the rest fades. */
+  focus?: MetroFocus | null;
   showFrequencies?: boolean;
   onHover?: (hover: MetroHover | null) => void;
 }
 
 const FALLBACK = '#64748b';
 const FADED = 0.12;
+/** How far past a line's edge the pointer still counts as on it (map units, as the hover band). */
+const ARC_REACH = 6;
+/** Fading in and out with the focus, softly. */
+const SOFT = { transition: 'opacity 160ms ease-out' } as const;
 /** Interleaving arcs sit faint in the background. */
 const INTERLEAVE_OPACITY = 0.4;
 
 /** Below this width a chevron is drawn in the line's colour around it, above it white inside. */
 const THIN = 5;
 
-function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, onHover }: Props) {
+function MetroDfgSvgInner({ layout, colors, focus = null, showFrequencies = true, onHover }: Props) {
   const color = (t: string) => colors[t] ?? FALLBACK;
-  const fade = (t: string) => (focusType && focusType !== t ? FADED : 1);
+  const arcFade = (id: string) => (focus && !focus.arcs.has(id) ? FADED : 1);
+  const stationFade = (id: string) => (focus && !focus.stations.has(id) ? FADED : 1);
+  // Within a station kept in view, the dots of the types that don't connect fade.
+  const dotFade = (station: string, type: string) => {
+    const kept = focus?.stations.get(station);
+    return kept && !kept.has(type) ? FADED : 1;
+  };
   const hoverAt = (e: React.MouseEvent) => ({ x: e.clientX, y: e.clientY });
   const chevrons = useMemo(() => bundleChevrons(layout.arcs, layout.stations), [layout.arcs, layout.stations]);
 
   const stationById = useMemo(() => new Map(layout.stations.map((st) => [st.id, st])), [layout.stations]);
+  // The hover bands overlap in bundles: the line nearest to the pointer is the one pointed at.
+  const shapes = useMemo(() => arcShapes(layout.arcs), [layout.arcs]);
+  const arcAt = (e: React.MouseEvent, fallback: MetroArc): MetroArc => {
+    const ctm = (e.currentTarget as SVGGraphicsElement).ownerSVGElement?.getScreenCTM();
+    if (!ctm) return fallback;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+    return nearestArc(shapes, p, ARC_REACH) ?? fallback;
+  };
   /** `inLayer`: drawn in the interleaving layer, which carries the faintness for all its arcs at once. */
   const renderArc = (arc: MetroArc, inLayer = false) => {
     if (arc.points.length < 2) return null;
@@ -59,8 +80,9 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
     return (
       <g
         key={arc.id}
-        opacity={fade(arc.type) * (faint && !inLayer ? INTERLEAVE_OPACITY : 1)}
-        onMouseMove={onHover ? (e) => onHover({ kind: 'arc', arc, ...hoverAt(e) }) : undefined}
+        opacity={arcFade(arc.id) * (faint && !inLayer ? INTERLEAVE_OPACITY : 1)}
+        style={SOFT}
+        onMouseMove={onHover ? (e) => onHover({ kind: 'arc', arc: arcAt(e, arc), ...hoverAt(e) }) : undefined}
         onMouseLeave={onHover ? () => onHover(null) : undefined}
       >
         <path d={d} stroke="transparent" strokeWidth={Math.max(10, arc.width + 6)} />
@@ -96,7 +118,8 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
               transform={`translate(${m.x},${m.y}) rotate(${m.angle})`}
               stroke={thin ? color(m.type) : '#fff'}
               strokeWidth={thin ? 1.4 : 1.5}
-              opacity={fade(m.type)}
+              opacity={focus && !m.arcs.some((id) => focus.arcs.has(id)) ? FADED : 1}
+              style={SOFT}
             />
           );
         })}
@@ -104,10 +127,15 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
 
       {/* Stations */}
       {layout.stations.map((st) => {
-        const stationFade = focusType && !st.types.includes(focusType) ? FADED : 1;
+        const opacity = stationFade(st.id);
+        const primary = focus?.primary.has(st.id) ?? false;
         const hover = onHover
           ? {
-              onMouseMove: (e: React.MouseEvent) => onHover({ kind: 'station', station: st, ...hoverAt(e) }),
+              onMouseMove: (e: React.MouseEvent) => {
+                // On a dot: that object type only.
+                const type = (e.target as Element).getAttribute?.('data-dot-type') ?? undefined;
+                onHover({ kind: 'station', station: st, type, ...hoverAt(e) });
+              },
               onMouseLeave: () => onHover(null),
             }
           : {};
@@ -116,7 +144,7 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
           const dot = st.dots[0];
           const c = color(type);
           return (
-            <g key={st.id} opacity={fade(type)} {...hover}>
+            <g key={st.id} opacity={opacity} style={SOFT} {...hover}>
               <circle cx={dot.x} cy={dot.y} r={METRO.terminalR} fill="#fff" stroke={c} strokeWidth={3} />
               {st.kind === 'end' && <circle cx={dot.x} cy={dot.y} r={2.6} fill={c} />}
               {st.kind === 'start' && (
@@ -133,10 +161,30 @@ function MetroDfgSvgInner({ layout, colors, focusType, showFrequencies = true, o
         if (showFrequencies) second.push({ text: st.frequency.toLocaleString(), fill: '#64748b' });
         for (const s of st.selfLoops) second.push({ text: `↻ ${s.weight.toLocaleString()}`, fill: color(s.type) });
         return (
-          <g key={st.id} opacity={stationFade} {...hover}>
-            <rect x={cap.x} y={cap.y} width={cap.w} height={cap.h} rx={cap.h / 2} fill="#fff" stroke="#334155" strokeWidth={1.3} />
+          <g key={st.id} opacity={opacity} style={SOFT} {...hover}>
+            <rect
+              x={cap.x}
+              y={cap.y}
+              width={cap.w}
+              height={cap.h}
+              rx={cap.h / 2}
+              fill="#fff"
+              stroke={primary ? '#0f172a' : '#334155'}
+              strokeWidth={primary ? 2.2 : 1.3}
+            />
             {st.dots.map((d) => (
-              <circle key={d.type} cx={d.x} cy={d.y} r={METRO.dotR} fill="#fff" stroke={color(d.type)} strokeWidth={2.6} opacity={fade(d.type)} />
+              <circle
+                key={d.type}
+                data-dot-type={d.type}
+                cx={d.x}
+                cy={d.y}
+                r={METRO.dotR}
+                fill="#fff"
+                stroke={color(d.type)}
+                strokeWidth={2.6}
+                opacity={dotFade(st.id, d.type)}
+                style={SOFT}
+              />
             ))}
             <rect x={card.x} y={card.y} width={card.w} height={card.h} rx={6} fill="#fff" stroke="#e2e8f0" filter="url(#metro-card-shadow)" />
             <text

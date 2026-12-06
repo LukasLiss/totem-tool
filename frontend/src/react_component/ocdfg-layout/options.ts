@@ -316,7 +316,7 @@ export const NUMERIC_BOUNDS = {
 export type NumericOption = keyof typeof NUMERIC_BOUNDS;
 
 /** Switches among the options. */
-export const BOOLEAN_OPTIONS = ['mergePoints', 'arcHalo', 'arcDurationShade', 'fitNodeWidth', 'showFrequencies', 'showLanes', 'showRanks'] as const satisfies ReadonlyArray<keyof LayoutOptions>;
+export const BOOLEAN_OPTIONS = ['mergePoints', 'arcHalo', 'arcDurationShade', 'fitNodeWidth', 'showFrequencies', 'showLanes', 'showRanks', 'metroHoverFocus'] as const satisfies ReadonlyArray<keyof LayoutOptions>;
 
 export const ASPECT_BY_KEY: Partial<Record<keyof LayoutOptions, Aspect>> = Object.fromEntries(
   ASPECTS.map((a) => [a.key, a]),
@@ -349,6 +349,7 @@ export const DEFAULT_OPTIONS: LayoutOptions = {
   widthScale: 'sqrt',
   widthNormalization: 'perType',
   metroWidthScope: 'type',
+  metroHoverFocus: true,
   minWidth: 1.2,
   maxWidth: 6,
   arrowStyle: 'triangle',

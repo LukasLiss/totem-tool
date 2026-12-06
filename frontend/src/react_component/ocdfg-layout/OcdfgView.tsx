@@ -422,6 +422,7 @@ export default function OcdfgView({
           fadeHidden={fadeHidden}
           onSized={revealGraph}
           highlightType={hoverType}
+          hoverFocus={deferredOptions.metroHoverFocus}
         />
       )}
       {!metro && result && result.nodes.length > 0 && (
