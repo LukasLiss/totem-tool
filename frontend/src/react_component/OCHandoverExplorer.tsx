@@ -51,6 +51,8 @@ import { defaultSpeed, fmtPlaybackTime } from "@/components/canvas/playback";
 import { panelAtPill, roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
 import { FIT_GAP, bestFit, pillRect, type FitRect } from "@/components/canvas/canvasFit";
 import { useCanvasGestures } from "@/components/canvas/useCanvasGestures";
+import { CanvasLockHint } from "@/components/canvas/CanvasLockHint";
+import { lockButtonTitle, useCanvasLock } from "@/components/canvas/useCanvasLock";
 import { useFitAvoidRects } from "@/components/canvas/useFitAvoidRects";
 import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { type Size } from "@/react_component/orgamining/canvasGeometry";
@@ -3591,8 +3593,14 @@ function HandoverGraph({
    * The lock (pill) switches all of it off, so the page scrolls over the
    * tile; it starts locked, as the DFG does.
    */
-  const [interactionLocked, setInteractionLocked] = useState(true);
-  useCanvasGestures(svgRef, !interactionLocked, {
+  const lockAreaRef = useRef<HTMLDivElement | null>(null);
+  const lock = useCanvasLock(true, lockAreaRef);
+  // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
+  const interactionLocked = !lock.open;
+  useCanvasGestures(svgRef, interactionLocked ? 'locked' : true, {
+    ...lock.gestures,
+    // A double-click fits the view, as the fit button.
+    onDoubleClick: fitToView,
     onPan: (dx, dy) => {
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect || rect.width === 0 || rect.height === 0) return;
@@ -4025,7 +4033,8 @@ function HandoverGraph({
 
   return (
     <div className={embedded ? "absolute inset-0" : "space-y-3"}>
-      <div className={embedded ? "w-full h-full relative" : "relative"}>
+      <div ref={lockAreaRef} className={embedded ? "w-full h-full relative" : "relative"}>
+      <CanvasLockHint hint={lock.hint} />
       <div
         ref={containerRef}
         className={
@@ -4278,13 +4287,15 @@ function HandoverGraph({
           </Button>
           <Button
             type="button"
-            variant={interactionLocked ? "secondary" : "outline"}
+            variant={lock.locked ? "secondary" : "outline"}
             size="icon"
-            onClick={() => setInteractionLocked(prev => !prev)}
+            onClick={() => lock.setLocked(prev => !prev)}
             className="rounded-full h-9 w-9"
-            title={interactionLocked ? "Unlock interactions" : "Lock interactions"}
+            title={lockButtonTitle(lock.locked)}
+            aria-label={lock.locked ? "Unlock interactions" : "Lock interactions"}
+            aria-pressed={lock.locked}
           >
-            {interactionLocked ? <UnlockIcon className="h-4 w-4" /> : <LockIcon className="h-4 w-4" />}
+            {lock.locked ? <LockIcon className="h-4 w-4" /> : <UnlockIcon className="h-4 w-4" />}
           </Button>
           {pillLeading}
           <Button

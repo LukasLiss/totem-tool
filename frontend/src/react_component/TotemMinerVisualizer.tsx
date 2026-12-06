@@ -37,6 +37,8 @@ import { ControlPill } from '@/components/canvas/ControlPill';
 import type { PillRegion, PillSpot } from '@/components/canvas/pillSpots';
 import { FIT_GAP, bestFit, pillRect } from '@/components/canvas/canvasFit';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
+import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
 import { createViewGlide, glideDuration } from '@/components/canvas/viewGlide';
 import { fadeInStyle, useFadeIn } from '@/components/canvas/fadeIn';
 import { useFitAvoidRects } from '@/components/canvas/useFitAvoidRects';
@@ -416,7 +418,6 @@ function TotemMinerVisualizer({
     setZoom(view.zoom);
     setPan({ x: view.x, y: view.y });
   }, []);
-  const [panLocked, setPanLocked] = useState(true);
   const isPanning = useRef(false);
   const panStart = useRef({ x: 0, y: 0 });
   const panOrigin = useRef({ x: 0, y: 0 });
@@ -437,6 +438,11 @@ function TotemMinerVisualizer({
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
+  // The lock: the page scrolls over the model; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
+  const lock = useCanvasLock(true, containerRef);
+  // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
+  const panLocked = !lock.open;
+  const setPanLocked = lock.setLocked;
   const svgRef = useRef<SVGSVGElement>(null);
   /** The drawn model (nodes, arcs, bubbles, labels), measured for the fit. */
   const contentRef = useRef<SVGGElement>(null);
@@ -711,7 +717,10 @@ function TotemMinerVisualizer({
    * pointer, two fingers on a touch screen do both. Dragging the background
    * stays as it is. The lock switches all of it off.
    */
-  useCanvasGestures(svgRef, !panLocked, {
+  useCanvasGestures(svgRef, panLocked ? 'locked' : true, {
+    ...lock.gestures,
+    // A double-click fits the view, as the fit button.
+    onDoubleClick: () => handleFit(),
     onPan: (dx, dy) => {
       viewGlide.cancel();
       setFitted(false);
@@ -827,11 +836,11 @@ function TotemMinerVisualizer({
     onControlsReady?.({
       processAreaScale: zoom,
       onProcessAreaScaleChange: setZoom,
-      autoZoomEnabled: !panLocked,
+      autoZoomEnabled: !lock.locked,
       onAutoZoomToggle: () => setPanLocked((v) => !v),
       minScale: 0.15, maxScale: 5, scaleStep: 0.05,
     });
-  }, [zoom, panLocked, onControlsReady]);
+  }, [zoom, lock.locked, setPanLocked, onControlsReady]);
 
   const computedHeight = typeof height === 'number' ? `${height}px` : height;
 
@@ -1181,6 +1190,8 @@ function TotemMinerVisualizer({
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
     >
+      <CanvasLockHint hint={lock.hint} />
+
       {/* Empty state */}
       {!eventLogId && (
         <VisualizerEmptyState
@@ -1262,13 +1273,15 @@ function TotemMinerVisualizer({
         </Button>
         <Button
           type="button"
-          variant={panLocked ? 'secondary' : 'outline'}
+          variant={lock.locked ? 'secondary' : 'outline'}
           size="icon"
           onClick={() => setPanLocked((v) => !v)}
           className="rounded-full h-9 w-9"
-          title={panLocked ? 'Unlock interactions' : 'Lock interactions'}
+          title={lockButtonTitle(lock.locked)}
+          aria-label={lock.locked ? 'Unlock interactions' : 'Lock interactions'}
+          aria-pressed={lock.locked}
         >
-          {panLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+          {lock.locked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
         </Button>
         {pillExtras}
       </ControlPill>

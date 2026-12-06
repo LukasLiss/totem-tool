@@ -7,6 +7,7 @@ import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo
 import { backgroundForTypes, textColorForBackground } from '@/utils/objectColors';
 import { HoverTooltip, type TooltipRow } from '../MetricTooltip';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import type { CanvasLock } from '@/components/canvas/useCanvasLock';
 import { bestFit, type FitRect } from './fitMargins';
 import { createViewGlide } from '@/components/canvas/viewGlide';
 import { fadeInStyle } from '@/components/canvas/fadeIn';
@@ -31,6 +32,8 @@ interface LabCanvasProps {
   interactive?: boolean;
   /** Pan and zoom with mouse/wheel (hover highlighting works either way). */
   panZoom?: boolean;
+  /** The host's lock (useCanvasLock): while it holds, the page scrolls over the graph unless ⌘/Ctrl is held. A double-click fits the view. */
+  lockGestures?: CanvasLock['gestures'];
   /** Layer above the graph for the token animation (drawn into by AnimationPanel). */
   tokenLayerRef?: React.Ref<SVGGElement>;
   /** Fade the arcs (token animation running), so the tokens stand out. */
@@ -87,6 +90,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     colors,
     interactive = true,
     panZoom = interactive,
+    lockGestures,
     tokenLayerRef,
     dimArcs = false,
     fitPadding,
@@ -209,7 +213,15 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; panning: boolean } | null>(null);
   // State, not just the ref: the cursor must open again as soon as the drag ends.
   const [grabbing, setGrabbing] = useState(false);
-  useCanvasGestures(svgRef, panZoom, {
+  useCanvasGestures(svgRef, panZoom ? true : lockGestures ? 'locked' : false, {
+    ...lockGestures,
+    // With the host's controls: a double-click fits the view, as the fit button.
+    onDoubleClick: lockGestures
+      ? () => {
+          setUserMoved(false);
+          glide.start(viewRef.current, fitBox, setView);
+        }
+      : undefined,
     onPan: (dx, dy) => {
       glide.cancel();
       const s = scaleOf();

@@ -5,6 +5,7 @@
  */
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import type { CanvasLock } from '@/components/canvas/useCanvasLock';
 import { createViewGlide } from '@/components/canvas/viewGlide';
 import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { HoverTooltip, type TooltipRow } from '../../MetricTooltip';
@@ -21,6 +22,8 @@ interface Props {
   colors: Record<string, string>;
   /** Pan and zoom with mouse/wheel (hovering works either way). */
   panZoom?: boolean;
+  /** The host's lock (useCanvasLock): while it holds, the page scrolls over the graph unless ⌘/Ctrl is held. A double-click fits the view. */
+  lockGestures?: CanvasLock['gestures'];
   showFrequencies?: boolean;
   fitPadding?: Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>;
   fitAvoid?: FitRect[];
@@ -49,6 +52,7 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
     layout,
     colors,
     panZoom = true,
+    lockGestures,
     showFrequencies = true,
     fitPadding,
     fitAvoid,
@@ -148,7 +152,15 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
 
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; panning: boolean } | null>(null);
   const [grabbing, setGrabbing] = useState(false);
-  useCanvasGestures(svgRef, panZoom, {
+  useCanvasGestures(svgRef, panZoom ? true : lockGestures ? 'locked' : false, {
+    ...lockGestures,
+    // With the host's controls: a double-click fits the view, as the fit button.
+    onDoubleClick: lockGestures
+      ? () => {
+          setUserMoved(false);
+          glide.start(viewRef.current, fitBox, setView);
+        }
+      : undefined,
     onPan: (dx, dy) => {
       glide.cancel();
       const s = scaleOf();

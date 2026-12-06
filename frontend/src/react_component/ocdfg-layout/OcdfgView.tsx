@@ -9,6 +9,8 @@
  * graph and reports its size so the surrounding box can follow it.
  */
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
+import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
 import { LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
 import { PillToggle } from '@/components/canvas/PillToggle';
 import { useFadeIn } from '@/components/canvas/fadeIn';
@@ -228,7 +230,6 @@ export default function OcdfgView({
   }, [result, metroLayout, held]);
 
   // --- toolbar state ----------------------------------------------------------
-  const [locked, setLocked] = useState(initialInteractionLocked);
   // The token animation's panel, opened from the pill; starts closed.
   const [animationOpen, setAnimationOpen] = useState(false);
   // The fit mode: on until the user zooms or pans, on again with the fit button.
@@ -319,6 +320,9 @@ export default function OcdfgView({
   // The view's size, for the automatic fit and the legend's default; the
   // layout panel keeps the graph clear when there is room for that.
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  // The lock: the page scrolls over the graph; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
+  const lock = useCanvasLock(initialInteractionLocked, wrapRef);
+  const locked = lock.locked;
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const el = wrapRef.current;
@@ -407,7 +411,8 @@ export default function OcdfgView({
           ref={canvasRef}
           layout={metroLayout}
           colors={colors}
-          panZoom={!detail && !locked}
+          panZoom={!detail && lock.open}
+          lockGestures={detail ? undefined : lock.gestures}
           showFrequencies={deferredOptions.showFrequencies}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
@@ -425,7 +430,8 @@ export default function OcdfgView({
           result={result}
           options={deferredOptions}
           colors={colors}
-          panZoom={!detail && !locked}
+          panZoom={!detail && lock.open}
+          lockGestures={detail ? undefined : lock.gestures}
           tokenLayerRef={tokensOn && canAnimateTokens ? tokenLayer : undefined}
           dimArcs={tokensOn && canAnimateTokens && flows.status === 'ready' && flows.tokens.count > 0}
           fitPadding={fitPadding}
@@ -440,6 +446,8 @@ export default function OcdfgView({
       )}
 
       {children}
+
+      {!detail && <CanvasLockHint hint={lock.hint} />}
 
       {layoutError && (
         <div className="absolute inset-x-0 top-1/2 z-10 text-center text-sm text-red-600">The layout failed: {layoutError}</div>
@@ -572,11 +580,13 @@ export default function OcdfgView({
               type="button"
               variant={locked ? 'secondary' : 'outline'}
               size="icon"
-              onClick={() => setLocked((prev) => !prev)}
+              onClick={() => lock.setLocked((prev) => !prev)}
               className="rounded-full h-9 w-9"
-              title={locked ? 'Unlock interactions' : 'Lock interactions'}
+              title={lockButtonTitle(locked)}
+              aria-label={locked ? 'Unlock interactions' : 'Lock interactions'}
+              aria-pressed={locked}
             >
-              {locked ? <UnlockIcon className="h-4 w-4" /> : <LockIcon className="h-4 w-4" />}
+              {locked ? <LockIcon className="h-4 w-4" /> : <UnlockIcon className="h-4 w-4" />}
             </Button>
             {canAnimateTokens && (
               // The token animation's panel (top right); one of it and the layout panel at a time.

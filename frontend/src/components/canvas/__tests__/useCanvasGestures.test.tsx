@@ -5,14 +5,18 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasGestures, type CanvasGestureHandlers } from '../useCanvasGestures';
 
-function Canvas({ enabled = true, handlers }: { enabled?: boolean; handlers: CanvasGestureHandlers }) {
+function Canvas({ enabled = true, handlers }: { enabled?: boolean | 'locked'; handlers: CanvasGestureHandlers }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useCanvasGestures(ref, enabled, handlers);
-  return <div ref={ref} data-testid="canvas" />;
+  return (
+    <div ref={ref} data-testid="canvas">
+      <button type="button" data-testid="control">+</button>
+    </div>
+  );
 }
 
-const setup = (enabled = true) => {
-  const handlers = { onPan: vi.fn(), onZoom: vi.fn(), onMultiTouchStart: vi.fn() };
+const setup = (enabled: boolean | 'locked' = true) => {
+  const handlers = { onPan: vi.fn(), onZoom: vi.fn(), onMultiTouchStart: vi.fn(), onLockedWheel: vi.fn(), onDoubleClick: vi.fn() };
   const utils = render(<Canvas enabled={enabled} handlers={handlers} />);
   return { ...handlers, canvas: utils.getByTestId('canvas') };
 };
@@ -83,5 +87,80 @@ describe('useCanvasGestures', () => {
     expect(onPan).not.toHaveBeenCalled();
     expect(onZoom).not.toHaveBeenCalled();
     expect(scroll.defaultPrevented).toBe(false);
+  });
+
+  it('a held ⌘ changes no gesture: two fingers move, unlocked too', () => {
+    const { canvas, onPan, onZoom } = setup();
+    const e = new WheelEvent('wheel', { cancelable: true });
+    Object.defineProperties(e, {
+      deltaX: { value: 5 },
+      deltaY: { value: 3.5 },
+      deltaMode: { value: 0 },
+      ctrlKey: { value: false },
+      metaKey: { value: true },
+    });
+    canvas.dispatchEvent(e);
+    expect(onPan).toHaveBeenCalledWith(-5, -3.5);
+    expect(onZoom).not.toHaveBeenCalled();
+  });
+
+  it('locked: the plain wheel scrolls the page and asks for the hint', () => {
+    const { canvas, onPan, onZoom, onLockedWheel } = setup('locked');
+    const scroll = new WheelEvent('wheel', { deltaX: 5, deltaY: 3, cancelable: true });
+    canvas.dispatchEvent(scroll);
+    expect(onPan).not.toHaveBeenCalled();
+    expect(onZoom).not.toHaveBeenCalled();
+    expect(onLockedWheel).toHaveBeenCalledTimes(1);
+    expect(scroll.defaultPrevented).toBe(false);
+  });
+
+  it('locked: holding ⌘ opens it, with the usual gestures (two fingers move); a pinch alone zooms nothing', () => {
+    const { canvas, onPan, onZoom, onLockedWheel } = setup('locked');
+    const wheel = (fields: Record<string, number | boolean>) => {
+      const e = new WheelEvent('wheel', { cancelable: true });
+      // happy-dom leaves these unset; set as a browser sends them.
+      Object.defineProperties(
+        e,
+        Object.fromEntries(
+          Object.entries({ deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false, ...fields }).map(([k, v]) => [k, { value: v }]),
+        ),
+      );
+      canvas.dispatchEvent(e);
+      return e;
+    };
+    // ⌘ + two fingers: moves, as two fingers do unlocked (not a zoom).
+    const moved = wheel({ deltaX: 5, deltaY: 3.5, metaKey: true });
+    expect(onPan).toHaveBeenCalledWith(-5, -3.5);
+    expect(moved.defaultPrevented).toBe(true);
+    // A pinch (Ctrl + wheel without Ctrl held): no zoom, of the graph or the page; the hint.
+    const pinch = wheel({ deltaY: -4, ctrlKey: true });
+    expect(onZoom).not.toHaveBeenCalled();
+    expect(pinch.defaultPrevented).toBe(true);
+    expect(onLockedWheel).toHaveBeenCalledTimes(1);
+    // ⌘ + pinch: zooms.
+    wheel({ deltaY: -4, ctrlKey: true, metaKey: true });
+    expect(onZoom).toHaveBeenCalledTimes(1);
+  });
+
+  it('locked: two fingers on a touch screen are the page’s', () => {
+    const { canvas, onPan, onMultiTouchStart } = setup('locked');
+    const touch = (type: string, pointerId: number, x: number) =>
+      fireEvent(canvas, new PointerEvent(type, { pointerId, pointerType: 'touch', clientX: x, clientY: 0, bubbles: true }));
+    touch('pointerdown', 1, 0);
+    touch('pointerdown', 2, 100);
+    touch('pointermove', 2, 200);
+    expect(onMultiTouchStart).not.toHaveBeenCalled();
+    expect(onPan).not.toHaveBeenCalled();
+  });
+
+  it('a double-click on the canvas fits the view (locked or not), one on its controls does not', () => {
+    for (const mode of ['locked', true] as const) {
+      const { canvas, onDoubleClick } = setup(mode);
+      fireEvent.doubleClick(canvas);
+      expect(onDoubleClick).toHaveBeenCalledTimes(1);
+      fireEvent.doubleClick(canvas.querySelector('[data-testid="control"]')!);
+      expect(onDoubleClick).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
   });
 });

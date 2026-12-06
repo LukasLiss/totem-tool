@@ -62,6 +62,8 @@ import { ObjectTypePanel } from '@/components/canvas/ObjectTypePanel';
 import { roomBelowForPill, type PillRegion } from '@/components/canvas/pillSpots';
 import { FIT_GAP, bestFit, pillRect } from '@/components/canvas/canvasFit';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
+import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
 import { useFitAvoidRects } from '@/components/canvas/useFitAvoidRects';
 import { toast } from 'sonner';
 
@@ -158,7 +160,9 @@ function OCCNVisualizer({
   const [edges, setEdges] = useState<EditorOccnEdge[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [interactionLocked, setInteractionLocked] = useState(initialInteractionLocked);
+  // The lock: the page scrolls over the net; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
+  const lock = useCanvasLock(initialInteractionLocked, containerRef);
+  const interactionLocked = lock.locked;
   // The shared legend (collapsed at first) and where the movable pill sits.
   const [legendCollapsed, setLegendCollapsed] = useState(true);
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
@@ -444,7 +448,8 @@ function OCCNVisualizer({
     [graph],
   );
 
-  const interactionsDisabled = interactionLocked;
+  // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
+  const interactionsDisabled = !lock.open;
 
   /**
    * Trackpad, pinch and touch, as on the DFG and the handover (the shared
@@ -453,7 +458,10 @@ function OCCNVisualizer({
    * the pointer, two fingers on a touch screen do both. Dragging the
    * background stays React Flow's. The lock switches all of it off.
    */
-  useCanvasGestures(flowRef, !interactionsDisabled, {
+  useCanvasGestures(flowRef, interactionsDisabled ? 'locked' : true, {
+    ...lock.gestures,
+    // A double-click fits the view, as the fit button.
+    onDoubleClick: () => fitNow(),
     onPan: (dx, dy) => {
       setFitted(false);
       const vp = reactFlow.getViewport();
@@ -540,6 +548,14 @@ function OCCNVisualizer({
     );
   }, [fitView, focusTarget, focusableNodes.length]);
 
+  /** Back to the fit mode, gliding there (the fit button and a double-click). */
+  const fitNow = () => {
+    const duration = glideDuration();
+    fitGlideUntil.current = performance.now() + duration;
+    setFitted(true);
+    placeFitted(duration);
+  };
+
   return (
     <div
       ref={containerRef}
@@ -588,6 +604,7 @@ function OCCNVisualizer({
           }
         }
       `}</style>
+      <CanvasLockHint hint={lock.hint} />
       <OccnRenderContext.Provider value={renderContext}>
         <ReactFlow
           nodes={nodes}
@@ -610,7 +627,8 @@ function OCCNVisualizer({
           zoomOnPinch={false}
           zoomOnScroll={false}
           panOnScroll={false}
-          zoomOnDoubleClick={!interactionsDisabled}
+          // A double-click fits the view instead (useCanvasGestures).
+          zoomOnDoubleClick={false}
           preventScrolling={!interactionsDisabled}
           // The user moving the view (drag, double-click) or a node ends the fit
           // mode; the fit's own moves come without an event.
@@ -821,12 +839,7 @@ function OCCNVisualizer({
               // Grey while the view follows the fit; zooming, panning or dragging a node ends it.
               variant={fitted ? 'secondary' : 'outline'}
               size="icon"
-              onClick={() => {
-                const duration = glideDuration();
-                fitGlideUntil.current = performance.now() + duration;
-                setFitted(true);
-                placeFitted(duration);
-              }}
+              onClick={fitNow}
               className="rounded-full h-9 w-9"
               title={fitted ? 'Fitted to view: follows the panels until you zoom or pan' : 'Fit to view'}
               aria-label="Fit to view"
@@ -838,11 +851,13 @@ function OCCNVisualizer({
               type="button"
               variant={interactionLocked ? 'secondary' : 'outline'}
               size="icon"
-              onClick={() => setInteractionLocked((prev) => !prev)}
+              onClick={() => lock.setLocked((prev) => !prev)}
               className="rounded-full h-9 w-9"
-              title={interactionLocked ? 'Unlock interactions' : 'Lock interactions'}
+              title={lockButtonTitle(interactionLocked)}
+              aria-label={interactionLocked ? 'Unlock interactions' : 'Lock interactions'}
+              aria-pressed={interactionLocked}
             >
-              {interactionLocked ? <UnlockIcon className="h-4 w-4" /> : <LockIcon className="h-4 w-4" />}
+              {interactionLocked ? <LockIcon className="h-4 w-4" /> : <UnlockIcon className="h-4 w-4" />}
             </Button>
             {data == null && fileId != null && (
               <SaveModelAssetButton

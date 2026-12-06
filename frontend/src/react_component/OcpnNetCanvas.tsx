@@ -37,6 +37,8 @@ import { ObjectTypePanel } from '@/components/canvas/ObjectTypePanel';
 import { roomBelowForPill } from '@/components/canvas/pillSpots';
 import { FIT_GAP, bestFit, pillRect } from '@/components/canvas/canvasFit';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
+import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
 import { useFitAvoidRects } from '@/components/canvas/useFitAvoidRects';
 import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import { nodeTypes as ocpnNodeTypes } from '@/editors/ocpn/nodes';
@@ -140,7 +142,10 @@ export function OcpnNetCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const flowRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
-  const [locked, setLocked] = useState(initialInteractionLocked);
+  // The lock: the page scrolls over the net; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
+  const lock = useCanvasLock(initialInteractionLocked, containerRef);
+  // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
+  const locked = !lock.open;
   /**
    * The fit mode (the fit button grey): the net is placed clear of the title,
    * legend and pill, and follows when they or the box change, until the user
@@ -327,7 +332,10 @@ export function OcpnNetCanvas({
   // nor while loading or after an error), so the gestures attach anew each
   // time it appears.
   const canvasShown = net != null && placeholder == null;
-  useCanvasGestures(flowRef, !locked && canvasShown, {
+  useCanvasGestures(flowRef, canvasShown ? (locked ? 'locked' : true) : false, {
+    ...lock.gestures,
+    // A double-click fits the view, as the fit button.
+    onDoubleClick: () => fitNow(),
     onPan: (dx, dy) => {
       setFitted(false);
       const vp = reactFlow.getViewport();
@@ -348,6 +356,14 @@ export function OcpnNetCanvas({
   });
 
   const legendRoomBelow = roomBelowForPill(pillRegion, true, { reach: LEGEND_PANEL_REACH });
+
+  /** Back to the fit mode, gliding there (the fit button and a double-click). */
+  const fitNow = () => {
+    const duration = glideDuration();
+    fitGlideUntil.current = performance.now() + duration;
+    setFitted(true);
+    placeFitted(duration);
+  };
 
   return (
     <div
@@ -384,6 +400,7 @@ export function OcpnNetCanvas({
           }
         }
       `}</style>
+      {canvasShown && <CanvasLockHint hint={lock.hint} />}
       {placeholder ??
         (net ? (
           <ReactFlow
@@ -529,12 +546,7 @@ export function OcpnNetCanvas({
             // Grey while the view follows the fit; zooming, panning or dragging a node ends it.
             variant={fitted ? 'secondary' : 'outline'}
             size="icon"
-            onClick={() => {
-              const duration = glideDuration();
-              fitGlideUntil.current = performance.now() + duration;
-              setFitted(true);
-              placeFitted(duration);
-            }}
+            onClick={fitNow}
             className="rounded-full h-9 w-9"
             title={fitted ? 'Fitted to view: follows the panels until you zoom or pan' : 'Fit to view'}
             aria-label="Fit to view"
@@ -545,13 +557,15 @@ export function OcpnNetCanvas({
           </Button>
           <Button
             type="button"
-            variant={locked ? 'secondary' : 'outline'}
+            variant={lock.locked ? 'secondary' : 'outline'}
             size="icon"
-            onClick={() => setLocked((prev) => !prev)}
+            onClick={() => lock.setLocked((prev) => !prev)}
             className="rounded-full h-9 w-9"
-            title={locked ? 'Unlock interactions' : 'Lock interactions'}
+            title={lockButtonTitle(lock.locked)}
+            aria-label={lock.locked ? 'Unlock interactions' : 'Lock interactions'}
+            aria-pressed={lock.locked}
           >
-            {locked ? <UnlockIcon className="h-4 w-4" /> : <LockIcon className="h-4 w-4" />}
+            {lock.locked ? <LockIcon className="h-4 w-4" /> : <UnlockIcon className="h-4 w-4" />}
           </Button>
           {pillExtras}
         </ControlPill>
