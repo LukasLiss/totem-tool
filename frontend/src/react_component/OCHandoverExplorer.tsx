@@ -4118,7 +4118,8 @@ function HandoverGraph({
                 fill="none"
                 stroke="transparent"
                 strokeWidth={12}
-                style={{ cursor: "pointer" }}
+                // While dragging, the canvas' closed hand shows through.
+                style={{ cursor: dragId || isPanning ? "inherit" : "pointer" }}
                 onClick={e => {
                   e.stopPropagation();
                   setHighlightedObjectType(t => t === ep.businessobject_type ? null : ep.businessobject_type);
@@ -4159,7 +4160,7 @@ function HandoverGraph({
               <g
                 key={node.id}
                 transform={`translate(${pos.x},${pos.y})`}
-                style={{ cursor: onNodeClick ? "pointer" : "grab", opacity: nodeOpacity }}
+                style={{ cursor: dragId || isPanning ? "inherit" : onNodeClick ? "pointer" : "grab", opacity: nodeOpacity }}
                 onMouseDown={e => handleNodeMouseDown(node.id, e)}
                 onClick={e => {
                   e.stopPropagation();

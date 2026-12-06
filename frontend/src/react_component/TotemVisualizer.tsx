@@ -6371,6 +6371,8 @@ function TotemVisualizer({
                                       }}
                                       onMouseLeave={() => setTooltipState(null)}
                                       style={{
+                                        // Hover-only (a tooltip): the arrow, which points exactly; the closed hand while panning.
+                                        cursor: isPanning ? 'inherit' : 'default',
                                         padding: `${objectNodePaddingY}px ${objectNodePaddingX}px`,
                                         borderRadius: objectNodeRadius,
                                         fontSize: objectNodeFontSize,
