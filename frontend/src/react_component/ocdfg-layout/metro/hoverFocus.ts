@@ -4,7 +4,8 @@
  *  - an activity: its lines in and out and the stations at their other ends,
  *    there only the dots of the types that connect (who comes before, who after);
  *  - one dot of an activity: the same for that object type only;
- *  - a line: the line and its two stations;
+ *  - a line: the line and its two stations; between parallel branches also
+ *    the line back (they overlap, and the tooltip shows both);
  *  - an object type (a start or end terminal, the legend): the type's route.
  * Pure, so it can be tested without the DOM.
  */
@@ -46,6 +47,11 @@ export function metroFocus(layout: Pick<MetroDfgLayout, 'arcs' | 'stations'>, ta
     const a = layout.arcs.find((x) => x.id === target.id);
     if (!a) return { arcs, stations, primary };
     arcs.add(a.id);
+    // Interleaving lines a→b and b→a overlap: both stay, arrowheads included (as MetroDfgCanvas' reverseOf).
+    if (a.cls === 'interleave') {
+      const back = layout.arcs.find((x) => x.cls === 'interleave' && x.type === a.type && x.source === a.target && x.target === a.source);
+      if (back) arcs.add(back.id);
+    }
     for (const end of [a.source, a.target]) {
       keep(end, a.type);
       primary.add(end);

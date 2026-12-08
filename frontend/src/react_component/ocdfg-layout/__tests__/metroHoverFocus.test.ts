@@ -54,6 +54,12 @@ describe('metroFocus', () => {
     expect(sorted(f.stations.get('a')!)).toEqual(['item']);
   });
 
+  it('a line between parallel branches: also the line back, which it overlaps', () => {
+    const f = metroFocus(layout, { kind: 'arc', id: 'item:b>c' });
+    expect(sorted(f.arcs)).toEqual(['item:b>c', 'item:c>b']);
+    expect(sorted(f.primary)).toEqual(['b', 'c']);
+  });
+
   it('an object type: its whole route', () => {
     const f = metroFocus(layout, { kind: 'type', type: 'order' });
     expect(sorted(f.arcs)).toEqual(['order:a>b', 'order:b>o-end', 'order:o-start>a']);
