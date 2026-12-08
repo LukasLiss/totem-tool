@@ -44,4 +44,11 @@ describe('metroExportLegend', () => {
     const [, settings] = metroExportLegend({ ...base, options: { ...base.options, blockDetection: 'none' } }).sections;
     expect(settings.items.map((i) => i.label)).not.toContain('Noise threshold (IMf):');
   });
+
+  it('adds the flash length last while the animation runs', () => {
+    const [, still] = metroExportLegend(base).sections;
+    expect(still.items.map((i) => i.label)).not.toContain('Flash length:');
+    const [, running] = metroExportLegend({ ...base, flashSeconds: 0.2 }).sections;
+    expect(running.items.at(-1)).toEqual({ label: 'Flash length:', value: '0.2 s' });
+  });
 });

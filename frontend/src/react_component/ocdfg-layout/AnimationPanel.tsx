@@ -65,6 +65,8 @@ export interface AnimationControl {
   timeline: { start: number; end: number };
   /** Log seconds per second of playback. */
   speed(): number;
+  /** How long a flash lasts on screen, in seconds (the speed popover). */
+  flashSeconds(): number;
   time(): number;
   pause(): void;
   /** Draws the moment `time` into the layers, as the playback does, and moves the card's playhead there. */
@@ -247,6 +249,7 @@ export default function AnimationPanel({
         ? {
             timeline: tokens.timeline,
             speed: () => speedRef.current,
+            flashSeconds: () => flashRef.current,
             time: () => timeRef.current,
             pause,
             drawAt: (t) => {

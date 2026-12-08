@@ -1,9 +1,11 @@
 /**
  * The legend of the metro OC-DFG's image export (exportLegend): the object
  * types the map draws, with their slider filter, and the layout settings the
- * metro style reads, as the layout panel names them.
+ * metro style reads, as the layout panel names them; while the animation
+ * runs, also its flash length.
  */
 import type { LegendItem, LegendSpec } from '@/components/canvas/exportLegend';
+import { fmtFlash } from '@/components/canvas/playback';
 import { ASPECTS, METRO_ASPECTS } from '../options';
 import type { LayoutOptions } from '../types';
 
@@ -17,6 +19,8 @@ export interface MetroLegendInput {
   /** Per type: the slider's value and its maximum (none: the type has no slider). */
   slider: (type: string) => { value: number; max: number } | null;
   options: LayoutOptions;
+  /** The animation's flash length in seconds (the speed popover), while it runs; else none. */
+  flashSeconds?: number | null;
 }
 
 /** The slider's filter, spelled out, or nothing when it lets everything through. */
@@ -26,7 +30,7 @@ function filterText(mode: 'weight' | 'variants', s: { value: number; max: number
   return s.value < s.max ? `${s.value} of ${s.max} variants` : undefined;
 }
 
-export function metroExportLegend({ types, colors, drawn, sliderMode, slider, options }: MetroLegendInput): LegendSpec {
+export function metroExportLegend({ types, colors, drawn, sliderMode, slider, options, flashSeconds = null }: MetroLegendInput): LegendSpec {
   const typeItems: LegendItem[] = types
     .filter((t) => drawn.has(t))
     .map((t) => ({
@@ -45,6 +49,7 @@ export function metroExportLegend({ types, colors, drawn, sliderMode, slider, op
       settings.push({ label: 'Noise threshold (IMf):', value: `${Math.round(options.blockNoise * 100)} %` });
     }
   }
+  if (flashSeconds != null) settings.push({ label: 'Flash length:', value: fmtFlash(flashSeconds) });
 
   return {
     sections: [

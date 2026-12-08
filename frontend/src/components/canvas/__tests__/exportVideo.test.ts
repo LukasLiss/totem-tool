@@ -104,6 +104,8 @@ describe('videoLayers', () => {
 describe('recordSvgAnimation', () => {
   const calls: string[] = [];
 
+  /** A recorder that never finishes writing its file once stopped (Safari, slowly). */
+  let stopHangs = false;
   class FakeRecorder {
     static isTypeSupported = (type: string) => type === 'video/webm';
     state: 'inactive' | 'recording' | 'paused' = 'inactive';
@@ -122,6 +124,7 @@ describe('recordSvgAnimation', () => {
     stop() {
       this.state = 'inactive';
       calls.push('stop');
+      if (stopHangs) return;
       this.ondataavailable?.({ data: new Blob(['video']) });
       this.onstop?.();
     }
@@ -135,6 +138,7 @@ describe('recordSvgAnimation', () => {
 
   beforeEach(() => {
     calls.length = 0;
+    stopHangs = false;
     vi.stubGlobal('MediaRecorder', FakeRecorder);
     const track = { stop: () => calls.push('track stop') };
     // The test DOM's canvas draws nothing and streams nothing.
@@ -198,6 +202,15 @@ describe('recordSvgAnimation', () => {
       },
       { signal: abort.signal },
     );
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls.slice(-2)).toEqual(['stop', 'track stop']);
+  });
+
+  it('does not wait for the recorder to write the file when cancelled', async () => {
+    clock(0.4);
+    stopHangs = true;
+    const abort = new AbortController();
+    const run = record(50, (i) => (i >= 2 ? abort.abort() : undefined), { signal: abort.signal });
     await expect(run).rejects.toMatchObject({ name: 'AbortError' });
     expect(calls.slice(-2)).toEqual(['stop', 'track stop']);
   });

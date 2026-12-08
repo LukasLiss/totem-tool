@@ -350,6 +350,8 @@ export default function OcdfgView({
           sliderMode,
           slider: (t) => (sliderMax[t] === undefined ? null : { value: sliderOf(t), max: sliderMax[t] }),
           options: deferredOptions,
+          // The flashes are part of the picture only while the animation runs.
+          flashSeconds: canRecord ? (animationControl.current?.flashSeconds() ?? null) : null,
         })
       : null;
   /** Stamp exports with the animation's moment (bottom right; in the legend strip when there is one). */
@@ -403,12 +405,25 @@ export default function OcdfgView({
     setAnimationOpen(true);
     setPanelOpen(false);
     const id = 'ocdfg-video';
-    const progress = (pct: number) =>
+    // Once Cancel is clicked the toast says so until the recording has stopped.
+    let cancelling = false;
+    const progress = (pct: number) => {
+      if (cancelling) return;
       toast.loading(`Recording a ${fmtVideoLength(seconds)} video… ${pct} %`, {
         id,
         duration: Infinity,
-        action: { label: 'Cancel', onClick: () => abort.abort() },
+        action: {
+          label: 'Cancel',
+          onClick: (e) => {
+            // The toast stays open (it closes on its action otherwise).
+            e.preventDefault();
+            cancelling = true;
+            toast.loading('Cancelling the recording…', { id, duration: Infinity, action: undefined });
+            abort.abort();
+          },
+        },
       });
+    };
     progress(0);
     setRecording(true);
     // Let the highlights clear from the map before the first frame.
@@ -431,7 +446,8 @@ export default function OcdfgView({
       toast.success('Video saved', { id, duration: 3000, action: undefined });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        toast('Recording cancelled', { id, duration: 3000, action: undefined });
+        // A success toast: a plain one replacing the loading toast kept its spinner.
+        toast.success('Recording cancelled', { id, duration: 3000, action: undefined });
       } else {
         console.error(err);
         toast.error(err instanceof Error ? err.message : 'Video export failed', { id, duration: 5000, action: undefined });

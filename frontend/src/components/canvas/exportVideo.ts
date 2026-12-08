@@ -273,6 +273,7 @@ export async function recordSvgAnimation(
   document.addEventListener('visibilitychange', onHidden);
 
   const frameMs = 1000 / fps;
+  let finished = false;
   try {
     await paint(0);
     if (signal?.aborted) throw aborted();
@@ -298,12 +299,15 @@ export async function recordSvgAnimation(
         `slowest ${Math.round(stats.slowest)} ms (a frame lasts ${Math.round(frameMs)} ms), ` +
         `${stats.decoded} layer images decoded`,
     );
+    finished = true;
   } finally {
     signal?.removeEventListener('abort', onAbort);
     document.removeEventListener('visibilitychange', onHidden);
     if (recorder.state !== 'inactive') {
       recorder.stop();
-      await stopped;
+      // Only a finished video waits for the recorder to write its file (Safari
+      // takes a while for an MP4); a cancelled or interrupted one is dropped at once.
+      if (finished) await stopped;
     }
     stream.getTracks().forEach((t) => t.stop());
   }

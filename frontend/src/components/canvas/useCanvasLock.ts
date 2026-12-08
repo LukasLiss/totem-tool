@@ -54,8 +54,8 @@ export function useCanvasLock(initialLocked: boolean): CanvasLock {
 
 const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
-/** The hint's text. */
-export const canvasLockHintText = () => (isMac() ? 'Hold ⌘ to move and zoom' : 'Hold Ctrl to move and zoom');
+/** The hint's text; a double-click fits the view on every canvas with the hint, locked or not (useCanvasGestures). */
+export const canvasLockHintText = () => `Hold ${isMac() ? '⌘' : 'Ctrl'} to move and zoom · Double-click to fit`;
 
 /** The lock button's tooltip. */
 export const lockButtonTitle = (locked: boolean) =>
