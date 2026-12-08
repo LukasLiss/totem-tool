@@ -179,6 +179,12 @@ export interface PlaybackPanelProps {
   sizeKey: string;
   /** Prefix of the test ids (`${prefix}-animation-panel`). */
   testIdPrefix?: string;
+  /**
+   * While a video of the animation is recorded: the card follows the recording
+   * (moved through `moverRef`), compact, its controls off, and a red record
+   * mark in place of play and stop (cancelling is the progress toast's).
+   */
+  recording?: boolean;
 }
 
 const loadExpanded = (key: string) => {
@@ -204,6 +210,8 @@ const fractionOf = (time: number, timeline: { start: number; end: number }) => {
 
 /** Height (px) of the activity strip's tallest bar. */
 const STRIP_H = 14;
+/** A strip bar's colour: darker up to the moment `frac` (0–1). */
+const stripBarColor = (i: number, count: number, frac: number) => ((i + 0.5) / count <= frac ? '#94a3b8' : '#e2e8f0');
 
 export function PlaybackPanel({
   open,
@@ -229,6 +237,7 @@ export function PlaybackPanel({
   host = null,
   sizeKey,
   testIdPrefix = 'playback',
+  recording = false,
 }: PlaybackPanelProps) {
   const [panelSize, setPanelSize] = useState(() => loadPlaybackPanelSize(sizeKey));
   const [expanded, setExpanded] = useState(() => loadExpanded(sizeKey));
@@ -274,6 +283,7 @@ export function PlaybackPanel({
   const thumbRef = useRef<HTMLDivElement | null>(null);
   const dateRef = useRef<HTMLDivElement | null>(null);
   const clockRef = useRef<HTMLDivElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
   const chartMover = useRef<Mover | null>(null);
   const timelineRef = useRef(timeline);
   timelineRef.current = timeline;
@@ -285,6 +295,12 @@ export function PlaybackPanel({
       if (thumbRef.current) thumbRef.current.style.left = pct;
       if (dateRef.current) dateRef.current.textContent = fmtPlaybackDate(t);
       if (clockRef.current) clockRef.current.textContent = fmtPlaybackClock(t, tl);
+      // The strip's bars up to the moment, as it is rendered (stripBarColor).
+      const bars = stripRef.current?.children;
+      if (bars) {
+        const f = fractionOf(t, tl);
+        for (let i = 0; i < bars.length; i++) (bars[i] as HTMLElement).style.background = stripBarColor(i, bars.length, f);
+      }
     }
     chartMover.current?.(t);
   }, []);
@@ -298,7 +314,19 @@ export function PlaybackPanel({
 
   if (!open) return null;
 
-  const playButtons = (
+  const playButtons = recording ? (
+    // Recording: the red record mark (as tall as the play button, so the row keeps its height).
+    <div
+      className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-red-600 px-3 text-[11px] font-semibold tracking-wide text-white"
+      title="Recording the video"
+      role="status"
+      aria-label="Recording the video"
+      data-testid={`${testIdPrefix}-recording`}
+    >
+      <span className="h-2 w-2 animate-pulse rounded-full bg-white" aria-hidden />
+      REC
+    </div>
+  ) : (
     <div className="flex shrink-0 items-center gap-1">
       <button
         type="button"
@@ -354,7 +382,8 @@ export function PlaybackPanel({
               {fmtPlaybackClock(time, tl)}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          {/* While recording the speed and loop are fixed: the video plays at the speed it started with. */}
+          <div className={cn('flex shrink-0 items-center gap-1', recording && 'opacity-40')} inert={recording}>
             <SpeedChip speed={speed} onSpeedChange={onSpeedChange} />
             <button
               type="button"
@@ -368,9 +397,11 @@ export function PlaybackPanel({
               <Repeat className="h-3.5 w-3.5" />
             </button>
           </div>
+          {/* While recording the card stays compact: the chart could move the playhead. */}
           <button
             type="button"
-            className={PANEL_ICON_BUTTON_CLASS}
+            className={cn(PANEL_ICON_BUTTON_CLASS, recording && 'opacity-40')}
+            inert={recording}
             onClick={toggleExpanded}
             title={expanded ? 'Hide the chart' : 'Show the chart'}
             aria-label={expanded ? 'Hide the chart' : 'Show the chart'}
@@ -382,7 +413,9 @@ export function PlaybackPanel({
 
         {/* The time slider over the activity strip; inset as the chart's plot (px-2), so the thumb sits above its playhead. */}
         <div
-          className="group relative mx-2 h-7 cursor-pointer touch-none rounded-sm outline-none"
+          className={cn('group relative mx-2 h-7 touch-none rounded-sm outline-none', recording ? 'cursor-default' : 'cursor-pointer')}
+          // While recording it only shows how far the recording is.
+          inert={recording}
           role="slider"
           tabIndex={0}
           aria-label="Point in time"
@@ -407,28 +440,35 @@ export function PlaybackPanel({
           }}
         >
           {strip && strip.length > 0 && (
-            <div aria-hidden className="absolute inset-x-0 bottom-3.5 flex items-end gap-px" style={{ height: STRIP_H }}>
+            <div ref={stripRef} aria-hidden className="absolute inset-x-0 bottom-3.5 flex items-end gap-px" style={{ height: STRIP_H }}>
               {strip.map((v, i) => (
                 <div
                   key={i}
                   className="flex-1 rounded-[1px]"
-                  style={{ height: Math.max(2, Math.round(v * STRIP_H)), background: (i + 0.5) / strip.length <= frac ? '#94a3b8' : '#e2e8f0' }}
+                  style={{ height: Math.max(2, Math.round(v * STRIP_H)), background: stripBarColor(i, strip.length, frac) }}
                 />
               ))}
             </div>
           )}
           <div className="absolute inset-x-0 bottom-2 h-1 rounded-full bg-slate-200" />
-          <div ref={fillRef} className="absolute bottom-2 left-0 h-1 rounded-full bg-slate-700" style={{ width: `${frac * 100}%` }} />
+          <div
+            ref={fillRef}
+            className={cn('absolute bottom-2 left-0 h-1 rounded-full', recording ? 'bg-red-600' : 'bg-slate-700')}
+            style={{ width: `${frac * 100}%` }}
+          />
           <div
             ref={thumbRef}
             aria-hidden
             // Centred half a pixel right of its moment: the chart's playhead is a 1 px line starting there.
-            className="pointer-events-none absolute bottom-[3px] h-3 w-3 rounded-full border-2 border-slate-700 bg-white group-focus-visible:ring-2 group-focus-visible:ring-slate-400"
+            className={cn(
+              'pointer-events-none absolute bottom-[3px] h-3 w-3 rounded-full border-2 bg-white group-focus-visible:ring-2 group-focus-visible:ring-slate-400',
+              recording ? 'border-red-600' : 'border-slate-700',
+            )}
             style={{ left: `${frac * 100}%`, marginLeft: -5.5 }}
           />
         </div>
 
-        {expanded && (
+        {expanded && !recording && (
           <>
             {renderChart(chartHeight, chartMover)}
             {extraRow && <div className="flex justify-end">{extraRow}</div>}
@@ -445,12 +485,14 @@ export function PlaybackPanel({
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
+        if (e.key === 'Escape' && !recording) onClose();
       }}
       role="group"
-      aria-label="Animation"
+      aria-label={recording ? 'Animation, recording a video' : 'Animation'}
       style={{
         ...CANVAS_PANEL_SHELL,
+        // Recording: framed in red, as a recorder.
+        ...(recording ? { outline: '2px solid #dc2626', outlineOffset: -1 } : {}),
         position: 'absolute',
         top,
         right: EDGE,
@@ -491,15 +533,31 @@ const CHIP =
 
 /** The speed as a chip; it opens the speed slider (log steps, a multiplier of real time). */
 function SpeedChip({ speed, onSpeedChange }: { speed: number; onSpeedChange: (speed: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  // Closes on a press anywhere else. Listened to before the page sees it: the
+  // card and the canvas stop pointer presses, so the popover's own outside
+  // check never hears them.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && (triggerRef.current?.contains(target) || contentRef.current?.contains(target))) return;
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [open]);
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" className={cn(CHIP, 'shrink-0 tabular-nums')} title="Playback speed" aria-label={`Playback speed: ${fmtSpeed(speed)}`}>
+        <button ref={triggerRef} type="button" className={cn(CHIP, 'shrink-0 tabular-nums')} title="Playback speed" aria-label={`Playback speed: ${fmtSpeed(speed)}`}>
           <Gauge className="h-3.5 w-3.5" />
           {fmtSpeed(speed)}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-60 p-3" onPointerDown={(e) => e.stopPropagation()}>
+      <PopoverContent ref={contentRef} align="end" className="w-60 p-3" onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-slate-500">Speed</span>
           <Slider

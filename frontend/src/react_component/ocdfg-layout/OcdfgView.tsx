@@ -11,11 +11,25 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
 import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
-import { Download, LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
+import { Download, Loader2, LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { downloadSvgView } from '@/components/canvas/exportImage';
+import { downloadBlob, downloadSvgView, exportFileName } from '@/components/canvas/exportImage';
+import { recordSvgAnimation } from '@/components/canvas/exportVideo';
+import { fmtPlaybackStamp } from '@/components/canvas/playback';
 import { metroExportLegend } from './metro/metroExportLegend';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { PillToggle } from '@/components/canvas/PillToggle';
 import { useFadeIn } from '@/components/canvas/fadeIn';
 import { Button } from '@/components/ui/button';
@@ -37,7 +51,7 @@ import { LAYOUT_PANEL_WIDTH, MAX_AUTO_LAYOUT_ARCS, type Aspect } from './options
 import type { LabGraph, LayoutOptions, LayoutResult } from './types';
 import { useLayoutExtras } from './useLayoutExtras';
 import { useLayoutOptions, type SaveLayout } from './useLayoutOptions';
-import AnimationPanel from './AnimationPanel';
+import AnimationPanel, { type AnimationControl } from './AnimationPanel';
 import { arcPaths, metroArcPaths } from './tokenAnimation';
 import { metroAnimationEffects } from './metro/metroPulses';
 import { useOcdfgFlows } from './useOcdfgFlows';
@@ -60,6 +74,14 @@ const HELD_CARD_BOX = { width: 280, height: 150 };
  * pixels the host takes as is (the held graph's card).
  */
 export type OcdfgBoxSize = { width: number; height: number; screen?: boolean };
+/** Frame rates of the video export, as the handover's. */
+const VIDEO_FPS_OPTIONS = [15, 24, 30, 60];
+/** Longest video the export records (at the playback's speed). */
+const MAX_VIDEO_SECONDS = 600;
+function fmtVideoLength(seconds: number) {
+  const s = Math.round(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`;
+}
 /** Free places for the control pill: the legend holds the top left, the animation panel the top right. */
 const OCDFG_PILL_SPOTS: readonly PillSpot[] = ['bottom-left', 'bottom-right', 'left', 'right'];
 
@@ -318,25 +340,107 @@ export default function OcdfgView({
       ? { text: `≥ ${value}`, active: value > 0 }
       : { text: `${value}/${max}`, active: value < max };
   };
-  /** Download the metro map as on screen; with the legend, its types (and filters) and settings below it. */
+  /** The export's legend: the map's types (and filters) and settings. */
+  const legendForExport = () =>
+    metroLayout
+      ? metroExportLegend({
+          types,
+          colors,
+          drawn: new Set(metroLayout.arcs.map((a) => a.type)),
+          sliderMode,
+          slider: (t) => (sliderMax[t] === undefined ? null : { value: sliderOf(t), max: sliderMax[t] }),
+          options: deferredOptions,
+        })
+      : null;
+  /** Stamp exports with the animation's moment (bottom right; in the legend strip when there is one). */
+  const [includeTimestamp, setIncludeTimestamp] = useState(false);
+  /** Download the metro map as on screen; with the legend below it. */
   const downloadView = (withLegend: boolean) => {
     const svg = canvasRef.current?.svg();
     if (!svg) return;
-    const legend =
-      withLegend && metroLayout
-        ? metroExportLegend({
-            types,
-            colors,
-            drawn: new Set(metroLayout.arcs.map((a) => a.type)),
-            sliderMode,
-            slider: (t) => (sliderMax[t] === undefined ? null : { value: sliderOf(t), max: sliderMax[t] }),
-            options: deferredOptions,
-          })
-        : null;
-    downloadSvgView(svg, 'ocdfg', 'png', { legend }).catch((err) => {
+    const control = animationControl.current;
+    downloadSvgView(svg, 'ocdfg', 'png', {
+      legend: withLegend ? legendForExport() : null,
+      timestamp: includeTimestamp && canRecord && control ? fmtPlaybackStamp(control.time()) : null,
+    }).catch((err) => {
       console.error(err);
       toast.error('Export failed');
     });
+  };
+
+  // --- video export -------------------------------------------------------------
+  const animationControl = useRef<AnimationControl | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [videoFps, setVideoFps] = useState(30);
+  /** The video's length at the playback's speed, read when the download menu opens. */
+  const [videoSeconds, setVideoSeconds] = useState<number | null>(null);
+  const canRecord = metro && dimForTokens;
+  /** How long the animation plays at the playback's speed: the video's length. */
+  const videoLengthOf = (control: AnimationControl) =>
+    (control.timeline.end - control.timeline.start) / Math.max(control.speed(), 1e-9);
+  /**
+   * Record the animation from its start to its end at the playback's speed, as
+   * the map shows it (with the legend below it). Meanwhile the hover highlights
+   * are off, so the video shows every line.
+   */
+  const recordVideo = async (withLegend: boolean) => {
+    const svg = canvasRef.current?.svg();
+    const control = animationControl.current;
+    if (!svg || !control || recording) return;
+    const { start, end } = control.timeline;
+    const seconds = videoLengthOf(control);
+    if (seconds > MAX_VIDEO_SECONDS) {
+      toast.error(`At this speed the video would last ${fmtVideoLength(seconds)}: speed the animation up first.`);
+      return;
+    }
+    const fps = videoFps;
+    const frames = Math.max(2, Math.round(seconds * fps));
+    const resumeAt = control.time();
+    control.pause();
+    const abort = new AbortController();
+    // The playback card turns into the recorder: open it, and close it after if it was closed.
+    const wasOpen = animationOpen;
+    setAnimationOpen(true);
+    setPanelOpen(false);
+    const id = 'ocdfg-video';
+    const progress = (pct: number) =>
+      toast.loading(`Recording a ${fmtVideoLength(seconds)} video… ${pct} %`, {
+        id,
+        duration: Infinity,
+        action: { label: 'Cancel', onClick: () => abort.abort() },
+      });
+    progress(0);
+    setRecording(true);
+    // Let the highlights clear from the map before the first frame.
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    let lastPct = 0;
+    try {
+      const { blob, ext } = await recordSvgAnimation(svg, {
+        frames,
+        fps,
+        drawFrame: (i) => control.drawAt(start + ((end - start) * i) / (frames - 1)),
+        legend: withLegend ? legendForExport() : null,
+        timestamp: includeTimestamp ? (i) => fmtPlaybackStamp(start + ((end - start) * i) / (frames - 1)) : null,
+        signal: abort.signal,
+        onProgress: (f) => {
+          const pct = Math.floor(f * 100);
+          if (pct !== lastPct) progress((lastPct = pct));
+        },
+      });
+      downloadBlob(blob, exportFileName('ocdfg-animation', ext));
+      toast.success('Video saved', { id, duration: 3000, action: undefined });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        toast('Recording cancelled', { id, duration: 3000, action: undefined });
+      } else {
+        console.error(err);
+        toast.error(err instanceof Error ? err.message : 'Video export failed', { id, duration: 5000, action: undefined });
+      }
+    } finally {
+      setRecording(false);
+      if (!wasOpen) setAnimationOpen(false);
+      control.drawAt(resumeAt);
+    }
   };
   const resetTypeFilters = useCallback(
     () =>
@@ -468,8 +572,8 @@ export default function OcdfgView({
           onFittedChange={setFitted}
           fadeHidden={fadeHidden}
           onSized={revealGraph}
-          highlightType={hoverType}
-          hoverFocus={deferredOptions.metroHoverFocus}
+          highlightType={recording ? null : hoverType}
+          hoverFocus={deferredOptions.metroHoverFocus && !recording}
           tokenLayerRef={tokensShown ? tokenLayer : undefined}
           pulseLayerRef={tokensShown ? pulseLayer : undefined}
           dimArcs={dimForTokens}
@@ -646,6 +750,8 @@ export default function OcdfgView({
                 label="Animation"
                 open={animationOpen}
                 onToggle={() => {
+                  // While recording the card is the recorder: it stays open.
+                  if (recording) return;
                   // Opening starts the animation (no extra "Animate" click);
                   // closing leaves it running.
                   if (!animationOpen) setTokensOn(true);
@@ -667,6 +773,7 @@ export default function OcdfgView({
                   setPanelOpen((prev) => !prev);
                   setAnimationOpen(false);
                 }}
+                disabled={recording}
                 className="rounded-full h-9 w-9"
                 title={panelOpen ? 'Close the layout settings' : 'Change the layout'}
                 aria-label="Change the layout"
@@ -676,23 +783,62 @@ export default function OcdfgView({
               </Button>
             )}
             {metro && (
-              // What the canvas shows, as a PNG; with the legend, its object types in a strip below.
-              <DropdownMenu>
+              // What the canvas shows, as a PNG or (the animation) a video; with the legend in a strip below.
+              <DropdownMenu
+                onOpenChange={(open) => {
+                  const control = animationControl.current;
+                  if (open) setVideoSeconds(control ? videoLengthOf(control) : null);
+                }}
+              >
                 <DropdownMenuTrigger asChild>
                   <Button
                     type="button"
                     variant="outline"
                     size="icon"
                     className="rounded-full h-9 w-9"
-                    title="Download the view as PNG"
-                    aria-label="Download the view as PNG"
+                    disabled={recording}
+                    title={recording ? 'Recording the video…' : 'Download the view'}
+                    aria-label="Download the view"
                   >
-                    <Download className="h-4 w-4" />
+                    {recording ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
                   <DropdownMenuItem onSelect={() => downloadView(false)}>PNG – graph only</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => downloadView(true)}>PNG – with legend</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger disabled={!canRecord}>Frame rate: {videoFps} fps</DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuRadioGroup value={String(videoFps)} onValueChange={(v) => setVideoFps(Number(v))}>
+                        {VIDEO_FPS_OPTIONS.map((f) => (
+                          <DropdownMenuRadioItem key={f} value={String(f)}>
+                            {f} fps
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                  <DropdownMenuItem disabled={!canRecord} onSelect={() => void recordVideo(false)}>
+                    Video – graph only
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={!canRecord} onSelect={() => void recordVideo(true)}>
+                    Video – with legend
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem
+                    checked={includeTimestamp}
+                    disabled={!canRecord}
+                    onCheckedChange={(v) => setIncludeTimestamp(v === true)}
+                    onSelect={(e) => e.preventDefault()}
+                  >
+                    Include timestamp
+                  </DropdownMenuCheckboxItem>
+                  <p className="max-w-56 px-2 py-1 text-[11px] leading-snug text-muted-foreground">
+                    {canRecord && videoSeconds != null
+                      ? `${fmtVideoLength(videoSeconds)} at the current playback speed, recorded in real time (keep the tab visible). Change the speed to change the length.`
+                      : 'Start the animation to record it or to stamp its time.'}
+                  </p>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -715,7 +861,7 @@ export default function OcdfgView({
           onClose={() => setAnimationOpen(false)}
           pillRegion={pillRegion}
           host={animationHost}
-          highlightType={hoverType}
+          highlightType={recording ? null : hoverType}
           active={tokensOn}
           onStop={() => {
             setTokensOn(false);
@@ -725,7 +871,9 @@ export default function OcdfgView({
           layer={tokenLayer}
           paths={tokenPaths}
           effects={tokenEffects}
-          focusArcs={metroLayout ? focusArcs : null}
+          focusArcs={metroLayout && !recording ? focusArcs : null}
+          controlRef={animationControl}
+          recording={recording}
           colors={colors}
           variantLimit={sliderMode === 'variants' ? sliderValue : undefined}
         />

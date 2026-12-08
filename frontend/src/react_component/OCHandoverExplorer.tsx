@@ -15,6 +15,7 @@ import {
 import TooltipBox from "@/react_component/ResourceTooltip";
 import { toast } from "sonner";
 import { captureSvg, pageFontFamily, snapshotImage } from "@/components/canvas/exportImage";
+import { pickRecordingFormat } from "@/components/canvas/exportVideo";
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Download, Info, Loader2, LockIcon, MinusIcon, Network, Pause, Play, PlusIcon, ScanIcon, Search, SlidersHorizontal, Square, Timer, UnlockIcon, Users, Waypoints, X } from "lucide-react";
 import {
   forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, forceRadial,
@@ -2518,24 +2519,6 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-/**
- * The best container this browser will record, with its file extension.
- *
- * Safari records MP4/H.264 where Chrome and Firefox record WebM, so the
- * format is negotiated rather than fixed. That keeps the export free of any
- * encoder dependency and still hands every browser a file it can play.
- */
-function pickRecordingFormat(): { mimeType: string; ext: string } | null {
-  if (typeof MediaRecorder === "undefined") return null;
-  const candidates = [
-    { mimeType: "video/mp4;codecs=avc1", ext: "mp4" },
-    { mimeType: "video/mp4", ext: "mp4" },
-    { mimeType: "video/webm;codecs=vp9", ext: "webm" },
-    { mimeType: "video/webm;codecs=vp8", ext: "webm" },
-    { mimeType: "video/webm", ext: "webm" },
-  ];
-  return candidates.find(c => MediaRecorder.isTypeSupported(c.mimeType)) ?? null;
-}
 // ─────────────────────────────────────────────────────────────────────────────
 
 function HandoverGraph({

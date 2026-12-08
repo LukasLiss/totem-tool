@@ -142,7 +142,7 @@ function MetroDfgSvgInner({
       </g>
       </g>
 
-      {tokenLayerRef && <g ref={tokenLayerRef} pointerEvents="none" data-testid="ocdfg-token-layer" />}
+      {tokenLayerRef && <g ref={tokenLayerRef} pointerEvents="none" data-export="live" data-testid="ocdfg-token-layer" />}
 
       {/* Stations */}
       {layout.stations.map((st) => {
@@ -227,7 +227,7 @@ function MetroDfgSvgInner({
                 {second.map((s, i) => (
                   <tspan key={i} fill={s.fill} dx={i === 0 ? 0 : 8}>
                     {s.text}
-                    {s.loopType != null && <tspan data-loop-station={st.id} data-loop-type={s.loopType} />}
+                    {s.loopType != null && <tspan data-loop-station={st.id} data-loop-type={s.loopType} data-export="live" />}
                   </tspan>
                 ))}
               </text>
@@ -236,7 +236,7 @@ function MetroDfgSvgInner({
         );
       })}
 
-      {pulseLayerRef && <g ref={pulseLayerRef} pointerEvents="none" data-testid="ocdfg-pulse-layer" />}
+      {pulseLayerRef && <g ref={pulseLayerRef} pointerEvents="none" data-export="live" data-testid="ocdfg-pulse-layer" />}
     </g>
   );
 }

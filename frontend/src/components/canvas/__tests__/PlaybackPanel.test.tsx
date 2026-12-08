@@ -160,6 +160,40 @@ describe('PlaybackPanel', () => {
     expect(utils.onStop).toHaveBeenCalled();
   });
 
+  it('while recording: a red mark in place of play, compact, the controls inert, Escape keeps it open', () => {
+    localStorage.setItem(`${KEY}.expanded`, 'true');
+    const utils = panel({ recording: true });
+    expect(utils.queryByTitle('Play')).toBeNull();
+    expect(utils.getByTestId('playback-recording').tagName).not.toBe('BUTTON');
+    // The chart (it could move the playhead) is hidden, and the chevron is off.
+    expect(utils.queryByTestId('chart')).toBeNull();
+    const card = utils.getByRole('group', { name: 'Animation, recording a video' });
+    expect(card.querySelectorAll('[inert]').length).toBe(3);
+    fireEvent.keyDown(card, { key: 'Escape' });
+    expect(utils.onClose).not.toHaveBeenCalled();
+  });
+
+  it('the strip follows the mover', () => {
+    const moverRef = createRef<((t: number) => void) | null>() as RefObject<((t: number) => void) | null>;
+    const utils = panel({ moverRef, strip: [1, 1, 1, 1], time: START });
+    const bars = () => [...utils.getByRole('slider', { name: 'Point in time' }).parentElement!.querySelectorAll('[aria-hidden] > div')] as HTMLElement[];
+    const played = () => bars().map((b) => b.style.background.includes('148, 163, 184') || b.style.background === '#94a3b8');
+    expect(played()).toEqual([false, false, false, false]);
+    act(() => moverRef.current!(START + 8 * DAY));
+    expect(played()).toEqual([true, true, true, false]);
+  });
+
+  it('closes the speed slider on a press elsewhere, even one the card stops', () => {
+    const utils = panel();
+    fireEvent.click(utils.getByRole('button', { name: 'Playback speed: 100×' }));
+    expect(utils.queryByRole('slider', { name: 'Playback speed' })).not.toBeNull();
+    // A press in the card, which stops pointer events from reaching the page.
+    act(() => {
+      utils.getByTestId('playback-animation-date').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    });
+    expect(utils.queryByRole('slider', { name: 'Playback speed' })).toBeNull();
+  });
+
   it('hides on Escape', () => {
     const utils = panel();
     fireEvent.keyDown(utils.getByRole('group', { name: 'Animation' }), { key: 'Escape' });

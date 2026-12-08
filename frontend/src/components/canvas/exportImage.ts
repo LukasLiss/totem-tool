@@ -15,7 +15,7 @@
  * Legends: `downloadSvgView(…, { legend })` adds a strip below the graph (exportLegend).
  */
 
-import { composeExport, type LegendSpec } from './exportLegend';
+import { composeWithStrip, legendSvg, stampPlace, stampReserve, stampSvg, type LegendSpec } from './exportLegend';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -137,6 +137,52 @@ function inlineSheetStyles(orig: Element, copy: Element) {
  * with the page's fonts and stylesheet styles written into it.
  */
 export function captureSvg(svg: SVGSVGElement, options: CaptureOptions = {}): SvgSnapshot {
+  return prepareSvgCapture(svg, options).snapshot();
+}
+
+/**
+ * `captureSvg` for many moments of an animation: the copy is made once, and
+ * each `snapshot()` only takes the elements marked `data-export="live"` (the
+ * animation's layers) anew from the page. Their content is copied as it is,
+ * so it should be styled by attributes, not by stylesheets.
+ */
+export function prepareSvgCapture(svg: SVGSVGElement, options: CaptureOptions = {}): { snapshot(): SvgSnapshot } {
+  const { clone, live, width, height, background } = styledCopy(svg, options);
+  return {
+    snapshot() {
+      for (const entry of live) {
+        // Left out (inside a skipped element): nothing to refresh.
+        if (!entry.copy.parentNode) continue;
+        const fresh = liveCopy(entry.orig);
+        entry.copy.replaceWith(fresh);
+        entry.copy = fresh;
+      }
+      return { svg: new XMLSerializer().serializeToString(clone), width, height, background };
+    },
+  };
+}
+
+/** The standalone copy `captureSvg` serializes, for exports that take it apart (exportVideo's layers). */
+export interface StyledCopy {
+  /** The copy: page styles inlined, skipped elements removed, framed, the background as its first child. */
+  clone: SVGSVGElement;
+  /** The part of the drawing shown (the copy's viewBox), at `width` × `height`. */
+  viewBox: ViewBox;
+  /** The outermost live elements (`data-export="live"`), on the page and in the copy. */
+  live: Array<{ orig: Element; copy: Element }>;
+  width: number;
+  height: number;
+  background: string | null;
+}
+
+/** A fresh copy of a live element of the page, with its stylesheet styles. */
+export function liveCopy(orig: Element): Element {
+  const fresh = orig.cloneNode(true) as Element;
+  if (orig.namespaceURI === SVG_NS) inlineSheetStyles(orig, fresh);
+  return fresh;
+}
+
+export function styledCopy(svg: SVGSVGElement, options: CaptureOptions = {}): StyledCopy {
   const frame = options.frame ?? screenFrame(svg);
   const background = options.background === undefined ? backgroundBehind(svg) : options.background;
   const clone = svg.cloneNode(true) as SVGSVGElement;
@@ -144,9 +190,15 @@ export function captureSvg(svg: SVGSVGElement, options: CaptureOptions = {}): Sv
   // Walk original and copy together, before removing anything, so they stay in step.
   const origs = [...svg.querySelectorAll('*')];
   const copies = [...clone.querySelectorAll('*')];
+  const live: Array<{ orig: Element; copy: Element }> = [];
   origs.forEach((orig, i) => {
     const copy = copies[i];
-    if (copy && orig.namespaceURI === SVG_NS) inlineSheetStyles(orig, copy);
+    if (!copy) return;
+    if (orig.namespaceURI === SVG_NS) inlineSheetStyles(orig, copy);
+    // Outermost live elements only: a refresh copies what is inside them anyway.
+    if (orig.getAttribute('data-export') === 'live' && !orig.parentElement?.closest('[data-export="live"]')) {
+      live.push({ orig, copy });
+    }
   });
   clone.querySelectorAll('[data-export="skip"]').forEach((el) => el.remove());
 
@@ -176,7 +228,7 @@ export function captureSvg(svg: SVGSVGElement, options: CaptureOptions = {}): Sv
     clone.insertBefore(bg, clone.firstChild);
   }
 
-  return { svg: new XMLSerializer().serializeToString(clone), width, height, background };
+  return { clone, viewBox: vb, live, width, height, background };
 }
 
 /** The snapshot loaded as an image, e.g. to draw it into a larger canvas. */
@@ -238,6 +290,8 @@ export function exportFileName(base: string, ext: string) {
 export interface ExportOptions extends CaptureOptions {
   /** Drawn in a strip below the graph (exportLegend). */
   legend?: LegendSpec | null;
+  /** E.g. the animation's moment: bottom right, in the legend strip if there is one, else on the map. */
+  timestamp?: string | null;
 }
 
 /** Download what `svg` shows on screen, as PNG or SVG, with the legend below it if one is given. */
@@ -245,9 +299,13 @@ export async function downloadSvgView(
   svg: SVGSVGElement,
   base: string,
   format: 'png' | 'svg' = 'png',
-  { legend, ...options }: ExportOptions = {},
+  { legend, timestamp, ...options }: ExportOptions = {},
 ) {
-  const snapshot = composeExport(captureSvg(svg, options), legend, pageFontFamily(svg));
+  const font = pageFontFamily(svg);
+  const graph = captureSvg(svg, options);
+  const strip = legend ? legendSvg(legend, graph.width, font, { reserveRight: timestamp ? stampReserve([timestamp], font) : 0 }) : null;
+  const overlay = timestamp ? stampSvg(timestamp, stampPlace(graph.width, graph.height, strip?.height ?? 0), font) : '';
+  const snapshot = composeWithStrip(graph, strip, font, overlay);
   const blob =
     format === 'svg' ? new Blob([snapshot.svg], { type: 'image/svg+xml;charset=utf-8' }) : await snapshotPng(snapshot);
   downloadBlob(blob, exportFileName(base, format));

@@ -5,7 +5,7 @@
  * control pill (PillToggle). The playback state lives here, outside the
  * panel, so closing the panel keeps the animation running.
  */
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { ActivityChart } from '@/components/canvas/ActivityChart';
 import { PlaybackPanel, type PlaybackStatus } from '@/components/canvas/PlaybackPanel';
 import { activityStrip, defaultSpeed, fmtPlaybackTime } from '@/components/canvas/playback';
@@ -53,6 +53,21 @@ export interface AnimationPanelProps {
   host?: HTMLElement | null;
   /** What the map draws besides the tokens (the metro map's flashes and self loop counts). */
   effects?: AnimationEffects | null;
+  /** Set to the playback's handle while there are tokens to show (the video export), else null. */
+  controlRef?: MutableRefObject<AnimationControl | null>;
+  /** While a video is recorded (PlaybackPanel's `recording`): the card follows it, its controls off. */
+  recording?: boolean;
+}
+
+/** The playback, for drawing its moments elsewhere than in the playback (the video export). */
+export interface AnimationControl {
+  timeline: { start: number; end: number };
+  /** Log seconds per second of playback. */
+  speed(): number;
+  time(): number;
+  pause(): void;
+  /** Draws the moment `time` into the layers, as the playback does, and moves the card's playhead there. */
+  drawAt(time: number): void;
 }
 
 export default function AnimationPanel({
@@ -63,6 +78,8 @@ export default function AnimationPanel({
   focusArcs = null,
   host = null,
   effects = null,
+  controlRef,
+  recording = false,
   active,
   onStop,
   state,
@@ -214,6 +231,26 @@ export default function AnimationPanel({
     frame.current = requestAnimationFrame(tick);
   }, [tokens]);
 
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current =
+      tokens && tokens.count > 0
+        ? {
+            timeline: tokens.timeline,
+            speed: () => speedRef.current,
+            time: () => timeRef.current,
+            pause,
+            drawAt: (t) => {
+              drawRef.current(t);
+              playheadMover.current?.(t);
+            },
+          }
+        : null;
+    return () => {
+      controlRef.current = null;
+    };
+  }, [controlRef, tokens, pause]);
+
   const scrub = (t: number) => {
     timeRef.current = t;
     setTime(t);
@@ -292,6 +329,7 @@ export default function AnimationPanel({
       host={host}
       sizeKey={PANEL_SIZE_KEY}
       testIdPrefix="ocdfg"
+      recording={recording}
     />
   );
 }

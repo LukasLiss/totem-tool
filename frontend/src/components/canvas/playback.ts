@@ -81,6 +81,10 @@ export function fmtPlaybackClock(time: number, timeline: { start: number; end: n
   return `${clock} · day ${Math.max(1, day)} of ${days}`;
 }
 
+/** The moment in an exported image or video (its timestamp): "4 Mar 2024, 14:30". */
+export const fmtPlaybackStamp = (time: number) =>
+  `${fmtPlaybackDate(time)}, ${new Date(time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+
 // --- timeline keys ----------------------------------------------------------------
 
 /**
