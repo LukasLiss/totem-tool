@@ -62,6 +62,9 @@ for that type. It does not mean a fitness of zero.
 
 - **"Some of the log or model was left out"** — object types that appear on only one side, or
   activities in the log that the model does not know. Those activities become log moves.
+- **"No route from start to end, so nothing could be replayed"** — that object type's layer
+  of the model is broken in two, so no trace can reach the end. Every object counts as
+  unalignable and no deviation is drawn. Fix the model in the OC-DFG editor.
 - **"The check stopped early at its object or time budget"** — a very large log hit a limit, so
   the figures cover only part of it.
 - **"Model asset must have type OCDFG"** — the selected asset is a different kind of model. Use

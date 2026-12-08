@@ -49,6 +49,8 @@ export interface OcdfgConformanceResponse {
   unmapped_activities: string[];
   object_types_not_in_model: string[];
   object_types_not_in_log: string[];
+  /** Model layers with no path from start to end: nothing can replay on them. */
+  object_types_without_path: string[];
   truncated: boolean;
 }
 

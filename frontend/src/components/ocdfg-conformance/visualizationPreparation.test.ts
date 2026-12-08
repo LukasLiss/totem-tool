@@ -68,6 +68,7 @@ function response(
     unmapped_activities: [],
     object_types_not_in_model: [],
     object_types_not_in_log: [],
+    object_types_without_path: [],
     truncated: false,
     ...overrides,
   };

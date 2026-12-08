@@ -93,7 +93,10 @@ both in the tooltip.
 
 `1 − total_cost / (trace length + shortest path through the model)`, count-weighted per object
 type and overall. An object type with no objects, or a model whose end node is unreachable,
-scores `None` — never `0.0`, so "no data" cannot be read as "terrible". `to_dict()` is
+scores `None` — never `0.0`, so "no data" cannot be read as "terrible". A layer that has edges
+but no start-to-end path is listed in `object_types_without_path`: every one of its objects comes
+back unalignable and no deviation is drawn, which would otherwise look exactly like "nothing to
+report". `to_dict()` is
 deterministically ordered and survives `json.dumps(..., allow_nan=False)`.
 
 ## Backend

@@ -66,6 +66,7 @@ function result(
     unmapped_activities: [],
     object_types_not_in_model: [],
     object_types_not_in_log: [],
+    object_types_without_path: [],
     truncated: false,
     ...overrides,
   };
@@ -170,6 +171,21 @@ describe("OcdfgConformanceView", () => {
       .join(" ");
     expect(notice).toContain("package");
     expect(notice).toContain("inspect item");
+  });
+
+  it("says when a layer has no route from its start to its end", () => {
+    mockedWorkflow.mockReturnValue(
+      workflowState({
+        result: result({ object_types_without_path: ["Handling Unit"] }),
+      })
+    );
+    renderView();
+    const notice = screen
+      .getAllByRole("status")
+      .map((node) => node.textContent ?? "")
+      .join(" ");
+    expect(notice).toContain("No route from start to end");
+    expect(notice).toContain("Handling Unit");
   });
 
   it("does not draw a result that belongs to another model", () => {

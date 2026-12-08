@@ -19,7 +19,7 @@ from typing import Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 from totem_lib.progress import as_progress
 
-from .alignment import AlignmentBudget, align_object_traces
+from .alignment import AlignmentBudget, align_object_traces, min_model_length
 from .deviations import DeviationArc, aggregate_deviations
 from .projection import ProjectedDfg, model_activities, project_ocdfg_asset
 from .traces import ObjectTrace, log_object_types, object_traces
@@ -58,6 +58,11 @@ class OCDFGConformanceResult:
     unmapped_activities: Tuple[str, ...]
     object_types_not_in_model: Tuple[str, ...]
     object_types_not_in_log: Tuple[str, ...]
+    #: Model layers with edges but no path from their start to their end node.
+    #: Nothing can replay on them, so every object comes back unalignable and
+    #: no deviation is drawn -- a result that is otherwise indistinguishable
+    #: from "nothing to report".
+    object_types_without_path: Tuple[str, ...]
     truncated: bool
 
     def to_dict(self) -> dict:
@@ -79,6 +84,7 @@ class OCDFGConformanceResult:
             "unmapped_activities": list(self.unmapped_activities),
             "object_types_not_in_model": list(self.object_types_not_in_model),
             "object_types_not_in_log": list(self.object_types_not_in_log),
+            "object_types_without_path": list(self.object_types_without_path),
             "truncated": self.truncated,
         }
 
@@ -195,6 +201,13 @@ def conformance_from_input(
     overall_cost = sum(bucket["cost"] for bucket in by_type.values())
     overall_worst = sum(bucket["worst_case"] for bucket in by_type.values())
     log_types = set(data.log_types)
+    without_path = tuple(
+        sorted(
+            name
+            for name, layer in layers.items()
+            if not layer.is_empty() and min_model_length(layer) is None
+        )
+    )
 
     reporter.report(1.0, "Done")
     return OCDFGConformanceResult(
@@ -204,6 +217,7 @@ def conformance_from_input(
         unmapped_activities=tuple(sorted(seen_activities - set(data.known_activities))),
         object_types_not_in_model=tuple(sorted(log_types - set(layers))),
         object_types_not_in_log=tuple(sorted(set(layers) - log_types)),
+        object_types_without_path=without_path,
         truncated=truncated,
     )
 

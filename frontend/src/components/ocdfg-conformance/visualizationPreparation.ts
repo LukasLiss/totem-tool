@@ -89,6 +89,7 @@ export function isValidConformanceResponse(
   if (!isStringArray(candidate.unmapped_activities)) return false;
   if (!isStringArray(candidate.object_types_not_in_model)) return false;
   if (!isStringArray(candidate.object_types_not_in_log)) return false;
+  if (!isStringArray(candidate.object_types_without_path)) return false;
   if (!Array.isArray(candidate.deviation_arcs)) return false;
   return candidate.deviation_arcs.every(isDeviationArc);
 }

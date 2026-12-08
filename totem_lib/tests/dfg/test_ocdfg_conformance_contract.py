@@ -431,6 +431,49 @@ def test_an_object_type_only_in_the_model_gets_none_not_zero():
 # ---------------------------------------------------------------------------
 
 
+def test_a_layer_with_no_route_to_its_end_is_reported_not_silent():
+    """Otherwise it is indistinguishable from "nothing to report".
+
+    Found while verifying against a real log: deleting the only arc of a
+    two-activity layer left every object unalignable, so the result was a
+    dash for fitness and zero deviations, with nothing saying why.
+    """
+    db = import_ocel_db(str(CONTAINER_LOG))
+    try:
+        asset = asset_from_discovered(NewOCDFGDb.from_ocel_db(db))
+        # Sever a type's only internal arc, cutting its start from its end.
+        internal = [
+            edge
+            for edge in asset["edges"]
+            if not edge["source"].startswith("__")
+            and not edge["target"].startswith("__")
+        ]
+        by_type = {}
+        for edge in internal:
+            by_type.setdefault(edge["object_type"], []).append(edge)
+        severed, edges = min(by_type.items(), key=lambda item: len(item[1]))
+        asset["edges"] = [e for e in asset["edges"] if e not in edges]
+
+        result = conformance_of_ocdfg(asset, db)
+        assert severed in result.object_types_without_path
+        metrics = next(
+            m for m in result.object_type_metrics if m.object_type == severed
+        )
+        assert metrics.unalignable_objects == metrics.objects
+        assert metrics.fitness is None
+    finally:
+        db.close()
+
+
+def test_a_reachable_model_reports_no_severed_layers():
+    db = import_ocel_db(str(CONTAINER_LOG))
+    try:
+        asset = asset_from_discovered(NewOCDFGDb.from_ocel_db(db))
+        assert conformance_of_ocdfg(asset, db).object_types_without_path == ()
+    finally:
+        db.close()
+
+
 def test_the_payload_is_json_clean_and_stably_ordered():
     db = import_ocel_db(str(CONTAINER_LOG))
     try:
@@ -464,6 +507,7 @@ def test_the_payload_shape_is_pinned():
         "object_type_metrics",
         "object_types_not_in_log",
         "object_types_not_in_model",
+        "object_types_without_path",
         "truncated",
         "unmapped_activities",
     ]

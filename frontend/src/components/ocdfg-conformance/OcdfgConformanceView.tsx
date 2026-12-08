@@ -69,6 +69,11 @@ export function OcdfgConformanceView({
         `In the model but absent from this log: ${result.object_types_not_in_log.join(", ")}.`
       );
     }
+    if (result.object_types_without_path.length > 0) {
+      lines.push(
+        `No route from start to end, so nothing could be replayed: ${result.object_types_without_path.join(", ")}.`
+      );
+    }
     if (result.unmapped_activities.length > 0) {
       lines.push(
         `Activities the model does not know: ${result.unmapped_activities.join(", ")}.`
