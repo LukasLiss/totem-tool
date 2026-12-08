@@ -43,9 +43,12 @@ from .projection import (
     start_node,
 )
 from .result import (
+    ConformanceInput,
     ObjectTypeConformance,
     OCDFGConformanceResult,
+    conformance_from_input,
     conformance_of_ocdfg,
+    load_conformance_input,
 )
 from .traces import ObjectTrace, log_object_types, object_traces, object_type_counts
 
@@ -63,6 +66,7 @@ __all__ = [
     "SYNC_MOVE",
     "AlignmentBudget",
     "AlignmentCancelled",
+    "ConformanceInput",
     "DeviationArc",
     "DfgAlignment",
     "Move",
@@ -72,7 +76,9 @@ __all__ = [
     "aggregate_deviations",
     "align_object_traces",
     "align_trace",
+    "conformance_from_input",
     "conformance_of_ocdfg",
+    "load_conformance_input",
     "deviation_arcs_for_alignment",
     "end_node",
     "log_object_types",

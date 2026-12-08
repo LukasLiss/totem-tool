@@ -143,6 +143,7 @@ from ._process_view import (
 from .dashboards import DashboardViewSet
 from .occn import _get_or_discover_base_occn
 from .oc_alignment import OCAlignmentActionsMixin
+from .ocdfg_conformance import OCDFGConformanceActionsMixin
 from .filter_options import FilterOptionsActionsMixin
 # Bounds for the client-supplied discovery watchdog (seconds).
 MIN_TIMEOUT_S = 1.0
@@ -425,7 +426,12 @@ def _discard_upload(event_log):
     _remove_file(file_path)
 
 
-class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewsets.ModelViewSet):
+class EventLogViewSet(
+    FilterOptionsActionsMixin,
+    OCAlignmentActionsMixin,
+    OCDFGConformanceActionsMixin,
+    viewsets.ModelViewSet,
+):
     serializer_class = EventLogSerializer
     permission_classes = [IsAuthenticated]
     # PATCH is allowed only so the `rename` action below can be reached;

@@ -1,19 +1,25 @@
-"""The conformance result, and the entry point that produces it.
+"""The conformance result, and the entry points that produce it.
+
+Reading the log and searching are deliberately separate. The backend holds a
+per-file lock while it reads DuckDB and must not hold it for the length of the
+search, so it calls :func:`load_conformance_input` inside the lock and
+:func:`conformance_from_input` outside it. :func:`conformance_of_ocdfg`
+composes the two for tests and for callers that do not care.
 
 ``to_dict()`` is the wire contract: the backend spreads it into the response
 and the frontend reads it field for field. It is deterministically ordered and
-JSON-clean with ``allow_nan=False`` — "no data" is ``None``, never ``NaN`` and
+JSON-clean with ``allow_nan=False`` -- "no data" is ``None``, never ``NaN`` and
 never ``0.0``, so an undefined fitness cannot be mistaken for a terrible one.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 from totem_lib.progress import as_progress
 
-from .alignment import AlignmentBudget, DfgAlignment, align_object_traces
+from .alignment import AlignmentBudget, align_object_traces
 from .deviations import DeviationArc, aggregate_deviations
 from .projection import ProjectedDfg, model_activities, project_ocdfg_asset
 from .traces import ObjectTrace, log_object_types, object_traces
@@ -77,48 +83,68 @@ class OCDFGConformanceResult:
         }
 
 
+@dataclass(frozen=True)
+class ConformanceInput:
+    """Everything read out of the log and the model, before any searching."""
+
+    layers: Mapping[str, ProjectedDfg]
+    known_activities: FrozenSet[str]
+    log_types: Tuple[str, ...]
+    traces: Tuple[ObjectTrace, ...]
+
+
+def load_conformance_input(
+    asset_content: Mapping,
+    ocel_db,
+    *,
+    object_types: Optional[Sequence[str]] = None,
+    progress=None,
+) -> ConformanceInput:
+    """Project the model and read the traces. Touches DuckDB; does not search."""
+    reporter = as_progress(progress)
+
+    reporter.report(0.0, "Projecting the model")
+    layers = project_ocdfg_asset(asset_content, object_types=object_types)
+
+    reporter.report(0.2, "Reading object traces")
+    log_types = log_object_types(ocel_db)
+    wanted = [name for name in layers if name in set(log_types)]
+    traces = tuple(object_traces(ocel_db, object_types=wanted)) if wanted else ()
+
+    return ConformanceInput(
+        layers=layers,
+        known_activities=model_activities(asset_content),
+        log_types=tuple(log_types),
+        traces=traces,
+    )
+
+
 def _fitness(total_cost: int, worst_case: int) -> Optional[float]:
     if worst_case <= 0:
         return None
     return max(0.0, 1.0 - total_cost / worst_case)
 
 
-def conformance_of_ocdfg(
-    asset_content: Mapping,
-    ocel_db,
+def conformance_from_input(
+    data: ConformanceInput,
     *,
-    object_types: Optional[Sequence[str]] = None,
     max_objects: int = 100_000,
     timeout_s: Optional[float] = None,
     should_cancel=None,
     progress=None,
 ) -> OCDFGConformanceResult:
-    """Check an object-centric event log against a stored OC-DFG model.
-
-    Mirrors ``conformance_of_totem``: the model is the thing that decides
-    which object types are evaluated, and types present on only one side are
-    reported rather than silently ignored.
-    """
+    """Align every trace and recombine the deviations. Touches no database."""
     reporter = as_progress(progress)
-
-    reporter.report(0.0, "Projecting the model")
-    layers = project_ocdfg_asset(asset_content, object_types=object_types)
-    known_activities = model_activities(asset_content)
-
-    reporter.report(0.05, "Reading object traces")
-    log_types = set(log_object_types(ocel_db))
-    wanted_types = [name for name in layers if name in log_types]
+    layers = data.layers
 
     budget = AlignmentBudget(
         max_objects=max_objects, timeout_s=timeout_s, should_cancel=should_cancel
     )
-
-    traces = object_traces(ocel_db, object_types=wanted_types or None) if wanted_types else iter(())
     pairs, truncated, _skipped = align_object_traces(
         layers,
-        traces,
+        data.traces,
         budget=budget,
-        progress=reporter.sub(0.05, 0.85).report,
+        progress=reporter.sub(0.0, 0.85).report,
     )
 
     reporter.report(0.9, "Collecting deviations")
@@ -168,14 +194,47 @@ def conformance_of_ocdfg(
 
     overall_cost = sum(bucket["cost"] for bucket in by_type.values())
     overall_worst = sum(bucket["worst_case"] for bucket in by_type.values())
+    log_types = set(data.log_types)
 
     reporter.report(1.0, "Done")
     return OCDFGConformanceResult(
         fitness=_fitness(overall_cost, overall_worst),
         object_type_metrics=metrics,
         deviation_arcs=tuple(arcs),
-        unmapped_activities=tuple(sorted(seen_activities - set(known_activities))),
+        unmapped_activities=tuple(sorted(seen_activities - set(data.known_activities))),
         object_types_not_in_model=tuple(sorted(log_types - set(layers))),
         object_types_not_in_log=tuple(sorted(set(layers) - log_types)),
         truncated=truncated,
+    )
+
+
+def conformance_of_ocdfg(
+    asset_content: Mapping,
+    ocel_db,
+    *,
+    object_types: Optional[Sequence[str]] = None,
+    max_objects: int = 100_000,
+    timeout_s: Optional[float] = None,
+    should_cancel=None,
+    progress=None,
+) -> OCDFGConformanceResult:
+    """Check an object-centric event log against a stored OC-DFG model.
+
+    Mirrors ``conformance_of_totem``: the model decides which object types are
+    evaluated, and types present on only one side are reported rather than
+    silently ignored.
+    """
+    reporter = as_progress(progress)
+    data = load_conformance_input(
+        asset_content,
+        ocel_db,
+        object_types=object_types,
+        progress=reporter.sub(0.0, 0.1),
+    )
+    return conformance_from_input(
+        data,
+        max_objects=max_objects,
+        timeout_s=timeout_s,
+        should_cancel=should_cancel,
+        progress=reporter.sub(0.1, 1.0),
     )
