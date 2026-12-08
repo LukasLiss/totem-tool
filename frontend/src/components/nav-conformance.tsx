@@ -19,7 +19,12 @@ import {
   ConformanceComponent,
   DashboardContext,
 } from "@/contexts/DashboardContext"
-import { CausalNetAlert, CircleDotAlert, WorkflowAlert } from "./icons/totem-icons"
+import {
+  CausalNetAlert,
+  CircleDotAlert,
+  DirectlyFollowsAlert,
+  WorkflowAlert,
+} from "./icons/totem-icons"
 
 const conformanceItems: {
   id: ConformanceComponent;
@@ -28,6 +33,7 @@ const conformanceItems: {
 }[] = [
   { id: "totem", label: "TOTeM Conformance", icon: WorkflowAlert },
   { id: "occn", label: "OCCN Conformance", icon: CausalNetAlert },
+  { id: "ocdfg", label: "OC-DFG Conformance", icon: DirectlyFollowsAlert },
   { id: "ocpnReplay", label: "OCPN Flattened Replay", icon: CircleDotAlert },
   { id: "ocAlignment", label: "OC Alignments", icon: GitCompareArrows },
 ];

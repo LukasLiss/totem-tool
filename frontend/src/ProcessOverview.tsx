@@ -13,6 +13,7 @@ import { OccnConformanceView } from "./components/occn-conformance/OccnConforman
 import { TotemConformanceView } from "./components/totem-conformance/TotemConformanceView";
 import { OcpnFlattenedReplayView } from "./components/ocpn-flattened-replay/OcpnFlattenedReplayView";
 import { OCAlignmentView } from "./components/oc-alignment/OCAlignmentView";
+import { OcdfgConformanceView } from "./components/ocdfg-conformance/OcdfgConformanceView";
 import { ModelAssetsView } from "./components/ModelAssetsView";
 import { ImageAssetsView } from "./components/ImageAssetsView";
 import { QueryAssetsView } from "./components/QueryAssetsView";
@@ -63,6 +64,9 @@ export function ProcessOverview() {
         }
         if (viewMode.component === 'ocAlignment') {
           return <OCAlignmentView initialAssetId={viewMode.assetId} />;
+        }
+        if (viewMode.component === 'ocdfg') {
+          return <OcdfgConformanceView initialAssetId={viewMode.assetId} />;
         }
         return <OccnConformanceView initialAssetId={viewMode.assetId} />;
       case 'editor':
