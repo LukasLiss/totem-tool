@@ -10,6 +10,27 @@ Decompose and recombine: split the OC-DFG into one DFG per object type
 deviations onto the OC-DFG (:mod:`deviations`).
 """
 
+from .alignment import (
+    LOG_MOVE,
+    MODEL_MOVE,
+    NO_ALIGNMENT,
+    OPTIMAL,
+    SYNC_MOVE,
+    AlignmentBudget,
+    AlignmentCancelled,
+    DfgAlignment,
+    Move,
+    align_object_traces,
+    align_trace,
+    min_model_length,
+)
+from .deviations import (
+    LOG_MOVE_ARC,
+    MODEL_MOVE_ARC,
+    DeviationArc,
+    aggregate_deviations,
+    deviation_arcs_for_alignment,
+)
 from .projection import (
     OCDFG_END_PREFIX,
     OCDFG_START_PREFIX,
@@ -21,16 +42,41 @@ from .projection import (
     split_pseudo_node,
     start_node,
 )
+from .result import (
+    ObjectTypeConformance,
+    OCDFGConformanceResult,
+    conformance_of_ocdfg,
+)
 from .traces import ObjectTrace, log_object_types, object_traces, object_type_counts
 
 __all__ = [
+    "LOG_MOVE",
+    "LOG_MOVE_ARC",
+    "MODEL_MOVE",
+    "MODEL_MOVE_ARC",
+    "NO_ALIGNMENT",
+    "OCDFGConformanceResult",
+    "OCDFGModelError",
     "OCDFG_END_PREFIX",
     "OCDFG_START_PREFIX",
-    "OCDFGModelError",
+    "OPTIMAL",
+    "SYNC_MOVE",
+    "AlignmentBudget",
+    "AlignmentCancelled",
+    "DeviationArc",
+    "DfgAlignment",
+    "Move",
     "ObjectTrace",
+    "ObjectTypeConformance",
     "ProjectedDfg",
+    "aggregate_deviations",
+    "align_object_traces",
+    "align_trace",
+    "conformance_of_ocdfg",
+    "deviation_arcs_for_alignment",
     "end_node",
     "log_object_types",
+    "min_model_length",
     "model_activities",
     "object_traces",
     "object_type_counts",
