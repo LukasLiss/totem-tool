@@ -12,9 +12,9 @@
  * The flashes fade with the tokens (`fade`: the highlighted type, the lines
  * kept in view while hovering).
  *
- * A flash lasts FLASH_SECONDS of screen time whatever the speed: at the
- * moment it is `window` = FLASH_SECONDS × speed seconds of the log (the
- * AnimationPanel passes it). It fades
+ * A flash lasts the same screen time whatever the speed (FLASH_SECONDS, or
+ * as set in the speed popover): at the moment it is `window` = that × speed
+ * seconds of the log (the AnimationPanel passes it). It fades
  * out over that time from the latest event, so a place that is busy stays
  * lit and a quiet one flickers. A place is as lit as the most lit of its
  * lines.

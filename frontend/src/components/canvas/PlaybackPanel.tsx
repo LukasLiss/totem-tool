@@ -32,6 +32,9 @@ import { roomBelowForPill, type PillRegion } from './pillSpots';
 import {
   PLAYBACK_PANEL_MIN,
   SPEED_STEPS,
+  FLASH_STEPS,
+  flashIndex,
+  fmtFlash,
   clampPlaybackPanelSize,
   fmtPlaybackClock,
   fmtPlaybackDate,
@@ -162,6 +165,11 @@ export interface PlaybackPanelProps {
   /** Seconds of the log per second; the slider snaps to SPEED_STEPS. */
   speed: number;
   onSpeedChange: (speed: number) => void;
+  /**
+   * How long the map's flashes last on screen (the metro map's start and end
+   * places), set under the speed in its popover. Without, no flash slider.
+   */
+  flash?: { seconds: number; onChange: (seconds: number) => void } | null;
   /** In the expanded card below loop and stop, e.g. the handover's connectors. */
   extraRow?: ReactNode;
   /** Where the canvas' control pill sits: the card ends above it when it is below the card. */
@@ -231,6 +239,7 @@ export function PlaybackPanel({
   onStop,
   speed,
   onSpeedChange,
+  flash = null,
   extraRow,
   pillRegion = null,
   top = EDGE,
@@ -384,7 +393,7 @@ export function PlaybackPanel({
           </div>
           {/* While recording the speed and loop are fixed: the video plays at the speed it started with. */}
           <div className={cn('flex shrink-0 items-center gap-1', recording && 'opacity-40')} inert={recording}>
-            <SpeedChip speed={speed} onSpeedChange={onSpeedChange} />
+            <SpeedChip speed={speed} onSpeedChange={onSpeedChange} flash={flash} />
             <button
               type="button"
               // As tall as the speed chip beside it.
@@ -531,8 +540,19 @@ const ROUND_BUTTON =
 const CHIP =
   'flex h-7 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50';
 
-/** The speed as a chip; it opens the speed slider (log steps, a multiplier of real time). */
-function SpeedChip({ speed, onSpeedChange }: { speed: number; onSpeedChange: (speed: number) => void }) {
+/**
+ * The speed as a chip; it opens the speed slider (log steps, a multiplier of
+ * real time) and, given `flash`, the flash length's below it.
+ */
+function SpeedChip({
+  speed,
+  onSpeedChange,
+  flash,
+}: {
+  speed: number;
+  onSpeedChange: (speed: number) => void;
+  flash: PlaybackPanelProps['flash'];
+}) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -559,7 +579,7 @@ function SpeedChip({ speed, onSpeedChange }: { speed: number; onSpeedChange: (sp
       </PopoverTrigger>
       <PopoverContent ref={contentRef} align="end" className="w-60 p-3" onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-slate-500">Speed</span>
+          <span className="w-8 shrink-0 text-[11px] text-slate-500">Speed</span>
           <Slider
             min={0}
             max={SPEED_STEPS.length - 1}
@@ -571,6 +591,22 @@ function SpeedChip({ speed, onSpeedChange }: { speed: number; onSpeedChange: (sp
           />
           <span className="w-10 shrink-0 whitespace-nowrap text-right text-[11px] font-medium tabular-nums text-slate-700">{fmtSpeed(speed)}</span>
         </div>
+        {flash && (
+          // How long a start or end place stays lit, on screen at any speed.
+          <div className="mt-2.5 flex items-center gap-2" title="How long a start or end place lights up">
+            <span className="w-8 shrink-0 text-[11px] text-slate-500">Flash</span>
+            <Slider
+              min={0}
+              max={FLASH_STEPS.length - 1}
+              step={1}
+              value={[flashIndex(flash.seconds)]}
+              onValueChange={([i]) => flash.onChange(FLASH_STEPS[i])}
+              thumbAriaLabel="Flash length"
+              className={cn('flex-1', THIN_SLIDER)}
+            />
+            <span className="w-10 shrink-0 whitespace-nowrap text-right text-[11px] font-medium tabular-nums text-slate-700">{fmtFlash(flash.seconds)}</span>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );

@@ -4,7 +4,7 @@ import { createRef, type RefObject } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlaybackPanel, type PlaybackPanelProps } from '../PlaybackPanel';
-import { activityStrip, fmtPlaybackClock, fmtPlaybackDate, type ActivitySeries } from '../playback';
+import { activityStrip, FLASH_STEPS, flashIndex, fmtPlaybackClock, fmtPlaybackDate, loadFlashSeconds, saveFlashSeconds, type ActivitySeries } from '../playback';
 
 const KEY = 'test.playbackPanelSize';
 const DAY = 86400;
@@ -126,6 +126,20 @@ describe('PlaybackPanel', () => {
     expect(utils.getByRole('slider', { name: 'Playback speed' })).not.toBeNull();
   });
 
+  it('sets the flash length under the speed, only when given', () => {
+    let utils = panel();
+    fireEvent.click(utils.getByRole('button', { name: 'Playback speed: 100×' }));
+    expect(utils.queryByRole('slider', { name: 'Flash length' })).toBeNull();
+    cleanup();
+    const onChange = vi.fn();
+    utils = panel({ flash: { seconds: 0.3, onChange } });
+    fireEvent.click(utils.getByRole('button', { name: 'Playback speed: 100×' }));
+    const slider = utils.getByRole('slider', { name: 'Flash length' });
+    expect(utils.getByText('0.3 s')).not.toBeNull();
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(onChange).toHaveBeenCalledWith(0.5);
+  });
+
   it('draws the activity strip, the part already played darker', () => {
     const utils = panel({ strip: [0, 0.5, 1, 0.25], time: START + 5 * DAY });
     const bars = [...utils.getByRole('slider', { name: 'Point in time' }).parentElement!.querySelectorAll('[aria-hidden] > div')] as HTMLElement[];
@@ -221,5 +235,19 @@ describe('playback helpers', () => {
     } as ActivitySeries;
     expect(activityStrip(series, TIMELINE, 4)).toEqual([0.5, 0.5, 1, 1]);
     expect(activityStrip({ ...series, lines: [] }, TIMELINE, 4)).toEqual([]);
+  });
+});
+
+describe('flash length', () => {
+  it('snaps to its steps and is kept per key, a stored value off the steps ignored', () => {
+    expect(FLASH_STEPS[flashIndex(0.3)]).toBe(0.3);
+    expect(FLASH_STEPS[flashIndex(0.9)]).toBe(1);
+    const key = 'test.flashSeconds';
+    expect(loadFlashSeconds(key, 0.3)).toBe(0.3);
+    saveFlashSeconds(key, 1.5);
+    expect(loadFlashSeconds(key, 0.3)).toBe(1.5);
+    localStorage.setItem(key, '7');
+    expect(loadFlashSeconds(key, 0.3)).toBe(0.3);
+    localStorage.removeItem(key);
   });
 });

@@ -62,6 +62,37 @@ const COMPACT = new Intl.NumberFormat('en', { notation: 'compact', maximumFracti
 /** A speed as a multiplier: 5×, 200×, 5,000×, 20K×, 1M×. */
 export const fmtSpeed = (s: number) => `${s < 10000 ? s.toLocaleString('en') : COMPACT.format(s)}×`;
 
+// --- flash length -----------------------------------------------------------------
+
+/** The flash lengths of the speed popover, in seconds on screen. */
+export const FLASH_STEPS: readonly number[] = [0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3];
+
+/** The index of the flash length closest to `seconds` (the flash slider's value). */
+export const flashIndex = (seconds: number) =>
+  FLASH_STEPS.reduce((best, s, i) => (Math.abs(s - seconds) < Math.abs(FLASH_STEPS[best] - seconds) ? i : best), 0);
+
+/** A flash length: "0.3 s". */
+export const fmtFlash = (seconds: number) => `${seconds.toLocaleString('en')} s`;
+
+/** The flash length this viewer chose (under `key`), else `fallback`; storage may be unavailable. */
+export function loadFlashSeconds(key: string, fallback: number): number {
+  try {
+    const v = Number(localStorage.getItem(key));
+    if (localStorage.getItem(key) != null && FLASH_STEPS.includes(v)) return v;
+  } catch {
+    /* fall back to the default */
+  }
+  return fallback;
+}
+
+export function saveFlashSeconds(key: string, seconds: number) {
+  try {
+    localStorage.setItem(key, String(seconds));
+  } catch {
+    /* not persisted */
+  }
+}
+
 /** The moment shown above the playhead: "Mar 04, 24 14:30". */
 export const fmtPlaybackTime = (time: number) =>
   `${new Date(time * 1000).toLocaleDateString([], { month: 'short', day: '2-digit', year: '2-digit' })} ${new Date(

@@ -8,7 +8,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { ActivityChart } from '@/components/canvas/ActivityChart';
 import { PlaybackPanel, type PlaybackStatus } from '@/components/canvas/PlaybackPanel';
-import { activityStrip, defaultSpeed, fmtPlaybackTime } from '@/components/canvas/playback';
+import { activityStrip, defaultSpeed, fmtPlaybackTime, loadFlashSeconds, saveFlashSeconds } from '@/components/canvas/playback';
 import type { PillRegion } from '@/components/canvas/pillSpots';
 import {
   ACTIVITY_METRICS,
@@ -25,6 +25,7 @@ const DOT_RADIUS = 4;
 const FADED_TOKEN_OPACITY = 0.15;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PANEL_SIZE_KEY = 'ocdfg.animationPanelSize';
+const FLASH_KEY = 'ocdfg.flashSeconds';
 
 // --- the panel -----------------------------------------------------------------
 export interface AnimationPanelProps {
@@ -132,7 +133,7 @@ export default function AnimationPanel({
     const fade = (type: string, arc: string) =>
       (highlightType != null && type !== highlightType) || (focusArcs != null && !focusArcs.has(arc)) ? FADED_TOKEN_OPACITY : 1;
     // The effects first, so the tokens lie on top; a flash lasts the same on screen at any speed.
-    frameEffects?.draw(g, time, FLASH_SECONDS * speedRef.current, fade);
+    frameEffects?.draw(g, time, flashRef.current * speedRef.current, fade);
     // The faded tokens in one layer faded as a whole, so where they overlap
     // they don't add up to a stronger colour; the tokens in view after it, on top.
     const dots = tokensAt(tokens, pathByArc, time, showObject);
@@ -169,6 +170,14 @@ export default function AnimationPanel({
   speedRef.current = speed;
   const loopRef = useRef(loop);
   loopRef.current = loop;
+  /** How long a flash lasts on screen (the speed popover; kept per browser). */
+  const [flashSeconds, setFlashSeconds] = useState(() => loadFlashSeconds(FLASH_KEY, FLASH_SECONDS));
+  const flashRef = useRef(flashSeconds);
+  flashRef.current = flashSeconds;
+  const changeFlash = useCallback((seconds: number) => {
+    setFlashSeconds(seconds);
+    saveFlashSeconds(FLASH_KEY, seconds);
+  }, []);
   const frame = useRef<number | null>(null);
   /** Moves the slider and the chart's playhead without a render (set by the PlaybackPanel). */
   const playheadMover = useRef<((time: number) => void) | null>(null);
@@ -193,7 +202,7 @@ export default function AnimationPanel({
   // Redraw the current moment when anything but the time changes (the speed: the flashes' length).
   useEffect(() => {
     if (!playing) drawRef.current(timeRef.current);
-  }, [tokens, pathByArc, showObject, colors, highlightType, focusArcs, playing, frameEffects, speed]);
+  }, [tokens, pathByArc, showObject, colors, highlightType, focusArcs, playing, frameEffects, speed, flashSeconds]);
 
   // Stop the frames and leave an empty layer behind.
   useEffect(
@@ -325,6 +334,7 @@ export default function AnimationPanel({
       onStop={stop}
       speed={speed}
       onSpeedChange={setSpeed}
+      flash={effects ? { seconds: flashSeconds, onChange: changeFlash } : null}
       pillRegion={pillRegion}
       host={host}
       sizeKey={PANEL_SIZE_KEY}

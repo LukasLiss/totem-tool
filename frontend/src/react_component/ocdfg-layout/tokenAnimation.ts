@@ -274,8 +274,8 @@ export interface AnimationEffects {
   };
 }
 
-/** Screen time a flash of the effects lasts, in seconds, whatever the speed. */
-export const FLASH_SECONDS = 0.3;
+/** Screen time a flash of the effects lasts by default, in seconds, whatever the speed (the speed popover changes it). */
+export const FLASH_SECONDS = 0.2;
 
 /** Opacity of the arcs while the token animation runs, so the tokens stand out. */
 export const DIMMED_ARC_OPACITY = 0.3;
