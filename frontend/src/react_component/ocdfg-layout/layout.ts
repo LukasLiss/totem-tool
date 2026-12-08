@@ -1061,6 +1061,7 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         mergedGroup: isMerged ? { index: k, size: n, types: grp.members.map((x) => x.type) } : undefined,
         bundleSize: n,
         avgLeadTime: m.avgLeadTime,
+        deviation: m.deviation,
       });
       metricArcs.push({
         id: m.id,
@@ -1149,7 +1150,7 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
           radius = 8;
           center = { x: cx + hw - 6 - k * 19, y: cy - hh };
         }
-        selfLoops.push({ node: id, type: a.type, weight: a.weight, avgLeadTime: a.avgLeadTime, width, style: opts.selfLoopStyle, points, center, radius });
+        selfLoops.push({ node: id, type: a.type, weight: a.weight, avgLeadTime: a.avgLeadTime, width, style: opts.selfLoopStyle, points, center, radius, deviation: a.deviation });
       });
     }
   }

@@ -16,6 +16,7 @@ import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 
 import { OcdfgAssetSelector } from "./OcdfgAssetSelector";
 import { OcdfgConformanceSummary } from "./OcdfgConformanceSummary";
+import { OcdfgConformanceVisualization } from "./OcdfgConformanceVisualization";
 import { useOcdfgConformanceWorkflow } from "./useOcdfgConformanceWorkflow";
 import { prepareOcdfgVisualization } from "./visualizationPreparation";
 
@@ -177,6 +178,12 @@ export function OcdfgConformanceView({
               )}
 
               <OcdfgConformanceSummary result={visualization.result} />
+
+              <OcdfgConformanceVisualization
+                asset={visualization.asset}
+                result={visualization.result}
+                eventLogId={eventLogId}
+              />
             </section>
           ) : visualization ? (
             <StatusMessage
