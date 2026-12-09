@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { ProjectFile } from "@/components/useProjectActions";
 import { fileName, projectLabel } from "@/lib/projects";
+import { ExampleProjects } from "@/components/ExampleProjects";
 
 const uploadedOn = (file: ProjectFile) => {
   if (typeof file.uploaded_at !== "string") return "";
@@ -48,6 +49,7 @@ export function ProjectList({
   // The project whose details are unfolded (one at a time).
   const [expanded, setExpanded] = useState<number | null>(null);
   const panel = variant === "panel";
+  const [tab, setTab] = useState<"mine" | "examples">("mine");
   // Left padding of the heading, the rows and the details; the arrow's right margin.
   const padX = panel ? "pl-4" : "pl-6";
   const arrowMr = panel ? "mr-2" : "mr-3";
@@ -76,8 +78,20 @@ export function ProjectList({
           panel ? "px-4 pt-4 pb-3" : "px-6 pt-6 pb-4",
         )}
       >
-        <h2 className={cn("font-semibold tracking-tight", panel ? "text-base" : "text-lg")}>Your projects</h2>
-        {files && files.length > 0 && (
+        {panel ? (
+          <h2 className="text-base font-semibold tracking-tight">Your projects</h2>
+        ) : (
+          // The start page also lists the example projects, behind a second tab.
+          <div role="tablist" aria-label="Projects" className="flex items-center gap-5">
+            <ListTab selected={tab === "mine"} onSelect={() => setTab("mine")}>
+              Your projects
+            </ListTab>
+            <ListTab selected={tab === "examples"} onSelect={() => setTab("examples")}>
+              Examples
+            </ListTab>
+          </div>
+        )}
+        {tab === "mine" && files && files.length > 0 && (
           <div className={cn("relative w-full", !panel && "sm:w-56")}>
             <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
             <Input
@@ -92,7 +106,9 @@ export function ProjectList({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t">
-        {files === null ? (
+        {tab === "examples" ? (
+          <ExampleProjects />
+        ) : files === null ? (
           <div className={cn("text-muted-foreground flex items-center gap-2 py-8 pr-6 text-sm", padX)}>
             <Loader2 className="size-4 animate-spin" /> Loading projects…
           </div>
@@ -194,6 +210,28 @@ export function ProjectList({
         )}
       </div>
     </div>
+  );
+}
+
+/** A tab of the start page's list, set as a heading; the other one muted. */
+function ListTab({ selected, onSelect, children }: {
+  selected: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      onClick={onSelect}
+      className={cn(
+        "text-lg font-semibold tracking-tight transition-colors",
+        selected ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
