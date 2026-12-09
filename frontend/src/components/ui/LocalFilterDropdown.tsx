@@ -1,7 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Filter, Calendar, Layers, Zap, X, ChevronRight, Boxes, SlidersHorizontal } from 'lucide-react';
+import { Filter, Calendar, Layers, Zap, X, ChevronRight, Boxes, SlidersHorizontal, Copy, ClipboardPaste } from 'lucide-react';
 import axios from 'axios';
+import { toast } from 'sonner';
+import { useLocalFilterClipboard } from '@/store/localFilterClipboard';
 import { FilterConfigDialog } from '@/components/FilterConfigDialog';
 import { ObjectConditionsDialog } from '@/components/ObjectConditionsDialog';
 import { AdvancedFilterDialog } from '@/components/AdvancedFilterDialog';
@@ -49,6 +51,17 @@ const BUTTON_BASE: React.CSSProperties = {
 } as const;
 
 const stopPointerDown = (e: React.PointerEvent) => e.stopPropagation();
+
+function clipButtonStyle(enabled: boolean): React.CSSProperties {
+  return {
+    display: 'inline-flex', alignItems: 'center', gap: 4,
+    fontSize: 12, padding: '5px 8px', borderRadius: 6,
+    border: '1px solid var(--border)', background: 'transparent',
+    color: enabled ? 'var(--foreground)' : 'var(--muted-foreground)',
+    cursor: enabled ? 'pointer' : 'not-allowed',
+    opacity: enabled ? 1 : 0.6,
+  };
+}
 
 // The menu's distance from its button and from the window's edges, in px.
 const MENU_GAP = 4;
@@ -204,6 +217,9 @@ export function LocalFilterDropdown({
     setApplied(rules);
     setPending(rules);
   }, [valueJson]);
+
+  const clip = useLocalFilterClipboard((s) => s.clip);
+  const copyToClipboard = useLocalFilterClipboard((s) => s.copy);
 
   const isActive = allRules(applied).length > 0;
   const pendingAdvanced = pending.advanced ?? [];
@@ -366,6 +382,27 @@ export function LocalFilterDropdown({
     setDropdownOpen(false);
   }
 
+  const pendingParams = buildFilterParams(allRules(pending));
+  const canCopy = Object.keys(pendingParams).length > 0;
+  const canPaste = !!clip && JSON.stringify(clip.params) !== JSON.stringify(pendingParams);
+
+  function handleCopy() {
+    if (!canCopy) return;
+    copyToClipboard({ params: pendingParams, fileId: fileId != null ? String(fileId) : null });
+    toast.success('Local filter copied', { description: 'Open another component\'s local filter and choose Paste.' });
+  }
+
+  function handlePaste() {
+    if (!clip) return;
+    setPending(rulesFromParams(clip.params));
+    const otherLog = clip.fileId != null && fileId != null && clip.fileId !== String(fileId);
+    toast.info('Local filter pasted — press Apply to use it', {
+      description: otherLog
+        ? 'It was copied from another event log, so some activities or object types may not exist here.'
+        : undefined,
+    });
+  }
+
   const activeConfig = FILTER_TYPES.find(f => f.type === activeType) ?? FILTER_TYPES[0];
 
   return (
@@ -509,6 +546,30 @@ export function LocalFilterDropdown({
             >
               Clear all
             </button>
+            <div style={{ display: 'flex', gap: 4, marginLeft: 'auto', marginRight: 8 }}>
+              <button
+                onClick={handleCopy}
+                disabled={!canCopy}
+                title={canCopy ? 'Copy this selection to paste into another component' : 'Nothing to copy'}
+                aria-label="Copy local filter"
+                style={clipButtonStyle(canCopy)}
+              >
+                <Copy size={13} /> Copy
+              </button>
+              <button
+                onClick={handlePaste}
+                disabled={!canPaste}
+                title={
+                  !clip ? 'Copy a local filter from another component first'
+                    : canPaste ? 'Replace this selection with the copied one'
+                    : 'The copied filter is already selected'
+                }
+                aria-label="Paste local filter"
+                style={clipButtonStyle(canPaste)}
+              >
+                <ClipboardPaste size={13} /> Paste
+              </button>
+            </div>
             <button
               onClick={handleApply}
               disabled={!isDirty}
