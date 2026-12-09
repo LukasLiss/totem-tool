@@ -194,6 +194,9 @@ class Dashboard(models.Model):
     pills_collapsed = models.BooleanField(default=False)
     # Dashboard settings: the graph widgets' legends start collapsed.
     legends_collapsed = models.BooleanField(default=True)
+    # Dashboard settings: the widgets' filter pills (global and local filter,
+    # next to the title) only show while the pointer is over the widget.
+    filter_pills_on_hover = models.BooleanField(default=True)
 
 
 class DashboardComponent(models.Model):

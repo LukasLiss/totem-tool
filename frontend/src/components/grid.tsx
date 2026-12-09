@@ -1,7 +1,9 @@
 import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
+import axios from "axios";
 import GridProvider from "../gridstack/lib/gridstackprovider"
 import DashboardGrid from "../gridstack/lib/dashboard_grid";
 import SidePanel from "../gridstack/lib/sidepanel";
+import { clearDashboardClipboard } from "../gridstack/lib/dashboardClipboard";
 import "../styles/grid_demo.css";
 import {
   SidebarInset,
@@ -88,7 +90,11 @@ const isTypingTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
-const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = { pills_collapsed: false, legends_collapsed: true };
+const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
+  pills_collapsed: false,
+  legends_collapsed: true,
+  filter_pills_on_hover: true,
+};
 
 const GridContent: React.FC<{
   /** The open dashboard's own settings (edit mode: the settings button). */
@@ -113,6 +119,12 @@ const GridContent: React.FC<{
 
   // Extract dashboard ID when in dashboard mode
   const selectedDashboard = viewMode.type === 'dashboard' ? viewMode.id : null;
+
+  // A copied widget is placed within its own dashboard only; leaving edit
+  // mode empties the clipboard too (see SidePanel).
+  useEffect(() => {
+    clearDashboardClipboard();
+  }, [selectedDashboard]);
 
   // The layout as it was when edit mode was entered (or last saved). Null
   // while not editing. Everything below compares against this to decide
@@ -347,7 +359,15 @@ const GridContent: React.FC<{
     return () => registerUnsavedChangesProbe(null);
   }, [isEditMode, registerUnsavedChangesProbe, hasUnsavedChanges]);
 
+  const setViewModeRef = useRef(setViewMode);
   useEffect(() => {
+    setViewModeRef.current = setViewMode;
+  });
+
+  useEffect(() => {
+    // Set when another dashboard is opened before this load answers, so a
+    // late "not found" cannot throw the user off the one they moved on to.
+    let superseded = false;
 
     const loadSelectedDashboard = async () => {
 
@@ -365,12 +385,24 @@ const GridContent: React.FC<{
           // Small delay to ensure grid is fully initialized after reset
           setTimeout(() => loadLayoutRef.current(response), 50);
         }
-      } catch {
+      } catch (err) {
+        if (superseded) return;
+        // Not found: deleted (e.g. in another tab) or no longer in one of the
+        // user's projects. There is nothing to show or save, so leave it,
+        // forced past the unsaved-changes guard like deleting the open one.
+        if (axios.isAxiosError(err) && err.response?.status === 404) {
+          toast.error("This dashboard no longer exists");
+          setViewModeRef.current({ type: "overview" }, { force: true });
+          return;
+        }
         toast.error("Dashboard layout could not be loaded");
       }
     };
-    
+
     loadSelectedDashboard();
+    return () => {
+      superseded = true;
+    };
     // Only a different dashboard should tear the grid down and rebuild it.
   }, [selectedDashboard]);
 
@@ -663,6 +695,8 @@ const Grid: React.FC = () => {
       dashboardId={dashboardId}
       pillsCollapsed={current?.pills_collapsed}
       legendsCollapsed={current?.legends_collapsed}
+      // Not known yet while the settings load: hidden, as the default is.
+      filterPillsOnHover={current?.filter_pills_on_hover ?? DEFAULT_DASHBOARD_SETTINGS.filter_pills_on_hover}
     >
       <GridContent
         dashboardSettings={current ?? DEFAULT_DASHBOARD_SETTINGS}

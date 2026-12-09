@@ -17,6 +17,8 @@ import { toast } from "sonner";
 import { resolveTextBoxFormat } from "../../components/text-box/textBoxFormat";
 import { PillStartCollapsedContext } from "../../components/canvas/pillContext";
 import { LegendStartCollapsedContext } from "../../components/canvas/legendStart";
+import { FilterPillsOnHoverContext } from "../../components/ui/filterPillsOnHover";
+import WidgetCopyButton from "./WidgetCopyButton";
 
 /** Widest window that still gets the one-column dashboard (matches useIsMobile). */
 const MOBILE_MAX_WIDTH = 767;
@@ -76,6 +78,8 @@ interface GridProviderProps {
   pillsCollapsed?: boolean;
   /** The dashboard's setting: its graph widgets' legends start collapsed (handed in like pillsCollapsed). */
   legendsCollapsed?: boolean;
+  /** The dashboard's setting: the widgets' filter pills only show on hover (handed in like pillsCollapsed). */
+  filterPillsOnHover?: boolean;
 }
 
 export const GridProvider: React.FC<GridProviderProps> = ({
@@ -85,6 +89,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
   dashboardId = 0,
   pillsCollapsed,
   legendsCollapsed,
+  filterPillsOnHover = false,
 }) => {
   // Every widget is mounted in its own `ReactDOM.createRoot`, and React
   // context does not cross a root boundary — a `useContext` inside a widget
@@ -177,6 +182,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
         root.render(
           <PillStartCollapsedContext.Provider value={pillsCollapsed}>
           <LegendStartCollapsedContext.Provider value={legendsCollapsed}>
+          <FilterPillsOnHoverContext.Provider value={filterPillsOnHover}>
           <Component
             node={w as ComponentProps['node']}
             isEditMode={isEditMode}
@@ -194,6 +200,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
               gridRef.current?.update(itemEl, updates);
             }}
           />
+          {isEditMode && <WidgetCopyButton node={w} />}
+          </FilterPillsOnHoverContext.Provider>
           </LegendStartCollapsedContext.Provider>
           </PillStartCollapsedContext.Provider>
         );
@@ -248,6 +256,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
           root.render(
             <PillStartCollapsedContext.Provider value={pillsCollapsed}>
             <LegendStartCollapsedContext.Provider value={legendsCollapsed}>
+            <FilterPillsOnHoverContext.Provider value={filterPillsOnHover}>
             <Component
               node={node as ComponentProps['node']}
               isEditMode={isEditMode}
@@ -259,6 +268,8 @@ export const GridProvider: React.FC<GridProviderProps> = ({
                 gridRef.current?.update(item as HTMLElement, updates);
               }}
             />
+            {isEditMode && <WidgetCopyButton node={node} />}
+            </FilterPillsOnHoverContext.Provider>
             </LegendStartCollapsedContext.Provider>
             </PillStartCollapsedContext.Provider>
           );
@@ -271,7 +282,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
       }
     }
     // `openDashboard` is stable, so listing it never re-runs this.
-  }, [isEditMode, grid, selectedFile, dashboardId, openDashboard, pillsCollapsed, legendsCollapsed]);
+  }, [isEditMode, grid, selectedFile, dashboardId, openDashboard, pillsCollapsed, legendsCollapsed, filterPillsOnHover]);
 
   // Implement addWidget to add new widgets with generated component_id
   const addWidget = (content: string = "", componentName: string = "TextBoxComponent") => {

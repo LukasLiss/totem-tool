@@ -30,14 +30,20 @@ export type DashboardSettings = {
   pills_collapsed: boolean;
   /** The graph widgets' legends start collapsed. */
   legends_collapsed: boolean;
+  /** The widgets' filter pills only show while the pointer is over the widget. */
+  filter_pills_on_hover: boolean;
 };
 
 /** The settings out of a dashboard as the API returns it. */
-function readSettings(data: { pills_collapsed?: unknown; legends_collapsed?: unknown } | undefined): DashboardSettings {
+function readSettings(
+  data: { pills_collapsed?: unknown; legends_collapsed?: unknown; filter_pills_on_hover?: unknown } | undefined,
+): DashboardSettings {
   return {
     pills_collapsed: Boolean(data?.pills_collapsed),
     // Absent (an older server): collapsed, the default.
     legends_collapsed: data?.legends_collapsed !== false,
+    // Absent (an older server): on hover, the default.
+    filter_pills_on_hover: data?.filter_pills_on_hover !== false,
   };
 }
 

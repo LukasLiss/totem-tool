@@ -1,7 +1,7 @@
 /**
  * Settings of the dashboard itself (not of a widget), opened from the edit
  * mode's bar: whether the graph widgets' control pills and legends start
- * collapsed. Works on a draft and stores it on Apply, right away — it is not
+ * collapsed, and whether the widgets' filter pills only show on hover. Works on a draft and stores it on Apply, right away — it is not
  * part of the layout that Save stores.
  */
 import { useState } from "react";
@@ -29,6 +29,7 @@ function SettingsBody({
 }) {
   const [pillsCollapsed, setPillsCollapsed] = useState(initial.pills_collapsed);
   const [legendsCollapsed, setLegendsCollapsed] = useState(initial.legends_collapsed);
+  const [filterPillsOnHover, setFilterPillsOnHover] = useState(initial.filter_pills_on_hover);
   const [saving, setSaving] = useState(false);
 
   return (
@@ -67,6 +68,20 @@ function SettingsBody({
           onCheckedChange={setLegendsCollapsed}
         />
       </div>
+      <div className="flex items-start justify-between gap-4 py-2">
+        <div className="space-y-1">
+          <Label htmlFor="dashboard-filter-pills-on-hover">Show filter buttons only on hover</Label>
+          <p className="text-xs text-muted-foreground">
+            The global and local filter buttons next to each widget's title appear when the
+            pointer is over the widget. On touch screens they are always shown.
+          </p>
+        </div>
+        <Switch
+          id="dashboard-filter-pills-on-hover"
+          checked={filterPillsOnHover}
+          onCheckedChange={setFilterPillsOnHover}
+        />
+      </div>
       <DialogFooter>
         <Button variant="outline" onClick={onCancel} disabled={saving}>
           Cancel
@@ -74,7 +89,11 @@ function SettingsBody({
         <Button
           onClick={async () => {
             setSaving(true);
-            const ok = await onApply({ pills_collapsed: pillsCollapsed, legends_collapsed: legendsCollapsed });
+            const ok = await onApply({
+              pills_collapsed: pillsCollapsed,
+              legends_collapsed: legendsCollapsed,
+              filter_pills_on_hover: filterPillsOnHover,
+            });
             setSaving(false);
             if (ok) onCancel();
           }}
