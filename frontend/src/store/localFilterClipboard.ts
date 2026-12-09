@@ -33,6 +33,8 @@ export const useLocalFilterClipboard = create<{
     set({ clip });
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(clip));
-    } catch {}
+    } catch {
+      // Storage full or blocked: the copy still works for this session.
+    }
   },
 }));
