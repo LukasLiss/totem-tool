@@ -1,6 +1,13 @@
-import React, { useEffect } from "react";
-import { GridStack } from "gridstack";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { GridStack, type GridItemHTMLElement } from "gridstack";
+import { Copy } from "lucide-react";
 import { useGrid } from "./gridContext";
+import {
+  clearDashboardClipboard,
+  clipboardTemplateCopy,
+  useDashboardClipboard,
+  type ClipboardPreview,
+} from "./dashboardClipboard";
 import {
   ImageTile,
   SqlEditorTile,
@@ -140,8 +147,281 @@ const RESOURCE_PROFILING_SKETCH = (
 // graph; a subline under each label names what their sliders
 // filter by, the one thing that differs.
 
+/**
+ * Each widget type's thumbnail and name, keyed by component name: shown by
+ * its tile in the panel, and by the clipboard while it holds such a widget.
+ */
+const PANEL_WIDGETS: Record<string, { thumb: React.ReactNode; label: string }> = {
+  TextBoxComponent: { label: "Text Box", thumb: <Thumb><TextBoxTile /></Thumb> },
+  ImageComponent: { label: "Image Component", thumb: <Thumb><ImageTile /></Thumb> },
+  VariantsComponent: {
+    label: "Variants Explorer",
+    thumb: <Thumb fill><VariantsSketch className="h-full w-full" /></Thumb>,
+  },
+  ProcessAreaComponent: {
+    label: "Process Area",
+    thumb: <Thumb fill><ProcessAreaSketch showLevels={false} className="h-full w-full" /></Thumb>,
+  },
+  TotemMinerComponent: {
+    label: "TOTeM Miner",
+    thumb: <Thumb fill><TotemModelSketch className="h-full w-full" /></Thumb>,
+  },
+  LogStatisticsComponent: {
+    label: "Log Statistics",
+    thumb: (
+      <Thumb fill><LogStatisticsSketch selection={DEFAULT_LOG_STATISTICS} className="h-full w-full" /></Thumb>
+    ),
+  },
+  OCDottedChartComponent: {
+    label: "Object-Centric Dotted Chart",
+    thumb: (
+      <Thumb fill>
+        <DottedChartSketch
+          config={DEFAULT_DOTTED_CHART}
+          xLabel={axisOptionLabel([], DEFAULT_DOTTED_CHART.xAxis)}
+          yLabel={axisOptionLabel([], DEFAULT_DOTTED_CHART.yAxis)}
+          className="h-full w-full"
+        />
+      </Thumb>
+    ),
+  },
+  NewOCDFGComponent: {
+    label: "Object-Centric DFG (Arc Weight)",
+    thumb: <Thumb fill><DfgThumbnail className="h-full w-full" /></Thumb>,
+  },
+  NewOCDFGVariantsComponent: {
+    label: "Object-Centric DFG (Variants)",
+    thumb: <Thumb fill><DfgThumbnail className="h-full w-full" /></Thumb>,
+  },
+  OCCNComponent: {
+    label: "Object-Centric Causal Net (OCCN)",
+    thumb: <Thumb fill><OccnThumbnail className="h-full w-full" /></Thumb>,
+  },
+  OCPNComponent: {
+    label: "Object-Centric Petri Net",
+    thumb: <Thumb fill><OcpnThumbnail className="h-full w-full" /></Thumb>,
+  },
+  OCPNFlattenedReplayComponent: {
+    label: "OCPN Flattened Replay",
+    thumb: <Thumb fill><OcpnThumbnail deviation className="h-full w-full" /></Thumb>,
+  },
+  SqlQueryComponent: { label: "SQL Editor", thumb: <Thumb><SqlEditorTile /></Thumb> },
+  PieChartComponent: { label: "Pie Chart", thumb: <Thumb fill sql zoom={1.55}>{PIE_CHART_SKETCH}</Thumb> },
+  KpiComponent: {
+    label: "KPI",
+    thumb: (
+      <Thumb fill sql>
+        <KpiSketch title="" prefix="" suffix="" decimals={0} className="h-full w-full" />
+      </Thumb>
+    ),
+  },
+  BarChartComponent: {
+    label: "Bar Chart",
+    thumb: (
+      <Thumb fill sql>
+        <BarChartSketch
+          title=""
+          horizontal={false}
+          showValues={false}
+          // Bar charts default to a single color.
+          colors={previewColors({ mode: "single" })}
+          className="h-full w-full"
+        />
+      </Thumb>
+    ),
+  },
+  ScatterPlotComponent: {
+    label: "Scatter Plot",
+    thumb: (
+      <Thumb fill sql>
+        <ScatterPlotSketch
+          title=""
+          xLabel=""
+          yLabel=""
+          hasSeries={false}
+          legendPosition="bottom"
+          pointSize="medium"
+          transparentPoints={false}
+          // Without a series column the points take a single color.
+          colors={previewColors({ mode: "single" })}
+          className="h-full w-full"
+        />
+      </Thumb>
+    ),
+  },
+  OCHandoverComponent: {
+    label: "Handover of Work",
+    thumb: <Thumb fill><HandoverThumbnail className="h-full w-full" /></Thumb>,
+  },
+  ResourceProfilingComponent: {
+    label: "Resource Profiling",
+    thumb: <Thumb fill zoom={1.09}>{RESOURCE_PROFILING_SKETCH}</Thumb>,
+  },
+  OCAlignmentComponent: {
+    label: "Object-Centric Alignment",
+    thumb: <Thumb fill><AlignmentThumbnail className="h-full w-full" /></Thumb>,
+  },
+};
+
+const thumbOf = (componentName: string) => PANEL_WIDGETS[componentName].thumb;
+
+// The panel's own markup: every tile is the same box, differing only in its
+// GridStack class, its thumbnail and its label. A tile has no background of
+// its own (the panel's shows through), so the copy GridStack drags over the
+// dashboard (`ui-draggable-dragging`) gets one, with a shadow, to stay legible.
+const TILE_CLASS =
+  "grid-stack-item sidepanel-item flex flex-col justify-center items-center border p-2 m-2 gap-2 rounded-md text-sm font-medium hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 [&.ui-draggable-dragging]:bg-background [&.ui-draggable-dragging]:shadow-lg";
+
+/**
+ * The clipboard's dashed border. Darker than the tiles' solid one: in the
+ * same light grey, the gaps between the dashes made it look much lighter.
+ */
+const CLIPBOARD_BORDER = "border-dashed border-muted-foreground/45";
+
+/** The miniature's height at most; wider than tall widgets fill the width instead. */
+const MINIATURE_MAX_HEIGHT = 140;
+
+/**
+ * The copied widget as it looked when copied (its edit-mode draft), scaled
+ * down to the slot's width, keeping its proportions. The picture is laid out
+ * absolutely, so it never widens the panel.
+ */
+const ClipboardMiniature: React.FC<{ preview: ClipboardPreview }> = ({ preview }) => {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [boxWidth, setBoxWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    setBoxWidth(box.clientWidth);
+    const observer = new ResizeObserver(([entry]) => setBoxWidth(entry.contentRect.width));
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    box.appendChild(preview.element);
+    return () => preview.element.remove();
+  }, [preview]);
+
+  const scale = boxWidth
+    ? Math.min(boxWidth / preview.width, MINIATURE_MAX_HEIGHT / preview.height)
+    : 0;
+
+  useLayoutEffect(() => {
+    // Centered when the height cap leaves room at the sides.
+    preview.element.style.left = `${Math.max(0, (boxWidth - preview.width * scale) / 2)}px`;
+    preview.element.style.transform = `scale(${scale})`;
+  }, [preview, scale, boxWidth]);
+
+  return (
+    // The frame is drawn here at full strength: the widget's own border,
+    // scaled down with it, would be a barely visible hairline.
+    <div
+      ref={boxRef}
+      aria-hidden="true"
+      className="relative w-full self-stretch overflow-hidden rounded-md border border-muted-foreground/40 bg-card shadow-sm"
+      // Border-box: the picture's height plus the 1 px border above and below.
+      style={{ height: Math.round(preview.height * scale) + 2 }}
+    />
+  );
+};
+
+/**
+ * The clipboard slot under the drop target: empty, a dashed box with the copy
+ * icon; holding a widget (copied with the icon on it, see
+ * dashboardClipboard.ts), that widget's tile, dragged onto the dashboard as
+ * often as wanted. Dashed either way, so it reads as a holding place rather
+ * than one of the widget types below.
+ */
+const ClipboardSlot: React.FC = () => {
+  const clip = useDashboardClipboard();
+  const tileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = tileRef.current as GridItemHTMLElement | null;
+    if (!el || !clip) return;
+    GridStack.setupDragIn([el], { helper: "clone", appendTo: "body" });
+    // Every drag starts from a fresh deep copy of the template, so widgets
+    // dropped from one copy never share nested settings (see
+    // clipboardTemplateCopy). Pointer-down comes before GridStack reads it.
+    const arm = () => {
+      el.gridstackNode = (clipboardTemplateCopy() ?? undefined) as GridItemHTMLElement["gridstackNode"];
+    };
+    arm();
+    el.addEventListener("pointerdown", arm, true);
+    el.addEventListener("mousedown", arm, true);
+    return () => {
+      el.removeEventListener("pointerdown", arm, true);
+      el.removeEventListener("mousedown", arm, true);
+    };
+  }, [clip]);
+
+  if (!clip) {
+    return (
+      <div
+        className={`sidepanel-item shrink-0 flex flex-col justify-center items-center gap-1 border p-2 m-2 rounded-md text-sm font-medium text-muted-foreground ${CLIPBOARD_BORDER}`}
+        title="Copy a widget with the copy icon in its corner; it then waits here to be dragged onto the dashboard."
+      >
+        <div className="flex h-12 items-center justify-center">
+          <Copy className="size-6" />
+        </div>
+        <div>Clipboard</div>
+      </div>
+    );
+  }
+
+  const known = PANEL_WIDGETS[clip.componentName];
+  const label = known?.label ?? (typeof clip.template.content === "string" ? clip.template.content : "Widget");
+  // A title of the widget's own, when it has one (charts, KPIs, SQL editor).
+  const ownTitle = [clip.template.title, clip.template.name].find(
+    (value): value is string => typeof value === "string" && value.trim() !== "",
+  );
+
+  const size = [clip.template.w, clip.template.h].every((v) => typeof v === "number")
+    ? `${clip.template.w} × ${clip.template.h}`
+    : null;
+
+  return (
+    <div
+      // A new element per copy: GridStack sets up dragging once per element.
+      key={clip.stamp}
+      ref={tileRef}
+      className={`${TILE_CLASS} shrink-0 cursor-grab ${CLIPBOARD_BORDER}`}
+      title="Drag onto the dashboard to place a copy, with all its settings"
+    >
+      <div className="self-stretch text-left text-xs font-normal text-muted-foreground">
+        Copied{size && ` · ${size}`}
+      </div>
+      {clip.preview ? (
+        <ClipboardMiniature preview={clip.preview} />
+      ) : known ? (
+        known.thumb
+      ) : (
+        <Thumb><Copy className="size-6 text-muted-foreground" /></Thumb>
+      )}
+      <div className="self-stretch text-center">
+        <div>{label}</div>
+        {/* As wide as the tile, cut off with … beyond it. `w-0 min-w-full`:
+            takes the tile's width without adding its own, so a long title
+            cannot widen the panel. */}
+        {ownTitle && (
+          <div className="w-0 min-w-full truncate text-xs font-normal text-muted-foreground" title={ownTitle}>
+            “{ownTitle}”
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const SidePanel: React.FC = () => {
   const { grid } = useGrid();
+
+  // The clipboard lasts one edit session: the panel is only there in edit mode.
+  useEffect(() => clearDashboardClipboard, []);
 
   useEffect(() => {
     if (!grid) return;
@@ -517,69 +797,57 @@ const SidePanel: React.FC = () => {
 
   }, [grid]);
 
-  // The panel's own markup: every tile is the same box, differing only in its
-  // GridStack class, its thumbnail and its label. A tile has no background of
-  // its own (the panel's shows through), so the copy GridStack drags over the
-  // dashboard (`ui-draggable-dragging`) gets one, with a shadow, to stay legible.
-  const TILE_CLASS =
-    "grid-stack-item sidepanel-item flex flex-col justify-center items-center border p-2 m-2 gap-2 rounded-md text-sm font-medium hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 [&.ui-draggable-dragging]:bg-background [&.ui-draggable-dragging]:shadow-lg";
-
   return (
-    // Two rows: the drop target stays put, the component list scrolls under
-    // it. Deleting means dragging a widget onto the target, which is
-    // impossible while it can scroll out of sight.
+    // Two rows: the drop target and the clipboard stay put, the component
+    // list scrolls under them. Deleting means dragging a widget onto the
+    // target, which is impossible while it can scroll out of sight.
     <div className="sidepanel col-md-2 d-none d-md-block p-2 max-h-screen flex flex-col">
       <div id="trash" className="sidepanel-item shrink-0 flex flex-col justify-center items-center border p-2 m-2 gap-2 rounded-md text-sm font-medium hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50">
         <TrashTile />
         <div>Drop here to remove!</div>
       </div>
 
+      <ClipboardSlot />
+
       <div className="min-h-0 flex-1 overflow-y-auto">
 
       <div className={`${TILE_CLASS} text-box`}>
-        <Thumb><TextBoxTile /></Thumb>
+        {thumbOf("TextBoxComponent")}
         <div>Text Box</div>
       </div>
 
       <div className={`${TILE_CLASS} image-component`}>
-        <Thumb><ImageTile /></Thumb>
+        {thumbOf("ImageComponent")}
         <div>Image Component</div>
       </div>
 
       <div className={`${TILE_CLASS} variants-component`}>
-        <Thumb fill><VariantsSketch className="h-full w-full" /></Thumb>
+        {thumbOf("VariantsComponent")}
         <div>Variants Explorer</div>
       </div>
 
       <div className={`${TILE_CLASS} process-area-component`}>
-        <Thumb fill><ProcessAreaSketch showLevels={false} className="h-full w-full" /></Thumb>
+        {thumbOf("ProcessAreaComponent")}
         <div>Process Area</div>
       </div>
 
       <div className={`${TILE_CLASS} totem-miner-component`}>
-        <Thumb fill><TotemModelSketch className="h-full w-full" /></Thumb>
+        {thumbOf("TotemMinerComponent")}
         <div>TOTeM Miner</div>
       </div>
 
       <div className={`${TILE_CLASS} log-statistics-component`}>
-        <Thumb fill><LogStatisticsSketch selection={DEFAULT_LOG_STATISTICS} className="h-full w-full" /></Thumb>
+        {thumbOf("LogStatisticsComponent")}
         <div>Log Statistics</div>
       </div>
 
       <div className={`${TILE_CLASS} oc-dotted-chart-component`}>
-        <Thumb fill>
-          <DottedChartSketch
-            config={DEFAULT_DOTTED_CHART}
-            xLabel={axisOptionLabel([], DEFAULT_DOTTED_CHART.xAxis)}
-            yLabel={axisOptionLabel([], DEFAULT_DOTTED_CHART.yAxis)}
-            className="h-full w-full"
-          />
-        </Thumb>
+        {thumbOf("OCDottedChartComponent")}
         <div>Object-Centric Dotted Chart</div>
       </div>
 
       <div className={`${TILE_CLASS} new-ocdfg-component`}>
-        <Thumb fill><DfgThumbnail className="h-full w-full" /></Thumb>
+        {thumbOf("NewOCDFGComponent")}
         <div className="text-center">
           <div>Object-Centric DFG (Arc Weight)</div>
           <div className="text-xs font-normal text-muted-foreground">filters by arc frequency</div>
@@ -587,7 +855,7 @@ const SidePanel: React.FC = () => {
       </div>
 
       <div className={`${TILE_CLASS} new-ocdfg-variants-component`}>
-        <Thumb fill><DfgThumbnail className="h-full w-full" /></Thumb>
+        {thumbOf("NewOCDFGVariantsComponent")}
         <div className="text-center">
           <div>Object-Centric DFG (Variants)</div>
           <div className="text-xs font-normal text-muted-foreground">filters by top variants</div>
@@ -595,81 +863,57 @@ const SidePanel: React.FC = () => {
       </div>
 
       <div className={`${TILE_CLASS} occn-component`}>
-        <Thumb fill><OccnThumbnail className="h-full w-full" /></Thumb>
+        {thumbOf("OCCNComponent")}
         <div>Object-Centric Causal Net (OCCN)</div>
       </div>
 
       <div className={`${TILE_CLASS} ocpn-component`}>
-        <Thumb fill><OcpnThumbnail className="h-full w-full" /></Thumb>
+        {thumbOf("OCPNComponent")}
         <div>Object-Centric Petri Net</div>
       </div>
 
       <div className={`${TILE_CLASS} ocpn-replay-component`}>
-        <Thumb fill><OcpnThumbnail deviation className="h-full w-full" /></Thumb>
+        {thumbOf("OCPNFlattenedReplayComponent")}
         <div>OCPN Flattened Replay</div>
       </div>
 
       <div className={`${TILE_CLASS} sql-query-component`}>
-        <Thumb><SqlEditorTile /></Thumb>
+        {thumbOf("SqlQueryComponent")}
         <div>SQL Editor</div>
       </div>
 
       <div className={`${TILE_CLASS} pie-chart-component`}>
-        <Thumb fill sql zoom={1.55}>{PIE_CHART_SKETCH}</Thumb>
+        {thumbOf("PieChartComponent")}
         <div>Pie Chart</div>
       </div>
 
       <div className={`${TILE_CLASS} kpi-component`}>
-        <Thumb fill sql>
-          <KpiSketch title="" prefix="" suffix="" decimals={0} className="h-full w-full" />
-        </Thumb>
+        {thumbOf("KpiComponent")}
         <div>KPI</div>
       </div>
 
       <div className={`${TILE_CLASS} bar-chart-component`}>
-        <Thumb fill sql>
-          <BarChartSketch
-            title=""
-            horizontal={false}
-            showValues={false}
-            // Bar charts default to a single color.
-            colors={previewColors({ mode: "single" })}
-            className="h-full w-full"
-          />
-        </Thumb>
+        {thumbOf("BarChartComponent")}
         <div>Bar Chart</div>
       </div>
 
       <div className={`${TILE_CLASS} scatter-plot-component`}>
-        <Thumb fill sql>
-          <ScatterPlotSketch
-            title=""
-            xLabel=""
-            yLabel=""
-            hasSeries={false}
-            legendPosition="bottom"
-            pointSize="medium"
-            transparentPoints={false}
-            // Without a series column the points take a single color.
-            colors={previewColors({ mode: "single" })}
-            className="h-full w-full"
-          />
-        </Thumb>
+        {thumbOf("ScatterPlotComponent")}
         <div>Scatter Plot</div>
       </div>
 
       <div className={`${TILE_CLASS} oc-handover-component`}>
-        <Thumb fill><HandoverThumbnail className="h-full w-full" /></Thumb>
+        {thumbOf("OCHandoverComponent")}
         <div>Handover of Work</div>
       </div>
 
       <div className={`${TILE_CLASS} resource-profiling-component`}>
-        <Thumb fill zoom={1.09}>{RESOURCE_PROFILING_SKETCH}</Thumb>
+        {thumbOf("ResourceProfilingComponent")}
         <div>Resource Profiling</div>
       </div>
 
       <div className={`${TILE_CLASS} oc-alignment-component`}>
-        <Thumb fill><AlignmentThumbnail className="h-full w-full" /></Thumb>
+        {thumbOf("OCAlignmentComponent")}
         <div>Object-Centric Alignment</div>
       </div>
       </div>

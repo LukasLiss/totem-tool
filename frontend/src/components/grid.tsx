@@ -3,6 +3,7 @@ import axios from "axios";
 import GridProvider from "../gridstack/lib/gridstackprovider"
 import DashboardGrid from "../gridstack/lib/dashboard_grid";
 import SidePanel from "../gridstack/lib/sidepanel";
+import { clearDashboardClipboard } from "../gridstack/lib/dashboardClipboard";
 import "../styles/grid_demo.css";
 import {
   SidebarInset,
@@ -114,6 +115,12 @@ const GridContent: React.FC<{
 
   // Extract dashboard ID when in dashboard mode
   const selectedDashboard = viewMode.type === 'dashboard' ? viewMode.id : null;
+
+  // A copied widget is placed within its own dashboard only; leaving edit
+  // mode empties the clipboard too (see SidePanel).
+  useEffect(() => {
+    clearDashboardClipboard();
+  }, [selectedDashboard]);
 
   // The layout as it was when edit mode was entered (or last saved). Null
   // while not editing. Everything below compares against this to decide

@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { resolveTextBoxFormat } from "../../components/text-box/textBoxFormat";
 import { PillStartCollapsedContext } from "../../components/canvas/pillContext";
 import { LegendStartCollapsedContext } from "../../components/canvas/legendStart";
+import WidgetCopyButton from "./WidgetCopyButton";
 
 /** Widest window that still gets the one-column dashboard (matches useIsMobile). */
 const MOBILE_MAX_WIDTH = 767;
@@ -194,6 +195,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
               gridRef.current?.update(itemEl, updates);
             }}
           />
+          {isEditMode && <WidgetCopyButton node={w} />}
           </LegendStartCollapsedContext.Provider>
           </PillStartCollapsedContext.Provider>
         );
@@ -259,6 +261,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
                 gridRef.current?.update(item as HTMLElement, updates);
               }}
             />
+            {isEditMode && <WidgetCopyButton node={node} />}
             </LegendStartCollapsedContext.Provider>
             </PillStartCollapsedContext.Provider>
           );
