@@ -90,7 +90,11 @@ const isTypingTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
-const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = { pills_collapsed: false, legends_collapsed: true };
+const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
+  pills_collapsed: false,
+  legends_collapsed: true,
+  filter_pills_on_hover: true,
+};
 
 const GridContent: React.FC<{
   /** The open dashboard's own settings (edit mode: the settings button). */
@@ -691,6 +695,8 @@ const Grid: React.FC = () => {
       dashboardId={dashboardId}
       pillsCollapsed={current?.pills_collapsed}
       legendsCollapsed={current?.legends_collapsed}
+      // Not known yet while the settings load: hidden, as the default is.
+      filterPillsOnHover={current?.filter_pills_on_hover ?? DEFAULT_DASHBOARD_SETTINGS.filter_pills_on_hover}
     >
       <GridContent
         dashboardSettings={current ?? DEFAULT_DASHBOARD_SETTINGS}

@@ -462,11 +462,12 @@ class DashboardViewSet(viewsets.ModelViewSet):
         """
         Update the dashboard's own settings, each optional (bool): whether
         the graph widgets' control pills (`pills_collapsed`) and legends
-        (`legends_collapsed`) start collapsed.
+        (`legends_collapsed`) start collapsed, and whether the widgets' filter
+        pills only show on hover (`filter_pills_on_hover`).
         """
         dashboard = self.get_object()
         fields = []
-        for name in ("pills_collapsed", "legends_collapsed"):
+        for name in ("pills_collapsed", "legends_collapsed", "filter_pills_on_hover"):
             if name not in request.data:
                 continue
             value = request.data[name]
@@ -479,7 +480,10 @@ class DashboardViewSet(viewsets.ModelViewSet):
             fields.append(name)
         if not fields:
             return Response(
-                {"error": "No setting given (pills_collapsed, legends_collapsed)"},
+                {
+                    "error": "No setting given "
+                    "(pills_collapsed, legends_collapsed, filter_pills_on_hover)"
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         dashboard.save(update_fields=fields)
