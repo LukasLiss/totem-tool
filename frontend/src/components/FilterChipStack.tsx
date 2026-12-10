@@ -5,7 +5,8 @@
  * "+ <type>" while not — one "More" chip for the advanced filters (attribute
  * values, relations, start/end activity, lifespan, variants, SQL), and an
  * Apply button while there are changes. Clicking a basic chip opens the
- * type's dialog (FilterConfigDialog); the More chip opens a menu of the set
+ * type's dialog (FilterConfigDialog, or ObjectConditionsDialog for object
+ * conditions); the More chip opens a menu of the set
  * advanced rules and the ones to add (AdvancedFilterDialog). On narrow
  * windows only the summary shows, with the chips in a popover.
  *
@@ -13,7 +14,7 @@
  */
 import React, { useContext, useEffect, useState } from "react";
 import axios from "axios";
-import { Calendar, CheckCheck, ChevronDown, Filter, Layers, Plus, SlidersHorizontal, X, Zap } from "lucide-react";
+import { Boxes, Calendar, CheckCheck, ChevronDown, Filter, Layers, Plus, SlidersHorizontal, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -25,12 +26,16 @@ import {
   type TimeRangeParams,
   type ObjectTypesParams,
   type ActivityParams,
+  type ObjectCondition,
+  type ObjectRulesParams,
 } from "@/contexts/FilterStackContext";
 import { useFilterStack } from "@/contexts/filterStackHooks";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { FilterConfigDialog } from "./FilterConfigDialog";
+import { ObjectConditionsDialog } from "./ObjectConditionsDialog";
+import { describeCondition } from "@/lib/objectConditions";
 import { AdvancedFilterDialog } from "./AdvancedFilterDialog";
 import { AdvancedFilterMenu } from "./AdvancedFilterMenu";
 import {
@@ -53,12 +58,13 @@ import {
   putProjectViewSetting,
 } from "@/api/projectApi";
 
-const FILTER_TYPE_ORDER: BasicFilterType[] = ["time_range", "object_types", "activity"];
+const FILTER_TYPE_ORDER: BasicFilterType[] = ["time_range", "object_types", "activity", "object_rules"];
 
 const TYPE_CONFIG: Record<BasicFilterType, { icon: React.ReactElement; label: string }> = {
   time_range:   { icon: <Calendar className="size-3.5 shrink-0" />, label: "Time range"   },
   object_types: { icon: <Layers   className="size-3.5 shrink-0" />, label: "Object types" },
   activity:     { icon: <Zap      className="size-3.5 shrink-0" />, label: "Activities"   },
+  object_rules: { icon: <Boxes    className="size-3.5 shrink-0" />, label: "Object conditions" },
 };
 
 /** The chips' shared shape: 32 px tall, round, small text (the height of the other bar controls). */
@@ -88,6 +94,10 @@ function getSlotLabel(rule: FilterRule): string {
       const { include } = rule.params as ActivityParams;
       return include.length === 0 ? "No activities" : `Activities (${include.length})`;
     }
+    case "object_rules": {
+      const { rules } = rule.params as ObjectRulesParams;
+      return rules.length === 1 ? describeCondition(rules[0]) : `Object conditions (${rules.length})`;
+    }
     default:
       return rule.type;
   }
@@ -96,6 +106,13 @@ function getSlotLabel(rule: FilterRule): string {
 /** What a rule does, without its id: two rules that filter alike compare equal. */
 const ruleKey = (rule: FilterRule | undefined) =>
   rule ? JSON.stringify({ type: rule.type, enabled: rule.enabled, params: rule.params }) : "";
+
+/** Chip tooltip; object conditions list every condition, one per line. */
+function getSlotTitle(rule: FilterRule): string {
+  if (rule.type !== "object_rules") return `Edit: ${getSlotLabel(rule)}`;
+  const { rules } = rule.params as ObjectRulesParams;
+  return ["Edit object conditions:", ...rules.map((r) => `• ${describeCondition(r)}`)].join("\n");
+}
 
 const fmtStat = (n: number) => n.toLocaleString();
 
@@ -203,7 +220,7 @@ function FilterChip({
       <button
         type="button"
         onClick={onOpen}
-        title={`Edit: ${text}`}
+        title={getSlotTitle(rule)}
         className="flex h-full min-w-0 items-center gap-1.5 rounded-l-full pl-3"
       >
         {icon}
@@ -457,6 +474,13 @@ export default function FilterChipStack() {
     setDialogOpen(true);
   }
 
+  function handleObjectRulesSubmit(rules: ObjectCondition[]) {
+    if (editingRule) removeFilter(editingRule.id);
+    if (rules.length > 0) {
+      addFilter({ type: "object_rules", enabled: true, params: { rules } });
+    }
+  }
+
   function openAdvanced(type: AdvancedFilterType, rule?: FilterRule) {
     setActiveType(type);
     setEditingRule(rule);
@@ -578,6 +602,16 @@ export default function FilterChipStack() {
       fileId={fileId}
       availableObjectTypes={objectTypes}
       onSubmit={handleAdvancedSubmit}
+    />
+  ) : activeType === "object_rules" ? (
+    <ObjectConditionsDialog
+      open={dialogOpen}
+      onClose={() => setDialogOpen(false)}
+      existing={editingRule ? (editingRule.params as ObjectRulesParams).rules : undefined}
+      objectTypes={objectTypes}
+      activities={activities}
+      hasFile={!!fileId}
+      onSubmit={handleObjectRulesSubmit}
     />
   ) : (
     <FilterConfigDialog

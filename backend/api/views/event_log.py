@@ -126,11 +126,15 @@ from ._sql_filter import sandboxed_connection, sql_rule_resolver
 from ._filters import (
     _has_filter,
     _effective_object_types,
+    _excluded_objects_sql,
     _filtered_event_counts,
     _filtered_object_counts,
     _filtered_timestamp_range,
+    _fp_from_filter_rules,
+    _inline_params,
     _optional_int,
     _parse_filter_params,
+    _shadow_filter_stats,
     _should_use_cache,
 )
 from ._process_view import (
@@ -231,6 +235,14 @@ def _filtered_events_view_sql(fp: dict) -> str | None:
             f"WHERE o.obj_type IN ({_sql_string_list(fp['object_types'])})"
             ")"
         )
+    if fp.get("object_rules"):
+        excluded_sql, excluded_params = _excluded_objects_sql(fp["object_rules"], schema="log.main")
+        conditions.append(
+            "event_id NOT IN ("
+            "SELECT x.event_id FROM log.main.event_object x "
+            f"WHERE x.obj_id IN ({_inline_params(excluded_sql, excluded_params)})"
+            ")"
+        )
     if not conditions:
         return None
     return (
@@ -271,6 +283,13 @@ def _create_rule_filtered_events(conn, fp: dict) -> None:
     if event_sql:
         event_conditions.append(event_sql)
         params.extend(event_params)
+    if fp.get("object_rules"):
+        excluded_sql, excluded_params = _excluded_objects_sql(fp["object_rules"], schema="log.main")
+        event_conditions.append(
+            "e.event_id NOT IN (SELECT x.event_id FROM log.main.event_object x "
+            f"WHERE x.obj_id IN ({excluded_sql}))"
+        )
+        params.extend(excluded_params)
 
     object_conditions, object_params = [], []
     if fp.get("object_types"):
@@ -901,7 +920,7 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         try:
             with job_scope(request, "Event count") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting events")
-                if "rules" in fp:
+                if "rules" in fp or "object_rules" in fp:
                     processed = _shadow_log_statistics(db, fp)["num_events"]
                 else:
                     processed, _ = _filtered_event_counts(fp, db)
@@ -1049,15 +1068,25 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         except (ValueError, KeyError, TypeError) as e:
             return Response({"error": f"Invalid filters: {e}"}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Object-level conditions are beyond the library's filter stack; count
+        # those in the same filter shadow the analyses read.
+        has_object_rules = any(
+            isinstance(f, dict) and f.get("enabled", True) and f.get("type") == "object_rules"
+            for f in filters_data
+        )
+
         try:
             with job_scope(request, "Applying filter") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting filtered events and objects")
-                _, stats = apply_filter_stack(
-                    db,
-                    filter_stack,
-                    stats_only=True,
-                    sql_resolver=sql_rule_resolver(user_file.file.path),
-                )
+                if has_object_rules:
+                    stats = _shadow_filter_stats(db, _fp_from_filter_rules(filters_data))
+                else:
+                    _, stats = apply_filter_stack(
+                        db,
+                        filter_stack,
+                        stats_only=True,
+                        sql_resolver=sql_rule_resolver(user_file.file.path),
+                    )
         except JobCancelled:
             return cancelled_response()
         except FilterRuleError as e:
@@ -2064,8 +2093,9 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
 
             with job_scope(request, "Log statistics") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting events and objects")
-                if "rules" in fp:
-                    # Advanced rules only exist as conditions of the shadow.
+                if "rules" in fp or "object_rules" in fp:
+                    # Advanced rules and object conditions only exist as
+                    # conditions of the shadow.
                     result = _shadow_log_statistics(db, fp)
                 else:
                     num_events, num_unique_activities = _filtered_event_counts(fp, db)

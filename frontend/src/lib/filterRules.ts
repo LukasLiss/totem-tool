@@ -40,7 +40,7 @@ import type {
 /** The query parameter holding the advanced rules as JSON. */
 export const FILTER_RULES_PARAM = "filter_rules";
 
-export const BASIC_FILTER_TYPES = ["time_range", "object_types", "activity"] as const;
+export const BASIC_FILTER_TYPES = ["time_range", "object_types", "activity", "object_rules"] as const;
 
 export const ADVANCED_FILTER_TYPES: AdvancedFilterType[] = [
   "object_attribute",
