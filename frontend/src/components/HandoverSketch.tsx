@@ -48,6 +48,8 @@ const EDGES: [number, number, number][] = [
   [9, 10, 1.6],
 ];
 const NODE_RADIUS = 9;
+// How far a handover arrow bows to the side (viewBox units).
+const ARC_BEND = 8;
 const CLUSTER_NODE_RADIUS = 17;
 const MAX_CLUSTER_NODES = 6;
 
@@ -172,10 +174,11 @@ const HandoverSketch: React.FC<{
     }
   } else {
     nodes = NODES.map((point, i) => ({ point, r: NODE_RADIUS, color: nodeColor(i) }));
+    // Slightly curved, to the left and the right in turn, so the graph reads less rigid.
     edges = EDGES.map(([from, to, width], i) =>
       from === to
         ? loop(NODES[from], NODE_RADIUS, 13, arrowColor(i), width)
-        : arrow(NODES[from], NODES[to], NODE_RADIUS, NODE_RADIUS, 0, arrowColor(i), width),
+        : arrow(NODES[from], NODES[to], NODE_RADIUS, NODE_RADIUS, i % 2 ? -ARC_BEND : ARC_BEND, arrowColor(i), width),
     );
   }
 

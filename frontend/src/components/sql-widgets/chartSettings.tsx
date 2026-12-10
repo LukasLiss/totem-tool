@@ -20,6 +20,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import type { ExpectedResult } from "@/react_component/SqlQueryEditor";
 import type { LinkedQuery } from "@/react_component/sql/linkedQuery";
@@ -352,6 +353,43 @@ export function SettingRow({ label, htmlFor, disabled = false, children }: {
         {label}
       </Label>
       {children}
+    </div>
+  );
+}
+
+/**
+ * A slider setting in one line: its name, the slider and the value. The name
+ * has a fixed width so several sliders in a panel start at the same place; a
+ * description, if any, goes below the row.
+ */
+export function SliderRow({ id, label, value, display, min, max, step, onChange }: {
+  id?: string;
+  label: string;
+  value: number;
+  /** The value as shown; defaults to two decimals. */
+  display?: string;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="flex min-h-9 items-center gap-4">
+      <Label htmlFor={id} className="w-40 shrink-0">
+        {label}
+      </Label>
+      <Slider
+        id={id}
+        min={min}
+        max={max}
+        step={step}
+        value={[value]}
+        onValueChange={(values) => onChange(values[0] ?? value)}
+        className="min-w-0 flex-1"
+      />
+      <span className="min-w-12 shrink-0 text-right text-sm tabular-nums text-muted-foreground">
+        {display ?? value.toFixed(2)}
+      </span>
     </div>
   );
 }

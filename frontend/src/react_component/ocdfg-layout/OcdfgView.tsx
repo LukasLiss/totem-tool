@@ -8,9 +8,10 @@
  * project). The `detail` variant (process-area drill-downs) shows only the
  * graph and reports its size so the surrounding box can follow it.
  */
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
 import { PillToggle } from '@/components/canvas/PillToggle';
+import { useFadeIn } from '@/components/canvas/fadeIn';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import SaveModelAssetButton from '@/components/SaveModelAssetDialog';
@@ -18,6 +19,7 @@ import { ControlPill, type PillRegion, type PillSpot } from '@/components/canvas
 import { roomBelowForPill } from '@/components/canvas/pillSpots';
 import { FIT_GAP, pillRect, TITLE_LEGEND_GAP, type FitRect } from './fitMargins';
 import { ObjectTypePanel } from '@/components/canvas/ObjectTypePanel';
+import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 import OcdfgLayoutStatusCard from '../OcdfgLayoutStatusCard';
 import Gallery from './Gallery';
@@ -36,6 +38,18 @@ import { useOcdfgFlows } from './useOcdfgFlows';
 const LEGEND_PANEL_REACH = 16 + 280;
 const LEGEND_AUTO_COLLAPSE_WIDTH = 480;
 const DETAIL_PADDING = 16;
+/**
+ * The box a held graph (too large to lay out unasked) asks for in a drill-down,
+ * in screen pixels: room for the compact card with its "Lay out anyway".
+ */
+const HELD_CARD_BOX = { width: 280, height: 150 };
+
+/**
+ * The size a drill-down box takes from its graph: the laid-out graph's size,
+ * which the host scales with its detail zoom, or (`screen`) a size in screen
+ * pixels the host takes as is (the held graph's card).
+ */
+export type OcdfgBoxSize = { width: number; height: number; screen?: boolean };
 /** Free places for the control pill: the legend holds the top left, the animation panel the top right. */
 const OCDFG_PILL_SPOTS: readonly PillSpot[] = ['bottom-left', 'bottom-right', 'left', 'right'];
 
@@ -64,7 +78,7 @@ export interface OcdfgViewProps {
   layoutScope?: string;
   /** Show the layout button and panel. */
   layoutEditable?: boolean;
-  onSizeChange?: (size: { width: number; height: number }) => void;
+  onSizeChange?: (size: OcdfgBoxSize) => void;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
 }
@@ -181,17 +195,24 @@ export default function OcdfgView({
   onSizeChangeRef.current = onSizeChange;
   const lastSize = useRef<string>('');
   useEffect(() => {
-    if (!onSizeChangeRef.current || !result || result.nodes.length === 0) return;
-    const b = result.bounds;
-    const size = {
-      width: Math.ceil(b.maxX - b.minX + 2 * DETAIL_PADDING),
-      height: Math.ceil(b.maxY - b.minY + 2 * DETAIL_PADDING),
-    };
-    const key = `${size.width}x${size.height}`;
+    if (!onSizeChangeRef.current) return;
+    let size: OcdfgBoxSize;
+    if (held) {
+      // Not laid out: the box makes room for the card instead.
+      size = { ...HELD_CARD_BOX, screen: true };
+    } else {
+      if (!result || result.nodes.length === 0) return;
+      const b = result.bounds;
+      size = {
+        width: Math.ceil(b.maxX - b.minX + 2 * DETAIL_PADDING),
+        height: Math.ceil(b.maxY - b.minY + 2 * DETAIL_PADDING),
+      };
+    }
+    const key = `${size.width}x${size.height}${size.screen ? 's' : ''}`;
     if (key === lastSize.current) return;
     lastSize.current = key;
     onSizeChangeRef.current(size);
-  }, [result]);
+  }, [result, held]);
 
   // --- toolbar state ----------------------------------------------------------
   const [locked, setLocked] = useState(initialInteractionLocked);
@@ -216,8 +237,6 @@ export default function OcdfgView({
     localFilterParams,
     variantRanks: sliderMode === 'variants',
   });
-  // null = not chosen by the user yet; the default then follows the width.
-  const [legendCollapsedChoice, setLegendCollapsed] = useState<boolean | null>(null);
   const [hoverType, setHoverType] = useState<string | null>(null);
 
   // --- per-type filter, folded into the object type panel ----------------------
@@ -295,9 +314,10 @@ export default function OcdfgView({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  // Phone-sized boxes: the open legend would cover the whole graph, so it
-  // starts collapsed there until the user expands it.
-  const legendCollapsed = legendCollapsedChoice ?? (width > 0 && width < LEGEND_AUTO_COLLAPSE_WIDTH);
+  // Until the user chooses: as the page's setting says (a dashboard's, see
+  // legendStart), else by the width: in phone-sized boxes the open legend
+  // would cover the whole graph, so it starts collapsed there.
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(width > 0 && width < LEGEND_AUTO_COLLAPSE_WIDTH);
   // Room kept free for the open layout panel where the box is wide enough;
   // in narrow boxes it lies over the graph.
   const panelRoom = editable && panelOpen && width - 24 >= 2 * LAYOUT_PANEL_WIDTH ? LAYOUT_PANEL_WIDTH + 36 : 24;
@@ -352,6 +372,15 @@ export default function OcdfgView({
         ];
   const fitKey = `${options.direction}|${types.join(',')}`;
 
+  // The graph fades in the first time it appears for a log (fadeIn); kept
+  // here, as the canvas goes while no type is shown and comes back after.
+  const { hidden: fadeHidden, hideFirstFor, reveal: revealGraph } = useFadeIn();
+  const graphShown = Boolean(result && result.nodes.length > 0);
+  // Before the paint, so a first graph never flashes unfitted.
+  useLayoutEffect(() => {
+    if (graphShown) hideFirstFor(fileId ?? null);
+  }, [graphShown, fileId, hideFirstFor]);
+
   return (
     <div
       ref={wrapRef}
@@ -372,6 +401,8 @@ export default function OcdfgView({
           maxFitScale={detail ? 1 : 1.4}
           fitKey={fitKey}
           onFittedChange={setFitted}
+          fadeHidden={fadeHidden}
+          onSized={revealGraph}
           highlightType={hoverType}
         />
       )}
@@ -478,7 +509,9 @@ export default function OcdfgView({
         </div>
       )}
 
-      {chrome && (
+      {/* Only with a graph (also while every type is hidden in the legend):
+          before it the status in the middle holds what there is to do. */}
+      {chrome && graph && (
         // The legend holds the top-left corner and the animation panel the top right.
         <ControlPill
           spots={OCDFG_PILL_SPOTS}

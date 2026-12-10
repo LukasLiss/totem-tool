@@ -8,6 +8,7 @@ import { FilterConfigDialog } from '@/components/FilterConfigDialog';
 import { ObjectConditionsDialog } from '@/components/ObjectConditionsDialog';
 import { AdvancedFilterDialog } from '@/components/AdvancedFilterDialog';
 import { AdvancedFilterMenu } from '@/components/AdvancedFilterMenu';
+import { filterPillBox } from '@/components/ui/filterPillsOnHover';
 import {
   FILTER_RULES_PARAM,
   advancedRuleSummary,
@@ -40,15 +41,8 @@ import type {
 
 type OptionItem = { name: string; count: number };
 
-// Matches GlobalFilterToggle button style
-const BUTTON_BASE: React.CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', gap: 2,
-  padding: '3px 7px', borderRadius: 9999,
-  cursor: 'pointer', border: '1px solid',
-  background: 'transparent',
-  transition: 'background 120ms, border-color 120ms, color 120ms',
-  fontSize: 12, lineHeight: 1,
-} as const;
+// The pill's box is GlobalFilterToggle's (filterPillBox); these are its own.
+const BUTTON_EXTRA: React.CSSProperties = { gap: 2, fontSize: 12, lineHeight: 1 } as const;
 
 const stopPointerDown = (e: React.PointerEvent) => e.stopPropagation();
 
@@ -173,6 +167,14 @@ export interface LocalFilterDropdownProps {
    *  e.g. a filter loaded from the backend. When given, the dropdown shows
    *  these rules as applied, so a saved filter can be seen and edited. */
   value?: Record<string, string>;
+  /**
+   * Only the icon, without the pill: shown when a filter is set (the
+   * exception), hidden when none is. For a dashboard that shows its pills on
+   * hover only (see WidgetTitle).
+   */
+  quiet?: boolean;
+  /** Told when the menu opens or closes (WidgetTitle keeps the pills shown meanwhile). */
+  onOpenChange?: (open: boolean) => void;
 }
 
 export function LocalFilterDropdown({
@@ -180,8 +182,15 @@ export function LocalFilterDropdown({
   onFilterChange,
   stopPropagation = false,
   value,
+  quiet = false,
+  onOpenChange,
 }: LocalFilterDropdownProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  useEffect(() => {
+    onOpenChangeRef.current?.(dropdownOpen);
+  }, [dropdownOpen]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [activeType, setActiveType] = useState<FilterType>('time_range');
@@ -411,14 +420,20 @@ export function LocalFilterDropdown({
         onClick={() => setDropdownOpen(o => !o)}
         onPointerDown={stopPropagation ? stopPointerDown : undefined}
         title={isActive ? 'Local filter active' : 'Local filter'}
+        aria-expanded={dropdownOpen}
+        // Set: filled in the title's font color, as the global filter's "on".
+        // Quiet: no pill; a set filter keeps its icon, in the grey of the
+        // global filter's "off" as there is no fill behind it, and an unset
+        // one takes no room.
         style={{
-          ...BUTTON_BASE,
-          background:   isActive ? '#111827' : 'transparent',
-          borderColor:  isActive ? '#111827' : '#cbd5e1',
-          color:        isActive ? '#ffffff' : '#94a3b8',
+          ...filterPillBox(quiet, !isActive),
+          ...BUTTON_EXTRA,
+          backgroundColor: isActive && !quiet ? 'var(--foreground)' : 'transparent',
+          borderColor:     quiet ? 'transparent' : isActive ? 'var(--foreground)' : '#cbd5e1',
+          color:           isActive && !quiet ? 'var(--background)' : '#94a3b8',
         }}
       >
-        <Filter size={12} strokeWidth={2.5} />
+        <Filter size={12} strokeWidth={2.5} className="shrink-0" />
       </button>
 
       {dropdownOpen && createPortal(

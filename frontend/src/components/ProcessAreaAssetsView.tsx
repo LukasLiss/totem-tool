@@ -29,7 +29,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DashboardContext } from "@/contexts/DashboardContext";
@@ -79,8 +78,7 @@ export function ProcessAreaAssetsView() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <SidebarTrigger className="m-2" />
-      <main className="flex-1 p-4 pt-0">
+      <main className="flex-1 p-4">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
           <div className="flex flex-col gap-3 border-b pb-4 md:flex-row md:items-end md:justify-between">
             <div>
