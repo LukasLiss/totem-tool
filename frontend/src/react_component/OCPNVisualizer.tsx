@@ -4,29 +4,21 @@
  * it read-only with the same place/transition/arc components the OCPN
  * editor uses. Supports a configurable discovery timeout, re-runs, and
  * downloading the discovered net as a model JSON file.
+ *
+ * The canvas is the shared OCPN canvas (OcpnNetCanvas), laid out like the
+ * other graph canvases: the title and the legend in the top left, the
+ * movable control pill (zoom, fit, lock and this view's actions: discover,
+ * download, save), and the fit mode that keeps the net clear of them.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
-import {
-  Background,
-  BackgroundVariant,
-  ConnectionMode,
-  Controls,
-  ReactFlow,
-  ReactFlowProvider,
-  applyNodeChanges,
-  type NodeChange,
-  type ReactFlowInstance,
-} from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
-import { Download, Loader2, Play, RefreshCw } from 'lucide-react';
+import { ReactFlowProvider } from '@xyflow/react';
+import { Download, Play, RefreshCw } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import SaveModelAssetButton from '@/components/SaveModelAssetDialog';
 import {
   parseOcpnModelFile,
@@ -37,13 +29,7 @@ import { modelToFlow } from '@/editors/ocpn/model';
 import { toDisplay } from '@/editors/ocpn/display';
 import { toast } from 'sonner';
 import { layoutOcpn } from '@/editors/ocpn/layout';
-import { nodeTypes } from '@/editors/ocpn/nodes';
-import { edgeTypes } from '@/editors/ocpn/ArcEdge';
-import {
-  type ArcFlowEdge,
-  type OcpnFlowNode,
-  type OcpnObjectType,
-} from '@/editors/ocpn/types';
+import { OcpnNetCanvas, type OcpnNet } from './OcpnNetCanvas';
 
 export const DEFAULT_OCPN_TIMEOUT_S = 30;
 
@@ -54,36 +40,41 @@ export interface OCPNVisualizerProps {
   autoStart?: boolean;
   /** Initial timeout budget in seconds. */
   defaultTimeoutS?: number;
-  /** Show the toolbar (timeout input, discover/download buttons, legend). */
+  /** Show the canvas controls (legend and control pill with discover and download). */
   showControls?: boolean;
-  /** Called when the user edits the timeout (e.g. to persist it). */
-  onTimeoutSChange?: (timeoutS: number) => void;
   filterEnabled?: boolean;
   localFilterParams?: Record<string, string>;
+  /** The in-canvas title; off where the surrounding page renders one. */
+  showTitle?: boolean;
+  onToggleFilter?: () => void;
+  /** Given: the title shows the local filter. */
+  onLocalFilterChange?: (params: Record<string, string>) => void;
+  /** Panning and zooming start locked, as on the other graph canvases. */
+  initialInteractionLocked?: boolean;
 }
 
-const OCPNVisualizer: React.FC<OCPNVisualizerProps> = ({
+const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
   height = '100%',
   fileId,
   autoStart = false,
   defaultTimeoutS = DEFAULT_OCPN_TIMEOUT_S,
   showControls = true,
-  onTimeoutSChange,
   filterEnabled = true,
   localFilterParams,
+  showTitle = false,
+  onToggleFilter,
+  onLocalFilterChange,
+  initialInteractionLocked = true,
 }) => {
   const filterVersion = useFilterVersion();
   const effectiveFilterVersion = filterEnabled ? filterVersion : 0;
   const [model, setModel] = useState<OcpnModelFile | null>(null);
-  const [objectTypes, setObjectTypes] = useState<OcpnObjectType[]>([]);
-  const [nodes, setNodes] = useState<OcpnFlowNode[]>([]);
-  const [edges, setEdges] = useState<ArcFlowEdge[]>([]);
+  // The discovered net, laid out; the canvas (OcpnNetCanvas) draws it.
+  const [net, setNet] = useState<OcpnNet | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [timeoutS, setTimeoutS] = useState<number>(defaultTimeoutS);
-  const [timeoutInput, setTimeoutInput] = useState<string>(String(defaultTimeoutS));
 
-  const rfInstance = useRef<ReactFlowInstance | null>(null);
   const requestSeq = useRef(0);
   const autoStartedFor = useRef<number | string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -91,7 +82,6 @@ const OCPNVisualizer: React.FC<OCPNVisualizerProps> = ({
   // Keep the timeout in sync when the persisted setting changes.
   useEffect(() => {
     setTimeoutS(defaultTimeoutS);
-    setTimeoutInput(String(defaultTimeoutS));
   }, [defaultTimeoutS]);
 
   const cancelDiscovery = useCallback(() => {
@@ -108,9 +98,7 @@ const OCPNVisualizer: React.FC<OCPNVisualizerProps> = ({
     abortControllerRef.current = null;
     requestSeq.current += 1;
     setModel(null);
-    setObjectTypes([]);
-    setNodes([]);
-    setEdges([]);
+    setNet(null);
     setError(null);
     setLoading(false);
   }, [fileId]);
@@ -143,7 +131,7 @@ const OCPNVisualizer: React.FC<OCPNVisualizerProps> = ({
     setError(null);
     try {
       const filterConfig = getEffectiveFilterConfig(localFilterParamsRef.current, filterEnabledRef.current);
-      if (filterConfig._noResults) { setLoading(false); setNodes([]); setEdges([]); return; }
+      if (filterConfig._noResults) { setLoading(false); setNet((prev) => (prev ? { ...prev, nodes: [], edges: [] } : prev)); return; }
       const { data } = await axios.get(`/api/files/${fileId}/discover_ocpn/`, {
         params: { timeout_s: timeoutRef.current, ...(filterConfig.params ?? {}) },
         _skipGlobalFilter: filterConfig._skipGlobalFilter,
@@ -156,12 +144,8 @@ const OCPNVisualizer: React.FC<OCPNVisualizerProps> = ({
       if (seq !== requestSeq.current) return;
       const display = toDisplay({ ...flow, nodes: laidOutNodes });
       setModel(parsed.model);
-      setObjectTypes(flow.objectTypes);
-      setNodes(display.nodes);
-      setEdges(display.edges);
-      requestAnimationFrame(() =>
-        rfInstance.current?.fitView({ padding: 0.15 }),
-      );
+      // A new net (it opens fitted).
+      setNet({ nodes: display.nodes, edges: display.edges, objectTypes: flow.objectTypes });
     } catch (err) {
       if (seq !== requestSeq.current) return;
       if (axios.isCancel(err) || (err instanceof Error && err.name === 'CanceledError')) {
@@ -171,7 +155,7 @@ const OCPNVisualizer: React.FC<OCPNVisualizerProps> = ({
         const info = err.response.data as { timeout_s?: number } | undefined;
         setError(
           `Discovery timed out after ${info?.timeout_s ?? timeoutRef.current} s. ` +
-            'Increase the timeout and try again.',
+            "On a dashboard, the widget's settings can give it more time.",
         );
       } else if (axios.isAxiosError(err) && err.response?.data?.error) {
         setError(String(err.response.data.error));
@@ -197,25 +181,6 @@ const OCPNVisualizer: React.FC<OCPNVisualizerProps> = ({
     discover();
   }, [autoStart, fileId, discover]);
 
-  const handleTimeoutChange = (raw: string) => {
-    setTimeoutInput(raw);
-    const value = Number(raw);
-    if (Number.isFinite(value) && value > 0) {
-      setTimeoutS(value);
-      onTimeoutSChange?.(value);
-    }
-  };
-
-  const handleTimeoutBlur = () => {
-    const value = Number(timeoutInput);
-    if (!Number.isFinite(value) || value <= 0) {
-      setTimeoutInput(String(timeoutS));
-    } else {
-      setTimeoutS(value);
-      onTimeoutSChange?.(value);
-    }
-  };
-
   const handleDownload = () => {
     if (!model) return;
     downloadJson(toFilename(model.name, 'discovered-ocpn'), model).catch(() => {
@@ -223,166 +188,107 @@ const OCPNVisualizer: React.FC<OCPNVisualizerProps> = ({
     });
   };
 
-  const onNodesChange = useCallback(
-    (changes: NodeChange<OcpnFlowNode>[]) =>
-      setNodes((current) => applyNodeChanges(changes, current) as OcpnFlowNode[]),
-    [],
-  );
-
-  const renderBody = () => {
-    if (!fileId) {
-      return (
-        <VisualizerEmptyState
-          label="Object-Centric Petri Net"
-          message="Select an event log to discover its Petri net."
-          overlay={false}
-        />
-      );
-    }
-    if (loading) {
-      return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-          <Loader2 className="h-6 w-6 animate-spin" />
-          <p>Discovering Object-Centric Petri Net…</p>
-          <Button size="sm" variant="outline" onClick={cancelDiscovery}>
-            Cancel
-          </Button>
-        </div>
-      );
-    }
-    if (error) {
-      return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
-          <p className="text-sm text-destructive">{error}</p>
-          <Button size="sm" variant="outline" onClick={discover}>
-            <RefreshCw className="mr-1 h-4 w-4" /> Try again
-          </Button>
-        </div>
-      );
-    }
-    if (!model) {
-      return (
-        <div className="flex h-full items-center justify-center">
-          <Button onClick={discover}>
-            <Play className="mr-1 h-4 w-4" /> Discover OC Petri Net
-          </Button>
-        </div>
-      );
-    }
-    return (
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        onNodesChange={onNodesChange}
-        onInit={(instance) => {
-          rfInstance.current = instance;
-        }}
-        fitView
-        nodesConnectable={false}
-        zoomOnDoubleClick={false}
-        minZoom={0.1}
-        proOptions={{ hideAttribution: true }}
-        // The OCPN node components only define source handles (the editor
-        // relies on loose connection mode); without it React Flow drops
-        // every edge for lack of a target handle.
-        connectionMode={ConnectionMode.Loose}
-      >
-        <Background variant={BackgroundVariant.Dots} gap={18} size={1.4} color="#CBD5E1" />
-        <Controls showInteractive={false} />
-      </ReactFlow>
-    );
-  };
+  const placeholder = !fileId ? (
+    <WidgetStatus
+      kind="empty"
+      message="Select an event log to see its Petri net."
+    />
+  ) : loading ? (
+    <WidgetStatus
+      kind="running"
+      label="Discovering OC Petri net…"
+      fileId={fileId}
+      urlIncludes="discover_ocpn"
+      onCancel={cancelDiscovery}
+    />
+  ) : error ? (
+    <WidgetStatus
+      kind="error"
+      message={error}
+      action={{ label: 'Try again', icon: RefreshCw, onClick: discover }}
+    />
+  ) : !model ? (
+    <WidgetStatus
+      kind="idle"
+      message="Not discovered yet."
+      action={{
+        label: 'Discover',
+        icon: Play,
+        onClick: discover,
+        title: 'Discover the object-centric Petri net of the selected log',
+      }}
+    />
+  ) : null;
 
   return (
-    <ReactFlowProvider>
-      <div
-        className="flex h-full w-full flex-col"
-        style={{ height: typeof height === 'number' ? `${height}px` : height }}
-      >
-        {showControls && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2">
-            <div className="flex items-center gap-2">
-              <Label htmlFor="ocpn-timeout" className="text-xs text-muted-foreground">
-                Timeout (s)
-              </Label>
-              <Input
-                id="ocpn-timeout"
-                type="number"
-                min={1}
-                max={600}
-                step={1}
-                value={timeoutInput}
-                onChange={(event) => handleTimeoutChange(event.target.value)}
-                onBlur={handleTimeoutBlur}
-                className="h-8 w-20"
-              />
-            </div>
-            {loading ? (
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={cancelDiscovery}
-              >
-                Cancel
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={discover}
-                disabled={!fileId}
-              >
-                {model ? (
-                  <>
-                    <RefreshCw className="mr-1 h-4 w-4" /> Re-discover
-                  </>
-                ) : (
-                  <>
-                    <Play className="mr-1 h-4 w-4" /> Discover
-                  </>
-                )}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleDownload}
-              disabled={!model}
-              title="Download the discovered OCPN as JSON"
-            >
-              <Download className="mr-1 h-4 w-4" /> JSON
-            </Button>
-            <SaveModelAssetButton
-              fileId={fileId}
-              filterEnabled={filterEnabled}
-              modelType="OCPN"
-              params={{ timeout_s: timeoutS }}
-              disabled={!model}
-            />
-            {objectTypes.length > 0 && (
-              <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
-                {objectTypes.map((type) => (
-                  <span
-                    key={type.name}
-                    className="flex items-center gap-1 text-xs text-muted-foreground"
-                  >
-                    <span
-                      className="inline-block h-2.5 w-2.5 rounded-full"
-                      style={{ backgroundColor: type.color }}
-                    />
-                    {type.name}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-        <div className="relative min-h-0 flex-1">{renderBody()}</div>
-      </div>
-    </ReactFlowProvider>
+    <OcpnNetCanvas
+      height={height}
+      net={model ? net : null}
+      placeholder={placeholder}
+      showControls={showControls}
+      title={
+        showTitle
+          ? {
+              label: 'Object-Centric Petri Net',
+              fileId: fileId == null ? undefined : Number(fileId),
+              filterEnabled,
+              onToggleFilter,
+              localFilterParams,
+              onLocalFilterChange,
+            }
+          : null
+      }
+      pillStorageKey="ocpn"
+      fadeKey={fileId}
+      initialInteractionLocked={initialInteractionLocked}
+      pillExtras={
+        <>
+          {/* This view's own: a new run. Its time budget is a setting
+              (the dashboard widget's settings), not a pill control. */}
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={discover}
+            className="rounded-full h-9 w-9"
+            title={model ? 'Re-discover the Petri net' : 'Discover the Petri net'}
+            aria-label={model ? 'Re-discover' : 'Discover'}
+            disabled={!fileId || loading}
+          >
+            {model ? <RefreshCw className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={handleDownload}
+            className="rounded-full h-9 w-9"
+            title="Download the discovered OCPN as JSON"
+            aria-label="Download as JSON"
+            disabled={!model}
+          >
+            <Download className="h-4 w-4" />
+          </Button>
+          <SaveModelAssetButton
+            fileId={fileId}
+            filterEnabled={filterEnabled}
+            modelType="OCPN"
+            params={{ timeout_s: timeoutS }}
+            disabled={!model}
+            iconOnly
+            className="rounded-full h-9 w-9"
+          />
+        </>
+      }
+    />
   );
 };
+
+/** The canvas needs React Flow's context (zoom, viewport, measured nodes). */
+const OCPNVisualizer: React.FC<OCPNVisualizerProps> = (props) => (
+  <ReactFlowProvider>
+    <OCPNCanvas {...props} />
+  </ReactFlowProvider>
+);
 
 export default OCPNVisualizer;

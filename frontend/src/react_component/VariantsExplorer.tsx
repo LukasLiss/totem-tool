@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Database, History, Play, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronDown, ChevronUp, Database, History, MinusIcon, Play, PlusIcon, RefreshCw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,10 @@ import {
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { VisualizerEmptyState } from "@/components/ui/VisualizerEmptyState";
+import { WidgetStatus } from "@/components/ui/WidgetStatus";
+import { WidgetHeader, type WidgetTitleProps } from "@/components/ui/WidgetTitle";
+import { CANVAS_PANEL_SHELL, PANEL_CHIP_ICON_CLASS } from "@/components/canvas/panelHeader";
+import { CanvasSelect } from "./orgamining/canvas";
 import { useFilterVersion } from "@/store/filterStore";
 import { useProcessAreaStore, useProcessAreasForFile } from "@/store/processAreaStore";
 import { useProcessAreaAssets } from "@/store/processAreaAssetsStore";
@@ -112,6 +116,16 @@ type VariantsExplorerProps = {
   /** When provided, overrides internal filter state (controlled mode). */
   filterEnabled?: boolean;
   localFilterParams?: Record<string, string>;
+  /**
+   * "dashboard": the dashboard card (header row with the title, list below)
+   * without the toolbar: the settings are made in the widget's edit-mode
+   * settings; zoom, labels and computing again are chips at the header's
+   * right, as on the other dashboard widgets. "analysis" (default): the
+   * toolbar with the advanced options.
+   */
+  variant?: "analysis" | "dashboard";
+  /** Dashboard: the title row's name and filters (WidgetHeader). */
+  widgetTitle?: Partial<WidgetTitleProps>;
 };
 
 type Status = "idle" | "loading" | "ready" | "empty" | "stored" | "error";
@@ -124,6 +138,14 @@ function formatStoredAt(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
 }
+
+/** The rows' zoom (toolbar slider, pill buttons). */
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 2;
+/** One click of the dashboard's zoom chips. */
+const ZOOM_STEP = 0.25;
+/** The dashboard's chip buttons, greyed out while they do nothing. */
+const CHIP_BUTTON_CLASS = `${PANEL_CHIP_ICON_CLASS} disabled:opacity-40`;
 
 const MODE_OPTIONS: { value: VariantsMode; label: string; hint: string }[] = [
   {
@@ -157,7 +179,10 @@ export default function VariantsExplorer({
   onAdvancedChange,
   filterEnabled: filterEnabledProp,
   localFilterParams,
+  variant = "analysis",
+  widgetTitle,
 }: VariantsExplorerProps) {
+  const isDashboard = variant === "dashboard";
   // One color per object type for all rows, from the log's full type list, so
   // a type has the same color in every variant (and in the log's other views).
   // Colors handed in from outside (e.g. the process area) win.
@@ -677,149 +702,214 @@ export default function VariantsExplorer({
   const storesInLog = isAreaMode || store.enabled;
   const modeOption = MODE_OPTIONS.find((o) => o.value === mode);
 
-  const Wrapper = embedded ? "div" : Card;
+  const Wrapper = isDashboard || !embedded ? Card : "div";
+  // Before the first run the big button below starts the computation; the
+  // toolbar's (and the header chip's) button, the same, is left out meanwhile.
+  const startShown = Boolean(fileId) && status === "idle";
+  const zoomBy = (steps: number) =>
+    setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((z + steps * ZOOM_STEP) * 100) / 100)));
 
   return (
-    <Wrapper className="w-full min-w-0">
-      <CardHeader className="pb-2">
-        {/* Toolbar: wraps on narrow widths instead of overflowing. */}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setSettingsOpen((open) => !open)}
-            aria-expanded={settingsOpen}
-            aria-controls="variants-settings-panel"
-            className="shrink-0"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            Advanced options
-            {settingsOpen ? <ChevronUp className="h-4 w-4 opacity-60" /> : <ChevronDown className="h-4 w-4 opacity-60" />}
-          </Button>
-          <p
-            className="min-w-0 flex-1 basis-[220px] truncate text-sm text-muted-foreground"
-            title={summary}
-          >
-            {summary}
-            {stale && status !== "loading" ? (
-              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                settings changed
-              </span>
-            ) : null}
-          </p>
-
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {isAreaMode && storedCompositions.assets.length > 0 ? (
-              <ProcessAreaSourceSelect
-                id="variants-area-source-toolbar"
-                className="h-8 w-[220px]"
-                value={areaAssetId}
-                onChange={setAreaAssetId}
-                storedCompositions={storedCompositions.assets}
-                currentProcessAreas={processAreas}
-                disabled={status === "loading"}
+    <Wrapper
+      className={
+        isDashboard ? "flex h-full w-full min-w-0 flex-col gap-0 overflow-hidden rounded-none py-0" : "w-full min-w-0"
+      }
+    >
+      {isDashboard ? (
+        <WidgetHeader label="Variants Explorer" {...widgetTitle}>
+          {fileId ? (
+            <>
+              <button
+                type="button"
+                onClick={() => zoomBy(-1)}
+                disabled={zoom <= ZOOM_MIN}
+                title="Zoom out"
+                aria-label="Zoom out"
+                style={CANVAS_PANEL_SHELL}
+                className={CHIP_BUTTON_CLASS}
+              >
+                <MinusIcon className="h-3.5 w-3.5 text-slate-500" />
+              </button>
+              <button
+                type="button"
+                onClick={() => zoomBy(1)}
+                disabled={zoom >= ZOOM_MAX}
+                title="Zoom in"
+                aria-label="Zoom in"
+                style={CANVAS_PANEL_SHELL}
+                className={CHIP_BUTTON_CLASS}
+              >
+                <PlusIcon className="h-3.5 w-3.5 text-slate-500" />
+              </button>
+              <CanvasSelect<"compact" | "full">
+                label="Labels"
+                value={labelMode}
+                options={[
+                  { value: "compact", label: "Compact labels" },
+                  { value: "full", label: "Full labels" },
+                ]}
+                onChange={setLabelMode}
               />
-            ) : null}
-            <div className="flex items-center gap-2" title="Zoom">
-              <ZoomOut size={16} className="text-muted-foreground" />
-              <Slider
-                value={[zoom]}
-                min={0.5}
-                max={2}
-                step={0.1}
-                onValueChange={(v) => setZoom(v[0])}
-                className="w-28 sm:w-36"
-                aria-label="Zoom"
-              />
-              <ZoomIn size={16} className="text-muted-foreground" />
-            </div>
-            <div className="flex items-center gap-2">
-              <Label htmlFor="label-mode" className="whitespace-nowrap text-sm font-medium">
-                Compact labels
-              </Label>
-              <Switch
-                id="label-mode"
-                checked={labelMode === "compact"}
-                onCheckedChange={(checked) => setLabelMode(checked ? "compact" : "full")}
-              />
-            </div>
+              {startShown ? null : (
+                <button
+                  type="button"
+                  onClick={() => void run()}
+                  disabled={!canRun}
+                  title={blocker ?? runLabel}
+                  aria-label={runLabel}
+                  style={CANVAS_PANEL_SHELL}
+                  className={CHIP_BUTTON_CLASS}
+                >
+                  <Play className="h-3.5 w-3.5 text-slate-500" />
+                </button>
+              )}
+            </>
+          ) : null}
+        </WidgetHeader>
+      ) : (
+        <CardHeader className="pb-2">
+          {/* Toolbar: wraps on narrow widths instead of overflowing. */}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
             <Button
               type="button"
+              variant="outline"
               size="sm"
-              onClick={() => void run()}
-              disabled={!canRun}
-              title={blocker ?? undefined}
+              onClick={() => setSettingsOpen((open) => !open)}
+              aria-expanded={settingsOpen}
+              aria-controls="variants-settings-panel"
               className="shrink-0"
             >
-              <Play className="h-4 w-4" />
-              {runLabel}
+              <SlidersHorizontal className="h-4 w-4" />
+              Advanced options
+              {settingsOpen ? <ChevronUp className="h-4 w-4 opacity-60" /> : <ChevronDown className="h-4 w-4 opacity-60" />}
             </Button>
-          </div>
-        </div>
+            <p
+              className="min-w-0 flex-1 basis-[220px] truncate text-sm text-muted-foreground"
+              title={summary}
+            >
+              {summary}
+              {stale && status !== "loading" ? (
+                <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                  settings changed
+                </span>
+              ) : null}
+            </p>
 
-        {settingsOpen ? (
-          <div id="variants-settings-panel" className="mt-3 min-w-0 space-y-3 rounded-md border bg-muted/30 p-3">
-            <div className="max-w-md space-y-1.5">
-              <Label htmlFor="variants-mode" className="text-xs">Method</Label>
-              <Select
-                value={mode}
-                onValueChange={(value) => setMode(value as VariantsMode)}
-                disabled={status === "loading"}
-              >
-                <SelectTrigger id="variants-mode" aria-label="Method" className="w-full bg-background">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MODE_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-[11px] leading-snug text-muted-foreground">{modeOption?.hint}</p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {isAreaMode && storedCompositions.assets.length > 0 ? (
+                <ProcessAreaSourceSelect
+                  id="variants-area-source-toolbar"
+                  className="h-8 w-[220px]"
+                  value={areaAssetId}
+                  onChange={setAreaAssetId}
+                  storedCompositions={storedCompositions.assets}
+                  currentProcessAreas={processAreas}
+                  disabled={status === "loading"}
+                />
+              ) : null}
+              <div className="flex items-center gap-2" title="Zoom">
+                <ZoomOut size={16} className="text-muted-foreground" />
+                <Slider
+                  value={[zoom]}
+                  min={ZOOM_MIN}
+                  max={ZOOM_MAX}
+                  step={0.1}
+                  onValueChange={(v) => setZoom(v[0])}
+                  className="w-28 sm:w-36"
+                  aria-label="Zoom"
+                />
+                <ZoomIn size={16} className="text-muted-foreground" />
+              </div>
+              <div className="flex items-center gap-2">
+                <Label htmlFor="label-mode" className="whitespace-nowrap text-sm font-medium">
+                  Compact labels
+                </Label>
+                <Switch
+                  id="label-mode"
+                  checked={labelMode === "compact"}
+                  onCheckedChange={(checked) => setLabelMode(checked ? "compact" : "full")}
+                />
+              </div>
+              {startShown ? null : (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void run()}
+                  disabled={!canRun}
+                  title={blocker ?? undefined}
+                  className="shrink-0"
+                >
+                  <Play className="h-4 w-4" />
+                  {runLabel}
+                </Button>
+              )}
             </div>
-            {isAreaMode ? (
-              <ProcessAreaSettingsPanel
-                areaAssetId={areaAssetId}
-                onAreaAssetChange={setAreaAssetId}
-                storedCompositions={storedCompositions.assets}
-                currentProcessAreas={processAreas}
-                columns={areaColumns}
-                onColumnsChange={setAreaColumns}
+          </div>
+
+          {settingsOpen ? (
+            <div id="variants-settings-panel" className="mt-3 min-w-0 space-y-3 rounded-md border bg-muted/30 p-3">
+              <div className="max-w-md space-y-1.5">
+                <Label htmlFor="variants-mode" className="text-xs">Method</Label>
+                <Select
+                  value={mode}
+                  onValueChange={(value) => setMode(value as VariantsMode)}
+                  disabled={status === "loading"}
+                >
+                  <SelectTrigger id="variants-mode" aria-label="Method" className="w-full bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MODE_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] leading-snug text-muted-foreground">{modeOption?.hint}</p>
+              </div>
+              {isAreaMode ? (
+                <ProcessAreaSettingsPanel
+                  areaAssetId={areaAssetId}
+                  onAreaAssetChange={setAreaAssetId}
+                  storedCompositions={storedCompositions.assets}
+                  currentProcessAreas={processAreas}
+                  columns={areaColumns}
+                  onColumnsChange={setAreaColumns}
+                  grouping={grouping}
+                  onGroupingChange={setGrouping}
+                  disabled={status === "loading"}
+                />
+              ) : (
+              <VariantsSettingsPanel
+                execution={execution}
+                onExecutionChange={setExecution}
                 grouping={grouping}
                 onGroupingChange={setGrouping}
+                store={store}
+                onStoreChange={setStore}
+                availableTypes={availableTypes}
+                availableActivities={availableActivities}
+                optionsLoading={optionsLoading}
+                processAreas={processAreas}
+                processAreasLoading={processAreasLoading}
+                processAreasError={processAreasError}
+                onComputeProcessAreas={() => void computeProcessAreas()}
                 disabled={status === "loading"}
               />
-            ) : (
-            <VariantsSettingsPanel
-              execution={execution}
-              onExecutionChange={setExecution}
-              grouping={grouping}
-              onGroupingChange={setGrouping}
-              store={store}
-              onStoreChange={setStore}
-              availableTypes={availableTypes}
-              availableActivities={availableActivities}
-              optionsLoading={optionsLoading}
-              processAreas={processAreas}
-              processAreasLoading={processAreasLoading}
-              processAreasError={processAreasError}
-              onComputeProcessAreas={() => void computeProcessAreas()}
-              disabled={status === "loading"}
-            />
-            )}
-            {blocker ? (
-              <p className="mt-2 text-xs text-amber-700 dark:text-amber-400" role="status">
-                {blocker}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-      </CardHeader>
+              )}
+              {blocker ? (
+                <p className="mt-2 text-xs text-amber-700 dark:text-amber-400" role="status">
+                  {blocker}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </CardHeader>
+      )}
 
-      <CardContent className="pt-2">
+      {/* On the dashboard the list scrolls below the header row. */}
+      <CardContent className={isDashboard ? "min-h-0 flex-1 overflow-auto pt-2 pb-4" : "pt-2"}>
         {!fileId ? (
           <VisualizerEmptyState
             label="Variants Explorer"
@@ -828,7 +918,45 @@ export default function VariantsExplorer({
           />
         ) : null}
 
-        {fileId && status === "idle" ? (
+        {startShown && isDashboard ? (
+          // On the dashboard: the shared quiet status; the explanation is the button's tooltip.
+          <WidgetStatus
+            kind="idle"
+            message={
+              <>
+                {blocker ? <span className="text-amber-700">{blocker}</span> : "Not computed yet."}
+                {storedCandidate ? (
+                  <span className="mt-1 block text-xs">
+                    Variants stored in {storedCandidate.variant_column} on{" "}
+                    {formatStoredAt(storedCandidate.created_at)} were computed with{" "}
+                    {storedCandidate.filter_matches ? "other settings" : "another filter"}.{" "}
+                    <button
+                      type="button"
+                      onClick={() => void showStored(storedCandidate, false)}
+                      className="font-medium text-sky-700 underline underline-offset-2 hover:text-sky-900"
+                    >
+                      Show stored variants
+                    </button>
+                  </span>
+                ) : null}
+              </>
+            }
+            action={{
+              label: runLabel,
+              icon: Play,
+              onClick: () => void run(),
+              disabled: !canRun,
+              title: isAreaMode
+                ? "For every process area, the log is split into connected process executions, " +
+                  "and executions with the same structure are grouped into variants. The results are " +
+                  `written into the event log columns ${areaColumns.executionColumn.trim()} and ` +
+                  `${areaColumns.variantColumn.trim()}.`
+                : store.enabled
+                  ? "Computing process executions and writing them into the event log is an explicit step."
+                  : "Variant computation can take some time for large event logs.",
+            }}
+          />
+        ) : startShown ? (
           <div className="flex flex-col items-center gap-3 py-4">
             <div className="text-center text-sm text-muted-foreground">
               {isAreaMode ? (
@@ -882,7 +1010,23 @@ export default function VariantsExplorer({
           </div>
         ) : null}
 
-        {status === "loading" ? (
+        {status === "loading" && isDashboard ? (
+          <WidgetStatus
+            kind="running"
+            label={
+              loadingStored
+                ? "Loading stored variants…"
+                : processAreasLoading
+                ? "Computing process areas…"
+                : storesInLog
+                  ? "Computing and storing process executions…"
+                  : "Loading variants…"
+            }
+            fileId={fileId}
+            urlIncludes={["/variants/", "/process_executions/", "/process_area_variants/", "/discover_process_areas/"]}
+            cancellable
+          />
+        ) : status === "loading" ? (
           <ComputationStatus
             fileId={fileId}
             urlIncludes={["/variants/", "/process_executions/", "/process_area_variants/", "/discover_process_areas/"]}
@@ -904,7 +1048,18 @@ export default function VariantsExplorer({
           />
         ) : null}
 
-        {status === "error" ? (
+        {status === "error" && isDashboard ? (
+          <WidgetStatus
+            kind="error"
+            message={
+              <>
+                {storesInLog && !loadingStored ? "Storing process executions failed" : "Failed to load variants"}
+                {errorMsg ? <span className="mt-1 block text-xs text-red-500">{errorMsg}</span> : null}
+              </>
+            }
+            action={{ label: "Try again", icon: RefreshCw, onClick: () => void run(), disabled: !canRun }}
+          />
+        ) : status === "error" ? (
           <div className="flex flex-col gap-2" role="alert">
             <div className="text-sm font-semibold text-red-600">
               {storesInLog && !loadingStored ? "Storing process executions failed" : "Failed to load variants"}

@@ -1,19 +1,25 @@
 /**
  * The global filter in the top bar: a summary of what the filters leave
  * (events and objects, with a bar for the share of events), one chip per
- * filter type — filled with a short summary and ✕ while set, a dashed
- * "+ <type>" while not — and an Apply button while there are changes.
- * Clicking a chip opens the type's dialog (FilterConfigDialog). On narrow
+ * basic filter type — filled with a short summary and ✕ while set, a dashed
+ * "+ <type>" while not — one "More" chip for the advanced filters (attribute
+ * values, relations, start/end activity, lifespan, variants, SQL), and an
+ * Apply button while there are changes. Clicking a basic chip opens the
+ * type's dialog (FilterConfigDialog); the More chip opens a menu of the set
+ * advanced rules and the ones to add (AdvancedFilterDialog). On narrow
  * windows only the summary shows, with the chips in a popover.
  *
  * Applying stays explicit: every view reloads its data on it.
  */
 import React, { useContext, useEffect, useState } from "react";
 import axios from "axios";
-import { Calendar, CheckCheck, Filter, Layers, Plus, X, Zap } from "lucide-react";
+import { Calendar, CheckCheck, ChevronDown, Filter, Layers, Plus, SlidersHorizontal, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
+  type AdvancedFilterParams,
+  type AdvancedFilterType,
+  type BasicFilterType,
   type FilterRule,
   type FilterType,
   type TimeRangeParams,
@@ -25,6 +31,15 @@ import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { FilterConfigDialog } from "./FilterConfigDialog";
+import { AdvancedFilterDialog } from "./AdvancedFilterDialog";
+import { AdvancedFilterMenu } from "./AdvancedFilterMenu";
+import {
+  ADVANCED_TYPE_META,
+  ALL_FILTER_TYPES,
+  advancedRuleSummary,
+  isAdvancedRule,
+  isAdvancedType,
+} from "@/lib/filterRules";
 import { useFilterStore, type FilterStats } from "@/store/filterStore";
 import {
   applyGlobalFilterRules,
@@ -38,9 +53,9 @@ import {
   putProjectViewSetting,
 } from "@/api/projectApi";
 
-const FILTER_TYPE_ORDER: FilterType[] = ["time_range", "object_types", "activity"];
+const FILTER_TYPE_ORDER: BasicFilterType[] = ["time_range", "object_types", "activity"];
 
-const TYPE_CONFIG: Record<FilterType, { icon: React.ReactElement; label: string }> = {
+const TYPE_CONFIG: Record<BasicFilterType, { icon: React.ReactElement; label: string }> = {
   time_range:   { icon: <Calendar className="size-3.5 shrink-0" />, label: "Time range"   },
   object_types: { icon: <Layers   className="size-3.5 shrink-0" />, label: "Object types" },
   activity:     { icon: <Zap      className="size-3.5 shrink-0" />, label: "Activities"   },
@@ -56,6 +71,7 @@ function fmtDate(unix: number): string {
 }
 
 function getSlotLabel(rule: FilterRule): string {
+  if (isAdvancedRule(rule)) return advancedRuleSummary(rule);
   switch (rule.type) {
     case "time_range": {
       const p = rule.params as TimeRangeParams;
@@ -72,6 +88,8 @@ function getSlotLabel(rule: FilterRule): string {
       const { include } = rule.params as ActivityParams;
       return include.length === 0 ? "No activities" : `Activities (${include.length})`;
     }
+    default:
+      return rule.type;
   }
 }
 
@@ -150,7 +168,7 @@ function FilterChip({
   onOpen,
   onRemove,
 }: {
-  type: FilterType;
+  type: BasicFilterType;
   rule: FilterRule | undefined;
   /** Differs from the applied filters: marked with a dot until Apply. */
   changed: boolean;
@@ -205,6 +223,84 @@ function FilterChip({
   );
 }
 
+/**
+ * The advanced filters in one chip: dashed "+ More" while none is set,
+ * otherwise filled with the rule (or the number of rules). Opens a menu to
+ * edit, remove and add them.
+ */
+function MoreFiltersChip({
+  rules,
+  changedIds,
+  anyChanged,
+  disabled,
+  onEdit,
+  onRemove,
+  onAdd,
+}: {
+  rules: FilterRule[];
+  changedIds: Set<string>;
+  /** Some advanced rule differs from the applied filter (incl. removed ones). */
+  anyChanged: boolean;
+  disabled: boolean;
+  onEdit: (rule: FilterRule) => void;
+  onRemove: (rule: FilterRule) => void;
+  onAdd: (type: AdvancedFilterType) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const dot = anyChanged && (
+    <span aria-hidden className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" />
+  );
+  const single = rules.length === 1 ? rules[0] : null;
+  const SingleIcon = single ? ADVANCED_TYPE_META[single.type as AdvancedFilterType].icon : null;
+  const close = (fn: () => void) => () => {
+    setOpen(false);
+    fn();
+  };
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        {rules.length === 0 ? (
+          <button
+            type="button"
+            title="More filters: attributes, relations, start/end activity, lifespan, variants, SQL"
+            className={cn(CHIP, "relative border border-dashed border-border text-muted-foreground hover:border-foreground/40 hover:text-foreground")}
+            data-testid="more-filters-chip"
+          >
+            <Plus className="size-3.5 shrink-0" />
+            More
+            <ChevronDown className="size-3 shrink-0 opacity-70" />
+            {dot}
+          </button>
+        ) : (
+          <button
+            type="button"
+            title={rules.map(advancedRuleSummary).join("\n")}
+            className={cn(CHIP, "relative bg-primary text-primary-foreground")}
+            data-testid="more-filters-chip"
+          >
+            {SingleIcon ? <SingleIcon className="size-3.5 shrink-0" /> : <SlidersHorizontal className="size-3.5 shrink-0" />}
+            <span className="max-w-[120px] truncate">
+              {single ? advancedRuleSummary(single) : `${rules.length} more`}
+            </span>
+            <ChevronDown className="size-3 shrink-0 opacity-80" />
+            {dot}
+          </button>
+        )}
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 p-1.5">
+        <AdvancedFilterMenu
+          rules={rules}
+          changedIds={changedIds}
+          disabled={disabled}
+          onEdit={(rule) => close(() => onEdit(rule))()}
+          onRemove={onRemove}
+          onAdd={(type) => close(() => onAdd(type))()}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 const DEFAULT_STATS: FilterStats = {
   objectPct: 1, eventPct: 1,
   objectBefore: 0, objectAfter: 0,
@@ -212,7 +308,7 @@ const DEFAULT_STATS: FilterStats = {
 };
 
 export default function FilterChipStack() {
-  const { filters, addFilter, removeFilter, replaceFilters } = useFilterStack();
+  const { filters, addFilter, removeFilter, updateFilter, replaceFilters } = useFilterStack();
   const { selectedFile } = useContext(SelectedFileContext);
   const fileId: number | undefined = selectedFile?.id;
   const projectId: number | undefined = selectedFile?.project as number | undefined;
@@ -282,7 +378,8 @@ export default function FilterChipStack() {
       if (stale) return;
 
       if (rules) {
-        replaceFilters(["time_range", "object_types", "activity"], rules);
+        // Every type: the advanced rules of the previous log must not linger.
+        replaceFilters(ALL_FILTER_TYPES, rules);
         applyGlobalFilterRules(fileId, rules).catch(() => {});
         return;
       }
@@ -342,11 +439,36 @@ export default function FilterChipStack() {
   const ruleForType = (type: FilterType) => filters.find(f => f.type === type);
   const appliedRuleForType = (type: FilterType) => appliedRules.find(f => f.type === type);
 
+  const advancedRules = filters.filter(isAdvancedRule);
+  const appliedAdvanced = appliedRules.filter(isAdvancedRule);
+  const changedAdvancedIds = new Set(
+    advancedRules
+      .filter((rule) => ruleKey(rule) !== ruleKey(appliedAdvanced.find((a) => a.id === rule.id)))
+      .map((rule) => rule.id),
+  );
+  const advancedChanged =
+    changedAdvancedIds.size > 0 ||
+    appliedAdvanced.some((applied) => !advancedRules.some((rule) => rule.id === applied.id));
+
   function openSlot(type: FilterType) {
     const existing = ruleForType(type);
     setActiveType(type);
     setEditingRule(existing);
     setDialogOpen(true);
+  }
+
+  function openAdvanced(type: AdvancedFilterType, rule?: FilterRule) {
+    setActiveType(type);
+    setEditingRule(rule);
+    setDialogOpen(true);
+  }
+
+  function handleAdvancedSubmit(params: AdvancedFilterParams) {
+    if (editingRule) {
+      updateFilter(editingRule.id, params);
+    } else {
+      addFilter({ type: activeType, enabled: true, params });
+    }
   }
 
   function handleSubmit(params: FilterRule["params"]) {
@@ -386,8 +508,12 @@ export default function FilterChipStack() {
           toast.error("The filter was applied but could not be saved to the project");
         });
       }
-    } catch {
-      toast.error("Filter could not be applied");
+    } catch (err) {
+      // The backend says why (e.g. a SQL rule naming a column the log lacks).
+      const detail = axios.isAxiosError(err)
+        ? (err.response?.data as { error?: string } | undefined)?.error
+        : undefined;
+      toast.error("Filter could not be applied", detail ? { description: detail } : undefined);
     } finally {
       setApplying(false);
     }
@@ -398,19 +524,31 @@ export default function FilterChipStack() {
     await applyFilters();
   }
 
-  const chips = FILTER_TYPE_ORDER.map((type) => (
-    <FilterChip
-      key={type}
-      type={type}
-      rule={ruleForType(type)}
-      changed={ruleKey(ruleForType(type)) !== ruleKey(appliedRuleForType(type))}
-      onOpen={() => openSlot(type)}
-      onRemove={() => {
-        const r = ruleForType(type);
-        if (r) removeFilter(r.id);
-      }}
-    />
-  ));
+  const chips = [
+    ...FILTER_TYPE_ORDER.map((type) => (
+      <FilterChip
+        key={type}
+        type={type}
+        rule={ruleForType(type)}
+        changed={ruleKey(ruleForType(type)) !== ruleKey(appliedRuleForType(type))}
+        onOpen={() => openSlot(type)}
+        onRemove={() => {
+          const r = ruleForType(type);
+          if (r) removeFilter(r.id);
+        }}
+      />
+    )),
+    <MoreFiltersChip
+      key="more"
+      rules={advancedRules}
+      changedIds={changedAdvancedIds}
+      anyChanged={advancedChanged}
+      disabled={!fileId}
+      onEdit={(rule) => openAdvanced(rule.type as AdvancedFilterType, rule)}
+      onRemove={(rule) => removeFilter(rule.id)}
+      onAdd={(type) => openAdvanced(type)}
+    />,
+  ];
 
   // Shown while there are changes (and while they are being applied).
   const applyButton = (dirty || applying) && (
@@ -431,7 +569,17 @@ export default function FilterChipStack() {
     </Button>
   );
 
-  const dialog = (
+  const dialog = isAdvancedType(activeType) ? (
+    <AdvancedFilterDialog
+      open={dialogOpen}
+      onClose={() => setDialogOpen(false)}
+      filterType={activeType}
+      existingRule={editingRule}
+      fileId={fileId}
+      availableObjectTypes={objectTypes}
+      onSubmit={handleAdvancedSubmit}
+    />
+  ) : (
     <FilterConfigDialog
       open={dialogOpen}
       onClose={() => setDialogOpen(false)}

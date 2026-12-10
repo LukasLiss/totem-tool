@@ -10,18 +10,22 @@ export type FilterStackContextType = {
   filters: FilterRule[];
   addFilter: (rule: FilterRuleDraft) => void;
   removeFilter: (id: string) => void;
+  /** Change a rule's params in place (it keeps its id and position). */
+  updateFilter: (id: string, params: FilterRule["params"]) => void;
   /**
    * Replace every rule of the given types with `rules` (other types stay).
+   * Rules that carry an id keep it; drafts get a new one.
    * Returns the resulting rule list synchronously so callers can apply it
    * right away.
    */
-  replaceFilters: (types: FilterType[], rules: FilterRuleDraft[]) => FilterRule[];
+  replaceFilters: (types: FilterType[], rules: (FilterRuleDraft | FilterRule)[]) => FilterRule[];
 };
 
 const defaultCtx: FilterStackContextType = {
   filters: [],
   addFilter: () => {},
   removeFilter: () => {},
+  updateFilter: () => {},
   replaceFilters: () => [],
 };
 

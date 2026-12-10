@@ -149,7 +149,9 @@ def OCCNViewSet(request):
 
     try:
         fp = _parse_filter_params(request)
-        has_event_filter = any(k in fp for k in ("after", "before", "activities"))
+        # Advanced rules count as an event filter here: the shared base-net
+        # cache below is keyed by file and object types only.
+        has_event_filter = any(k in fp for k in ("after", "before", "activities", "rules"))
 
         with job_scope(request, "Object-centric causal net") as job:
             if has_event_filter:

@@ -26,6 +26,7 @@ import OCHandoverExplorer from "@/react_component/OCHandoverExplorer";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePersistedLocalFilter } from "@/hooks/usePersistedLocalFilter";
+import { PillStartCollapsedContext } from "@/components/canvas/pillContext";
 
 /**
  * Height of the graph canvases. On a phone a 700px canvas is taller than the
@@ -34,6 +35,9 @@ import { usePersistedLocalFilter } from "@/hooks/usePersistedLocalFilter";
  */
 const CANVAS_HEIGHT = "min(700px, 70svh)";
 const CANVAS_HEIGHT_CLASS = "h-[min(700px,70svh)]";
+// Cards with a graph canvas get `overflow-hidden pb-0`: the canvas runs to the
+// card's bottom edge (clipped at its rounded corners), so the control pill
+// sits at the bottom of the card, not above an empty strip that cut its shadow.
 
 export function AnalysisView() {
   const { viewMode } = useContext(DashboardContext);
@@ -80,8 +84,9 @@ export function AnalysisView() {
       case "ocdfg":
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card>
-              <CardHeader>
+            <Card className="gap-0 overflow-hidden pb-0">
+              {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+              <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>Object-Centric DFG</CardTitle>
                   <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={toggleFilter} />
@@ -109,8 +114,9 @@ export function AnalysisView() {
       case "occn":
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card>
-              <CardHeader>
+            <Card className="gap-0 overflow-hidden pb-0">
+              {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+              <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>Object-Centric Causal Net</CardTitle>
                   <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={toggleFilter} />
@@ -162,8 +168,9 @@ export function AnalysisView() {
       case "dottedChart":
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card className="@container/card">
-              <CardHeader>
+            <Card className="@container/card gap-0">
+              {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+              <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>OC Dotted Chart</CardTitle>
                   <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={toggleFilter} />
@@ -194,8 +201,9 @@ export function AnalysisView() {
       case 'ocPetriNet':
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card>
-              <CardHeader>
+            <Card className="gap-0 overflow-hidden pb-0">
+              {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+              <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>OC Petri Net</CardTitle>
                   <GlobalFilterToggle filterEnabled={filterEnabled} onToggle={toggleFilter} />
@@ -269,7 +277,10 @@ export function AnalysisView() {
           view briefly renders the outgoing view's nodes — which is where the
           "Edge type occnArc not found" warnings came from. */}
       <div key={viewMode.component} className="flex-1 flex justify-center p-4 pt-4">
-        {renderComponent()}
+        {/* Analysis is for working with the graphs: their control pills start open. */}
+        <PillStartCollapsedContext.Provider value={false}>
+          {renderComponent()}
+        </PillStartCollapsedContext.Provider>
       </div>
     </div>
   );

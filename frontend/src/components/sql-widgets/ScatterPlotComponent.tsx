@@ -17,7 +17,7 @@ import {
 import type { LinkedQuery } from "@/react_component/sql/linkedQuery";
 import { CHART_SKETCH_HINT, SCATTER_DEFAULT_QUERY } from "./constants";
 import { useSqlQueryData } from "@/react_component/sql/useSqlQueryData";
-import { WidgetMessage } from "./shared";
+import { WidgetMessage, WidgetQueryRunning } from "./shared";
 import { WidgetHeader } from "@/components/ui/WidgetTitle";
 import { formatChartNumber, linkedQueryOf, withUnit, type SqlWidgetNodeFields, type SqlWidgetProps } from "./sqlWidgetUtils";
 import {
@@ -317,7 +317,7 @@ const ScatterPlotComponent: React.FC<SqlWidgetProps<ScatterPlotNodeFields>> = ({
         ) : data.error ? (
           <WidgetMessage tone="error">{data.error}</WidgetMessage>
         ) : data.loading ? (
-          <WidgetMessage>Loading…</WidgetMessage>
+          <WidgetQueryRunning fileId={fileId} />
         ) : series.length === 0 ? (
           <WidgetMessage>No numeric points to display. Configure the query and columns in edit mode.</WidgetMessage>
         ) : (

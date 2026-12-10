@@ -53,6 +53,12 @@ activity:
     params keys:
         include -- list[str] activity names to keep; empty list removes all events
 
+object_attribute, object_relation, start_end_activity, object_lifespan,
+event_attribute, variant, sql:
+    The advanced rules; see ``filter_rules.py`` for their params. They are
+    validated strictly (``FilterRuleError``) while an unknown ``type`` is
+    still ignored, so a stack written by a newer build stays readable.
+
 Cascade semantics
 -----------------
 After all rule-level filters are applied independently, a single cascade pass
@@ -66,6 +72,15 @@ from __future__ import annotations
 import duckdb
 from typing import Any
 
+from .filter_rules import (
+    SqlResolver,
+    build_rule_conditions,
+    describe_columns,
+    drop_tables,
+    is_advanced_rule,
+    materialize_sql_rules,
+    normalize_rule,
+)
 from .ocel_duckdb import OcelDuckDB, create_ocel_schema
 
 
@@ -74,7 +89,7 @@ class FilterRule:
 
     def __init__(self, id: str, type: str, enabled: bool, params: dict[str, Any]):
         self.id = id
-        self.type = type  # "time_range" | "object_types" | "activity"
+        self.type = type  # "time_range" | "object_types" | "activity" | an advanced type
         self.enabled = enabled
         self.params = params
 
@@ -141,10 +156,37 @@ def _build_filter_conditions(active_rules: list[FilterRule]) -> tuple[list[str],
     return conditions, params, False
 
 
+def _advanced_conditions(
+    cur, rules: list[dict], sql_resolver: SqlResolver | None
+) -> tuple[list[str], list, list[str]]:
+    """Conditions (on the e/o join aliases) for the advanced rules.
+
+    Returns ``(conditions, params, temp_tables)``; the temp tables hold the
+    ids of SQL rules evaluated through ``sql_resolver`` and are dropped by
+    the caller.
+    """
+    if not rules:
+        return [], [], []
+    sql_tables, created = ({}, [])
+    if sql_resolver is not None:
+        sql_tables, created = materialize_sql_rules(cur, rules, sql_resolver)
+    try:
+        rc = build_rule_conditions(
+            rules, describe_columns(cur), obj_alias="o", ev_alias="e", sql_tables=sql_tables
+        )
+    except Exception:
+        drop_tables(cur, created)
+        raise
+    conditions = [f"({c.sql})" for c in rc.objects + rc.events]
+    params = [p for c in rc.objects + rc.events for p in c.params]
+    return conditions, params, created
+
+
 def apply_filter_stack(
     ocel: OcelDuckDB,
     filter_stack: FilterStack | dict,
     stats_only: bool = False,
+    sql_resolver: SqlResolver | None = None,
 ) -> tuple[OcelDuckDB | None, dict]:
     """
     Apply *filter_stack* to *ocel* and return a filtered OcelDuckDB together
@@ -158,6 +200,10 @@ def apply_filter_stack(
                       element of the returned tuple is None. Use this when the
                       caller only needs the counts (e.g. the apply_filters
                       endpoint) to avoid a full-table copy.
+        sql_resolver: How ``sql`` rules are evaluated (see
+                      ``filter_rules.SqlResolver``). Without one their
+                      clauses run inline on the log's connection, which is
+                      only fine for a trusted caller.
 
     Returns:
         A tuple ``(filtered_ocel, stats)`` where:
@@ -180,6 +226,11 @@ def apply_filter_stack(
 
     active = [r for r in filter_stack.filters if r.enabled]
     conditions, params, empty = _build_filter_conditions(active)
+    advanced = [
+        normalize_rule({"type": r.type, "params": r.params})
+        for r in active
+        if is_advanced_rule(r.type)
+    ]
 
     n_events, n_objects = ocel.conn.execute(
         "SELECT (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM objects)"
@@ -196,9 +247,11 @@ def apply_filter_stack(
                 new_conn, ocel._event_attr_cols, ocel._obj_attr_cols
             )
     elif stats_only:
-        where = " AND ".join(conditions) if conditions else "TRUE"
         cur = ocel.conn.cursor()
+        created: list[str] = []
         try:
+            extra, extra_params, created = _advanced_conditions(cur, advanced, sql_resolver)
+            where = " AND ".join(conditions + extra) or "TRUE"
             n_after_events, n_after_objects = cur.execute(
                 f"""
                 SELECT COUNT(DISTINCT e.event_id), COUNT(DISTINCT o.obj_id)
@@ -207,9 +260,10 @@ def apply_filter_stack(
                 JOIN   objects      o  ON eo.obj_id  = o.obj_id
                 WHERE  {where}
                 """,
-                params,
+                params + extra_params,
             ).fetchone()
         finally:
+            drop_tables(cur, created)
             cur.close()
         filtered_ocel = None
     else:
@@ -217,9 +271,11 @@ def apply_filter_stack(
         # this call and never collides with concurrent requests on the same
         # shared connection. The cursor's temp schema is cleaned up
         # automatically when the cursor is closed.
-        where = " AND ".join(conditions) if conditions else "TRUE"
         cur = ocel.conn.cursor()
+        created = []
         try:
+            extra, extra_params, created = _advanced_conditions(cur, advanced, sql_resolver)
+            where = " AND ".join(conditions + extra) or "TRUE"
             cur.execute(
                 f"""
                 CREATE TEMP TABLE surviving AS
@@ -229,7 +285,7 @@ def apply_filter_stack(
                 JOIN   objects      o  ON eo.obj_id  = o.obj_id
                 WHERE  {where}
                 """,
-                params,
+                params + extra_params,
             )
 
             n_after_events, n_after_objects = cur.execute(
@@ -273,6 +329,7 @@ def apply_filter_stack(
                 new_conn.execute(f"INSERT INTO {table} SELECT * FROM temp")
                 new_conn.unregister("temp")
         finally:
+            drop_tables(cur, created)
             cur.close()
 
         filtered_ocel = OcelDuckDB._from_prepared_connection(

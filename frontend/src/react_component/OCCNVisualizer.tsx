@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { glideDuration } from '@/components/canvas/viewGlide';
+import { FADE_IN_TRANSITION, useFadeIn } from '@/components/canvas/fadeIn';
 import axios from 'axios';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
 import { isCancelledError } from '@/store/computationStore';
-import ComputationStatus from '@/components/ComputationStatus';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import {
   ReactFlow,
   useReactFlow,
@@ -166,6 +168,16 @@ function OCCNVisualizer({
    * or the box change, until the user zooms, pans or drags a node.
    */
   const [fitted, setFitted] = useState(true);
+  /**
+   * A new net is hidden until it is fitted into view, then fades in (as the
+   * process areas do), instead of showing at React Flow's default view and
+   * jumping. Only a new net: a re-layout of the same one (direction,
+   * conformance marks) stays visible. Opacity only, which the browser
+   * animates by itself, and leaves every measurement as it is.
+   */
+  const { hidden: awaitingFit, hideFirstFor, reveal: revealNet } = useFadeIn();
+  const fadeLogRef = useRef(fileId);
+  fadeLogRef.current = fileId;
   const flowRef = useRef<HTMLDivElement>(null);
   const [tooltipState, setTooltipState] = useState<
     { x: number; y: number; title?: string; rows: TooltipRow[] } | null
@@ -315,6 +327,8 @@ function OCCNVisualizer({
         setLayoutReadyTick((tick) => tick + 1);
         // A new layout opens fitted again.
         setFitted(true);
+        // Fades in only the first time per log (fadeIn).
+        hideFirstFor(fadeLogRef.current);
       });
     return () => {
       cancelled = true;
@@ -328,6 +342,7 @@ function OCCNVisualizer({
     conformanceHighlights,
     missingConformanceActivities,
     unvisitedActivities,
+    hideFirstFor,
   ]);
 
   // Track the container size via a ResizeObserver. In a dashboard the gridstack
@@ -361,7 +376,13 @@ function OCCNVisualizer({
   );
 
   /** Places the whole net as large as fits clear of the controls (bestFit), centred while it has room. */
-  const placeFitted = useCallback(() => {
+  // A fit button press glides there (viewGlide): until this time, the fit
+  // effect's own fit (it reacts to the fit mode switching on) continues the
+  // glide instead of jumping.
+  const fitGlideUntil = useRef(0);
+  const remainingGlide = () => Math.max(0, fitGlideUntil.current - performance.now());
+
+  const placeFitted = useCallback((duration = 0) => {
     if (containerSize.width <= 0 || containerSize.height <= 0 || nodes.length === 0) return;
     const bounds = reactFlow.getNodesBounds(nodes);
     const graph = { x: bounds.x - FIT_MARGIN, y: bounds.y - FIT_MARGIN, w: bounds.width + 2 * FIT_MARGIN, h: bounds.height + 2 * FIT_MARGIN };
@@ -373,7 +394,10 @@ function OCCNVisualizer({
       FIT_MAX_ZOOM,
     );
     const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fit.scale));
-    void reactFlow.setViewport({ x: fit.x - graph.x * zoom, y: fit.y - graph.y * zoom, zoom });
+    void reactFlow.setViewport(
+      { x: fit.x - graph.x * zoom, y: fit.y - graph.y * zoom, zoom },
+      duration > 0 ? { duration, interpolate: 'linear' } : undefined,
+    );
   }, [containerSize.width, containerSize.height, nodes, reactFlow, fitAvoid]);
 
   // In the fit mode, fit once the container has real dimensions and the
@@ -384,7 +408,10 @@ function OCCNVisualizer({
     if (!fitted) return;
     if (containerSize.width <= 0 || containerSize.height <= 0) return;
     if (nodes.length === 0 || !nodesInitialized || layoutReadyTick === 0) return;
-    const frame = window.requestAnimationFrame(placeFitted);
+    const frame = window.requestAnimationFrame(() => {
+      placeFitted(remainingGlide());
+      revealNet();
+    });
     return () => cancelAnimationFrame(frame);
     // placeFitted changes with the nodes' positions too: a fit per layout
     // (layoutReadyTick), not per node drag (which ends the fit mode anyway).
@@ -517,6 +544,7 @@ function OCCNVisualizer({
     <div
       ref={containerRef}
       data-occn-readonly
+      data-awaiting-fit={awaitingFit ? '' : undefined}
       // The box in which the fit looks for the controls (data-fit-avoid).
       data-canvas-shell
       style={{ height: resolveHeightValue(height), width: '100%', position: 'relative' }}
@@ -536,6 +564,28 @@ function OCCNVisualizer({
            arcs keep their pointer events and the hover card works either way. */
         [data-occn-readonly] .react-flow__edge.inactive {
           pointer-events: auto;
+        }
+        /* The net's layer moves as one (as on the OC Petri net): otherwise the
+           browser repaints its nodes on every frame of panning or zooming
+           beside the arcs' own layers (index.css), and the glass of the pill
+           and the legend above is rendered unreliably — stale, unblurred or
+           stuttering. As its own layer the net is only shifted. */
+        [data-occn-readonly] .react-flow__viewport {
+          will-change: transform;
+          transition: ${FADE_IN_TRANSITION};
+        }
+        /* A new net waits hidden for its fit, then fades in. The fade is on
+           this layer (nodes, arcs, markers), which is already its own layer:
+           the browser runs it by itself, undisturbed by the work going on
+           meanwhile (as the process areas' fade). */
+        [data-occn-readonly][data-awaiting-fit] .react-flow__viewport {
+          opacity: 0;
+          transition: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          [data-occn-readonly] .react-flow__viewport {
+            transition: none;
+          }
         }
       `}</style>
       <OccnRenderContext.Provider value={renderContext}>
@@ -627,32 +677,22 @@ function OCCNVisualizer({
         />
       )}
 
-      {(loading || error) && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            pointerEvents: loading ? 'auto' : 'none',
-            zIndex: 20,
-            fontFamily: 'var(--font-primary, Inter, sans-serif)',
-            fontSize: 14,
-            color: error ? '#B91C1C' : '#475569',
-          }}
-        >
-          {loading ? (
-            <ComputationStatus
-              fileId={fileId}
-              urlIncludes="/occn/"
-              fallback={<span>Discovering OCCN…</span>}
-            />
-          ) : (
-            error
-          )}
+      {loading ? (
+        // Over the net still shown (a new threshold), or the empty canvas.
+        <WidgetStatus
+          kind="running"
+          overlay
+          label="Discovering causal net…"
+          fileId={fileId}
+          urlIncludes="/occn/"
+          cancellable
+        />
+      ) : error ? (
+        // Lets the pointer through: the pill's threshold slider is the way out.
+        <div style={{ position: 'absolute', inset: 0, zIndex: 20, pointerEvents: 'none' }}>
+          <WidgetStatus kind="error" message={error} />
         </div>
-      )}
+      ) : null}
 
       {(showControls || showTitle) && (
         <div
@@ -703,7 +743,9 @@ function OCCNVisualizer({
         </div>
       )}
 
-      {showControls && (
+      {/* Only with a net, or after an error (the threshold slider in it is
+          the way out): before the first net there is nothing to zoom. */}
+      {showControls && (graph || error) && (
         <>
           <ControlPill spots={OCCN_PILL_SPOTS} storageKey="occn" onRegionChange={setPillRegion}>
             {/* Commits on release and re-discovers the net. */}
@@ -754,7 +796,7 @@ function OCCNVisualizer({
               size="icon"
               onClick={() => {
                 setFitted(false);
-                void reactFlow.zoomIn?.();
+                void reactFlow.zoomIn?.({ duration: glideDuration() });
               }}
               className="rounded-full h-9 w-9"
               title="Zoom in"
@@ -767,7 +809,7 @@ function OCCNVisualizer({
               size="icon"
               onClick={() => {
                 setFitted(false);
-                void reactFlow.zoomOut?.();
+                void reactFlow.zoomOut?.({ duration: glideDuration() });
               }}
               className="rounded-full h-9 w-9"
               title="Zoom out"
@@ -780,8 +822,10 @@ function OCCNVisualizer({
               variant={fitted ? 'secondary' : 'outline'}
               size="icon"
               onClick={() => {
+                const duration = glideDuration();
+                fitGlideUntil.current = performance.now() + duration;
                 setFitted(true);
-                placeFitted();
+                placeFitted(duration);
               }}
               className="rounded-full h-9 w-9"
               title={fitted ? 'Fitted to view: follows the panels until you zoom or pan' : 'Fit to view'}
