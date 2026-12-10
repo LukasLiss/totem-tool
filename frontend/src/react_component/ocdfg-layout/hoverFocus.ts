@@ -1,22 +1,32 @@
 /**
- * What stays in view when something on the metro map is pointed at; the rest
- * fades. One model for every target, so they all read alike:
+ * What stays in view when something on the OC-DFG is pointed at, on the metro
+ * map and on the lanes alike; the rest fades (and so do the tokens on the
+ * faded arcs). One model for every target, so they all read alike:
  *  - an activity: its lines in and out and the stations at their other ends,
  *    there only the dots of the types that connect (who comes before, who after);
  *  - one dot of an activity: the same for that object type only;
  *  - a line: the line and its two stations; between parallel branches also
  *    the line back (they overlap, and the tooltip shows both);
- *  - an object type (a start or end terminal, the legend): the type's route.
- * Pure, so it can be tested without the DOM.
+ *  - an object type (a start or end terminal, the legend): the type's route;
+ *  - a self loop (the lanes draw them): just the loop and its activity.
+ * Pure, so it can be tested without the DOM; useFocusTarget is the timing
+ * both canvases share.
  */
-import type { MetroDfgLayout } from './metroDfgLayout';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type MetroFocusTarget =
+/** What the focus needs of a map: its arcs and its stations (the lanes' nodes). */
+export interface FocusGraph {
+  arcs: ReadonlyArray<{ id: string; source: string; target: string; type: string; cls?: string }>;
+  stations: ReadonlyArray<{ id: string; types: string[] }>;
+}
+
+export type FocusTarget =
   | { kind: 'station'; id: string; type?: string }
   | { kind: 'arc'; id: string }
-  | { kind: 'type'; type: string };
+  | { kind: 'type'; type: string }
+  | { kind: 'loop'; id: string; type: string };
 
-export interface MetroFocus {
+export interface GraphFocus {
   arcs: Set<string>;
   /** The stations kept, each with the object types whose dots stay. */
   stations: Map<string, Set<string>>;
@@ -24,10 +34,10 @@ export interface MetroFocus {
   primary: Set<string>;
 }
 
-export const sameTarget = (a: MetroFocusTarget | null, b: MetroFocusTarget | null) =>
+export const sameTarget = (a: FocusTarget | null, b: FocusTarget | null) =>
   a === b || (a != null && b != null && JSON.stringify(a) === JSON.stringify(b));
 
-export function metroFocus(layout: Pick<MetroDfgLayout, 'arcs' | 'stations'>, target: MetroFocusTarget): MetroFocus {
+export function graphFocus(layout: FocusGraph, target: FocusTarget): GraphFocus {
   const arcs = new Set<string>();
   const stations = new Map<string, Set<string>>();
   const primary = new Set<string>();
@@ -43,11 +53,18 @@ export function metroFocus(layout: Pick<MetroDfgLayout, 'arcs' | 'stations'>, ta
     return { arcs, stations, primary };
   }
 
+  if (target.kind === 'loop') {
+    // No line in or out: only the station, with the loop's type.
+    keep(target.id, target.type);
+    primary.add(target.id);
+    return { arcs, stations, primary };
+  }
+
   if (target.kind === 'arc') {
     const a = layout.arcs.find((x) => x.id === target.id);
     if (!a) return { arcs, stations, primary };
     arcs.add(a.id);
-    // Interleaving lines a→b and b→a overlap: both stay, arrowheads included (as MetroDfgCanvas' reverseOf).
+    // Interleaving lines a→b and b→a overlap (on the lanes: one line): both stay, arrowheads included.
     if (a.cls === 'interleave') {
       const back = layout.arcs.find((x) => x.cls === 'interleave' && x.type === a.type && x.source === a.target && x.target === a.source);
       if (back) arcs.add(back.id);
@@ -84,7 +101,7 @@ export interface Neighbour {
  * type. Lines between parallel branches are neither before nor after: left out.
  */
 export function stationNeighbours(
-  layout: Pick<MetroDfgLayout, 'arcs'>,
+  layout: { arcs: ReadonlyArray<{ source: string; target: string; type: string; cls?: string; weight: number }> },
   id: string,
   type?: string,
 ): { before: Neighbour[]; after: Neighbour[] } {
@@ -98,4 +115,35 @@ export function stationNeighbours(
   const sorted = (m: Map<string, number>) =>
     [...m].map(([n, weight]) => ({ id: n, weight })).sort((p, q) => q.weight - p.weight || p.id.localeCompare(q.id));
   return { before: sorted(before), after: sorted(after) };
+}
+
+/** Fading in and out with the focus, softly: the style of everything that fades with it, on both maps. */
+export const FOCUS_FADE = { transition: 'opacity 160ms ease-out' } as const;
+
+/** How long the focus stays after the pointer left (ms). */
+export const LEAVE_GRACE_MS = 120;
+
+/**
+ * The target the focus follows: set at once, let go only after a moment, so
+ * the pointer crossing the gap between two things doesn't flash the whole map.
+ * `point(next)` with the target under the pointer (null: nothing).
+ */
+export function useFocusTarget(): [FocusTarget | null, (next: FocusTarget | null) => void] {
+  const [target, setTarget] = useState<FocusTarget | null>(null);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    },
+    [],
+  );
+  const point = useCallback((next: FocusTarget | null) => {
+    if (leaveTimer.current) {
+      clearTimeout(leaveTimer.current);
+      leaveTimer.current = null;
+    }
+    if (next) setTarget((prev) => (sameTarget(prev, next) ? prev : next));
+    else leaveTimer.current = setTimeout(() => setTarget(null), LEAVE_GRACE_MS);
+  }, []);
+  return [target, point];
 }

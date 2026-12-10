@@ -1495,22 +1495,44 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     const Q = port(grp.t, tTop);
     const d = dist(P, Q) || 1;
     const bow = 0.18 * d + 8;
+    // The curve passes no other node: of the shapes below, in this order, the
+    // first that is clear, else the one touching the fewest nodes.
+    const hits = (pts: Pt[]) => {
+      let n = 0;
+      for (const it of nodeItem.values()) {
+        if (it.key === grp.s || it.key === grp.t) continue;
+        const hx = it.size / 2 + 4;
+        const hy = flowSize(it.key) / 2 + 4;
+        const cy = fy(it.key);
+        if (pts.some((p) => Math.abs(p.x - it.x) < hx && Math.abs(p.y - cy) < hy)) n++;
+      }
+      return n;
+    };
+    const pick = (shapes: Array<() => Pt[]>) => {
+      let best: Pt[] | null = null;
+      let bestHits = Infinity;
+      for (const shape of shapes) {
+        const pts = shape();
+        const n = hits(pts);
+        if (n < bestHits) [best, bestHits] = [pts, n];
+        if (n === 0) break;
+      }
+      return best!;
+    };
     if (sameRow) {
       const up = Math.max(14, opts.rankGap * 0.3) + bow * 0.5;
-      return cubic(P, { x: P.x, y: P.y - up }, { x: Q.x, y: Q.y - up }, Q, 20);
+      return pick([1, 1.6, 2.4, 3.5].map((m) => () => cubic(P, { x: P.x, y: P.y - up * m }, { x: Q.x, y: Q.y - up * m }, Q, 32)));
     }
     const dy = Math.abs(Q.y - P.y);
     const k = Math.max(16, dy * 0.45);
     // The bow is for curves running along the column; a curve to another
-    // column just bends over, without a swing to the side first.
+    // column just bends over, without a swing to the side first. Around a
+    // node in the way: bowing further out, first to its side, then the other.
     const side = want * bow * Math.max(0, Math.min(1, 1 - Math.abs(Q.x - P.x) / (0.6 * dy + 1)));
-    return cubic(
-      P,
-      { x: P.x + side, y: P.y + (sTop ? -k : k) },
-      { x: Q.x + side, y: Q.y + (tTop ? -k : k) },
-      Q,
-      20,
-    );
+    const curve = (off: number) => () =>
+      cubic(P, { x: P.x + off, y: P.y + (sTop ? -k : k) }, { x: Q.x + off, y: Q.y + (tTop ? -k : k) }, Q, 32);
+    const steps = [1, 1.8, 2.8, 4, 5.5];
+    return pick([curve(side), ...steps.map((m) => curve(want * bow * m)), ...steps.map((m) => curve(-want * bow * m))]);
   }
 
   // Columns: interleaving arcs a→b and b→a of one type share one line, drawn

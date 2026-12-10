@@ -1,70 +1,31 @@
 /**
  * What the metro map shows of the token animation besides the tokens:
  *
- *  - Start and end places. An object is created by its first event and
- *    leaves with its last, so no token runs on their lines. They lie dimmed;
- *    when an object of the type starts at activity A, its start place and the
- *    line into A flash, likewise the line out of A and the end place when one
- *    ends there.
+ *  - Start and end places flash with the lines into and out of the
+ *    activities where objects start and end (shared with the lanes:
+ *    terminalFlashes, which also explains the timing).
  *  - Self loops, which have no line on the map: the card's "↻" shows how
  *    many objects are in a self loop at the moment (between the two events),
  *    as the tokens show those on the lines.
- * The flashes fade with the tokens (`fade`: the highlighted type, the lines
- * kept in view while hovering).
  *
- * A flash lasts the same screen time whatever the speed (FLASH_SECONDS, or
- * as set in the speed popover): at the moment it is `window` = that × speed
- * seconds of the log (the AnimationPanel passes it). It fades
- * out over that time from the latest event, so a place that is busy stays
- * lit and a quiet one flickers. A place is as lit as the most lit of its
- * lines.
- *
- * The timing is pure (metroPulseData, pulseAt), the drawing goes into the
- * canvas' layers directly, every frame, without a render.
+ * The timing is pure (metroPulseData, terminalFlashes), the drawing goes into
+ * the canvas' layers directly, every frame, without a render.
  */
 import type { RefObject } from 'react';
 import type { AnimationEffects, Tokens } from '../tokenAnimation';
+import { flashLines, flashTimes, litFlashes, openAt, sortedTimes, type FlashTimes, type Times } from '../terminalFlashes';
 import { METRO, metroArcD, type MetroArc, type MetroDfgLayout, type MetroStation } from './metroDfgLayout';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const FALLBACK = '#64748b';
 
-/** Sorted event times. */
-type Times = Float64Array;
-
 export interface MetroPulseData {
   /** Start and end lines: when objects started (ended) along them, and their start (end) place. */
   arcs: Array<{ arc: MetroArc; terminal: MetroStation; times: Times }>;
+  /** The same as the shared flashes draw them (terminalFlashes). */
+  flashes: FlashTimes[];
   /** Per station and type with a self loop: the loops' starts and ends (for the count). */
   loops: Array<{ station: string; type: string; from: Times; to: Times }>;
-}
-
-/** Times (any order) as a sorted typed array. */
-const sorted = (list: number[]): Times => Float64Array.from(list).sort();
-
-/** Number of times ≤ t. */
-function countUpTo(times: Times, t: number): number {
-  let lo = 0;
-  let hi = times.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (times[mid] <= t) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/** How lit a flash is at `time`: 1 at an event, fading to 0 `window` later; the latest event counts. */
-export function pulseAt(times: Times, time: number, window: number): number {
-  const n = countUpTo(times, time);
-  if (n === 0 || !(window > 0)) return 0;
-  const age = time - times[n - 1];
-  return age < window ? 1 - age / window : 0;
-}
-
-/** How many intervals [from, to) hold `time` (from and to each sorted). */
-export function openAt(from: Times, to: Times, time: number): number {
-  return countUpTo(from, time) - countUpTo(to, time);
 }
 
 /** The flashes' and counts' event times on this map, for the objects shown. */
@@ -74,38 +35,7 @@ export function metroPulseData(
   showObject?: (object: number) => boolean,
 ): MetroPulseData {
   const stationById = new Map(layout.stations.map((s) => [s.id, s]));
-  const terminalOf = new Map<string, MetroStation>();
-  for (const s of layout.stations) if (s.kind !== 'activity') terminalOf.set(`${s.kind}|${s.types[0]}`, s);
-  // The start line into an activity, the end line out of it, per type.
-  const lineOf = new Map<string, MetroArc>();
-  for (const a of layout.arcs) {
-    const src = stationById.get(a.source);
-    const tgt = stationById.get(a.target);
-    if (src?.kind === 'start') lineOf.set(`start|${a.type}|${a.target}`, a);
-    else if (tgt?.kind === 'end') lineOf.set(`end|${a.type}|${a.source}`, a);
-  }
-
-  const arcTimes = new Map<string, number[]>();
-  const terminalOfArc = new Map<string, MetroStation>();
-  const push = (map: Map<string, number[]>, key: string, t: number) => {
-    const list = map.get(key);
-    if (list) list.push(t);
-    else map.set(key, [t]);
-  };
-  for (const kind of ['start', 'end'] as const) {
-    const events = kind === 'start' ? tokens.starts : tokens.ends;
-    for (let i = 0; i < events.count; i++) {
-      const object = events.object[i];
-      if (showObject && !showObject(object)) continue;
-      const type = tokens.objectTypes[tokens.objectType[object]];
-      const line = lineOf.get(`${kind}|${type}|${tokens.activities[events.activity[i]]}`);
-      const terminal = terminalOf.get(`${kind}|${type}`);
-      // A start or end the map doesn't draw (the type hidden): nothing to flash.
-      if (!line || !terminal) continue;
-      push(arcTimes, line.id, events.time[i]);
-      terminalOfArc.set(line.id, terminal);
-    }
-  }
+  const flashes = flashTimes(flashLines(layout.stations, layout.arcs), tokens, showObject);
 
   const loops = new Map<string, { station: string; type: string; from: number[]; to: number[] }>();
   for (let i = 0; i < tokens.count; i++) {
@@ -132,8 +62,9 @@ export function metroPulseData(
 
   const arcById = new Map(layout.arcs.map((a) => [a.id, a]));
   return {
-    arcs: [...arcTimes].map(([id, times]) => ({ arc: arcById.get(id)!, terminal: terminalOfArc.get(id)!, times: sorted(times) })),
-    loops: [...loops.values()].map((l) => ({ station: l.station, type: l.type, from: sorted(l.from), to: sorted(l.to) })),
+    arcs: flashes.map((f) => ({ arc: arcById.get(f.line.id)!, terminal: stationById.get(f.line.terminal)!, times: f.times })),
+    flashes,
+    loops: [...loops.values()].map((l) => ({ station: l.station, type: l.type, from: sortedTimes(l.from), to: sortedTimes(l.to) })),
   };
 }
 
@@ -154,20 +85,21 @@ export function drawMetroPulses(
     return e;
   };
 
-  // Each place as lit as the most lit of its lines.
-  const placeLit = new Map<MetroStation, number>();
-  for (const { arc, terminal, times } of data.arcs) {
-    const lit = pulseAt(times, time, window) * fade(arc.type, arc.id);
-    if (lit <= 0) continue;
-    placeLit.set(terminal, Math.max(lit, placeLit.get(terminal) ?? 0));
-    if (below)
+  // Each place as lit as the most lit of its lines (terminalFlashes).
+  const { lines, places } = litFlashes(data.flashes, time, window, fade);
+  const arcById = new Map(data.arcs.map((a) => [a.arc.id, a]));
+  if (below)
+    for (const { line, lit } of lines) {
+      const arc = arcById.get(line.id)!.arc;
       below.appendChild(
         el('path', { d: metroArcD(arc), fill: 'none', stroke: color(arc.type), 'stroke-width': arc.width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: lit }),
       );
-  }
+    }
   if (above) {
     while (above.firstChild) above.removeChild(above.firstChild);
-    for (const [station, lit] of placeLit) {
+    const stationOf = new Map(data.arcs.map((a) => [a.terminal.id, a.terminal]));
+    for (const [id, lit] of places) {
+      const station = stationOf.get(id)!;
       const type = station.types[0];
       const dot = station.dots[0];
       if (!dot) continue;

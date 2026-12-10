@@ -12,7 +12,8 @@ import { bestFit, type FitRect } from './fitMargins';
 import { createViewGlide } from '@/components/canvas/viewGlide';
 import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
-import { DIMMED_ARC_OPACITY } from './tokenAnimation';
+import { arcKey, DIMMED_ARC_OPACITY } from './tokenAnimation';
+import { FOCUS_FADE, graphFocus, useFocusTarget, type FocusTarget, type GraphFocus } from './hoverFocus';
 import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
 export interface LabCanvasHandle {
@@ -37,8 +38,14 @@ interface LabCanvasProps {
   lockGestures?: CanvasLock['gestures'];
   /** Layer above the graph for the token animation (drawn into by AnimationPanel). */
   tokenLayerRef?: React.Ref<SVGGElement>;
+  /** The animation's layer above the nodes (the start and end places' flashes, lanesFlashes). */
+  pulseLayerRef?: React.Ref<SVGGElement>;
+  /** Pointing at things highlights their connections (off while recording a video). */
+  hoverFocus?: boolean;
   /** Fade the arcs (token animation running), so the tokens stand out. */
   dimArcs?: boolean;
+  /** The arcs kept in view while pointing at something (hoverFocus; null: all), so the tokens on the others fade. */
+  onFocusChange?: (arcs: ReadonlySet<string> | null) => void;
   /** Screen space (px) kept free around the graph when fitting, e.g. for a legend. */
   fitPadding?: Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>;
   /** Controls on the canvas (px boxes) the fit keeps the graph clear of, each on its best side. */
@@ -59,6 +66,14 @@ interface LabCanvasProps {
   /** Called once the box is measured and the view fitted to it. */
   onSized?: () => void;
   className?: string;
+}
+
+/** What pointing at `h` focuses: a start or end stands for its object type's route; a self loop just for itself. */
+function focusTargetOf(h: NonNullable<Hover>): FocusTarget {
+  if (h.kind === 'arc') return { kind: 'arc', id: h.arc.id };
+  if (h.kind === 'selfLoop') return { kind: 'loop', id: h.loop.node, type: h.loop.type };
+  const n = h.node;
+  return n.kind === 'activity' ? { kind: 'station', id: n.id } : { kind: 'type', type: n.objectType ?? n.types[0] };
 }
 
 /** Hovered element and the pointer position (viewport coordinates). */
@@ -91,7 +106,10 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     panZoom = interactive,
     lockGestures,
     tokenLayerRef,
+    pulseLayerRef,
+    hoverFocus = true,
     dimArcs = false,
+    onFocusChange,
     fitPadding,
     fitAvoid,
     maxFitScale = 1.6,
@@ -270,35 +288,42 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   };
 
   const [hover, setHover] = useState<Hover>(null);
-  const hoverNode = hover?.kind === 'node' ? hover.node.id : null;
   const relPos = (e: React.MouseEvent) => ({ x: e.clientX, y: e.clientY });
 
   // Hovering a lane title highlights that object type, like the legend does.
   const [laneHover, setLaneHover] = useState<string | null>(null);
   const activeType = laneHover ?? highlightType;
-  // Nodes directly connected to the hovered node (arcs in either direction).
-  const neighbours = useMemo(() => {
-    const set = new Set<string>();
-    if (!hoverNode) return set;
-    set.add(hoverNode);
-    for (const a of result.arcs) {
-      if (a.source === hoverNode) set.add(a.target);
-      if (a.target === hoverNode) set.add(a.source);
-    }
-    return set;
-  }, [hoverNode, result.arcs]);
+  // What stays in view while pointing at something: the metro map's rules
+  // (hoverFocus), shared with it. Not while dragging the view; the
+  // highlighted type when nothing is pointed at.
+  const [target, pointAt] = useFocusTarget();
+  const onHover = (h: Hover) => {
+    setHover(h);
+    pointAt(h ? focusTargetOf(h) : null);
+  };
+  const focusGraph = useMemo(() => ({ arcs: result.arcs, stations: result.nodes }), [result.arcs, result.nodes]);
+  const focus = useMemo<GraphFocus | null>(() => {
+    if (hoverFocus && target && !grabbing) return graphFocus(focusGraph, target);
+    return activeType ? graphFocus(focusGraph, { kind: 'type', type: activeType }) : null;
+  }, [hoverFocus, target, grabbing, focusGraph, activeType]);
+  /** A self loop stays with its node and type; pointing at a node keeps only that node's loops. */
+  const keepsLoop = useCallback(
+    (s: SelfLoop) =>
+      !focus || ((focus.stations.get(s.node)?.has(s.type) ?? false) && (focus.primary.size === 0 || focus.primary.has(s.node))),
+    [focus],
+  );
+  // The arcs kept in view, for the token animation (its tokens fade like the arcs; self loops carry tokens too).
+  useEffect(() => {
+    if (!onFocusChange) return;
+    if (!focus) return onFocusChange(null);
+    const kept = new Set(focus.arcs);
+    for (const s of result.selfLoops) if (keepsLoop(s)) kept.add(arcKey(s.node, s.node, s.type));
+    onFocusChange(kept);
+  }, [focus, keepsLoop, result.selfLoops, onFocusChange]);
   const arcById = useMemo(() => new Map(result.arcs.map((a) => [a.id, a])), [result.arcs]);
 
-  const dimArc = (a: { type: string; source?: string; target?: string }) => {
-    if (activeType && a.type !== activeType) return true;
-    if (hoverNode && a.source !== hoverNode && a.target !== hoverNode) return true;
-    return false;
-  };
-  const dimNode = (n: PlacedNode) => {
-    if (activeType && !n.types.includes(activeType)) return true;
-    if (hoverNode && !neighbours.has(n.id)) return true;
-    return false;
-  };
+  const dimArc = (a: RoutedArc) => focus !== null && !focus.arcs.has(a.id);
+  const dimNode = (n: PlacedNode) => focus !== null && !focus.stations.has(n.id);
   /** Trunks and junctions of merge points follow the arcs they join. */
   const dimJoined = (arcIds: string[]) => arcIds.every((id) => {
     const a = arcById.get(id);
@@ -368,7 +393,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
             const hitX = anchor === 'start' ? tx - 8 : anchor === 'end' ? tx - hitW + 8 : tx - hitW / 2;
             const active = laneHover === l.type;
             return (
-              <g key={`lane-${l.type}`} opacity={activeType && activeType !== l.type ? 0.35 : 1}>
+              <g key={`lane-${l.type}`} opacity={activeType && activeType !== l.type ? 0.35 : 1} style={FOCUS_FADE}>
                 <rect x={l.x} y={l.y} width={l.width} height={l.height} rx={12} fill={color(l.type)} fillOpacity={active ? 0.1 : 0.06} stroke={color(l.type)} strokeOpacity={active ? 0.45 : 0.18} strokeDasharray="4 4" />
                 <g
                   data-testid={`lane-title-${l.type}`}
@@ -408,7 +433,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         {o.arcHalo &&
           result.arcs.map((a) =>
             (a.mergedGroup && a.mergedGroup.index > 0) || a.twoWay?.drawn === false ? null : (
-              <path key={`halo-${a.id}`} d={pathD(a.points)} fill="none" stroke="#ffffff" strokeWidth={a.width + 3.5} strokeLinecap="round" strokeLinejoin="round" opacity={dimArc(a) ? 0.3 : 1} />
+              <path key={`halo-${a.id}`} d={pathD(a.points)} fill="none" stroke="#ffffff" strokeWidth={a.width + 3.5} strokeLinecap="round" strokeLinejoin="round" opacity={dimArc(a) ? 0.3 : 1} style={FOCUS_FADE} />
             ),
           )}
 
@@ -421,8 +446,8 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
             options={o}
             dim={dimArc(a)}
             strength={durationStrength?.(a)}
-            onEnter={(e) => setHover({ kind: 'arc', arc: a, ...relPos(e) })}
-            onLeave={() => setHover(null)}
+            onEnter={(e) => onHover({ kind: 'arc', arc: a, ...relPos(e) })}
+            onLeave={() => onHover(null)}
           />
         ))}
 
@@ -430,27 +455,27 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
           const head = t.arrow ? arrowHead(t.points, t.width, o) : null;
           const pts = head ? trimEnd(t.points, head.trim) : t.points;
           return (
-            <g key={`trunk-${i}`} opacity={dimJoined(t.arcs) ? 0.08 : o.arcOpacity}>
+            <g key={`trunk-${i}`} opacity={dimJoined(t.arcs) ? 0.08 : o.arcOpacity} style={FOCUS_FADE}>
               <path d={pathD(pts)} fill="none" stroke={color(t.type)} strokeWidth={t.width} strokeLinecap="butt" />
               {head && <HeadShape head={head} color={color(t.type)} width={t.width} />}
             </g>
           );
         })}
         {result.junctions.map((j, i) => (
-          <circle key={`j-${i}`} cx={j.x} cy={j.y} r={3.2} fill="#ffffff" stroke={color(j.type)} strokeWidth={2} opacity={dimJoined(j.arcs) ? 0.15 : 1} />
+          <circle key={`j-${i}`} cx={j.x} cy={j.y} r={3.2} fill="#ffffff" stroke={color(j.type)} strokeWidth={2} opacity={dimJoined(j.arcs) ? 0.15 : 1} style={FOCUS_FADE} />
         ))}
 
         {result.selfLoops.map((s, i) => {
           const c = color(s.type);
-          const dim = (activeType !== null && activeType !== s.type) || (hoverNode !== null && hoverNode !== s.node);
+          const dim = !keepsLoop(s);
           // The same hover box as the other arcs.
           const hoverProps = {
-            onMouseEnter: (e: React.MouseEvent) => setHover({ kind: 'selfLoop', loop: s, ...relPos(e) }),
-            onMouseLeave: () => setHover(null),
+            onMouseEnter: (e: React.MouseEvent) => onHover({ kind: 'selfLoop', loop: s, ...relPos(e) }),
+            onMouseLeave: () => onHover(null),
           };
           if (s.style === 'badge') {
             return (
-              <g key={`self-${i}`} opacity={dim ? 0.2 : 1} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
+              <g key={`self-${i}`} opacity={dim ? 0.2 : 1} style={FOCUS_FADE} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
                 <circle cx={s.center.x} cy={s.center.y} r={s.radius} fill="#ffffff" stroke={c} strokeWidth={1.6} />
                 <text x={s.center.x} y={s.center.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={10} fontWeight={700} fill={c} pointerEvents="none">
                   ↻
@@ -461,7 +486,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
           const head = arrowHead(s.points, s.width, o);
           const pts = head ? trimEnd(s.points, head.trim) : s.points;
           return (
-            <g key={`self-${i}`} opacity={dim ? 0.15 : durationStrength?.(s) ?? o.arcOpacity} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
+            <g key={`self-${i}`} opacity={dim ? 0.15 : durationStrength?.(s) ?? o.arcOpacity} style={FOCUS_FADE} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
               {o.arcHalo && <path d={pathD(s.points)} fill="none" stroke="#fff" strokeWidth={s.width + 3} />}
               <path d={pathD(pts)} fill="none" stroke={c} strokeWidth={s.width} strokeLinecap="round" />
               {head && <HeadShape head={head} color={c} width={s.width} />}
@@ -481,8 +506,10 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
             color={color}
             gradientId={`${gid}-g-${cssId(n.id)}`}
             dim={dimNode(n)}
-            onEnter={(e) => setHover({ kind: 'node', node: n, ...relPos(e) })}
-            onLeave={() => setHover(null)}
+            // While the animation runs, start and end places lie dimmed like the arcs (their flashes: lanesFlashes).
+            quiet={dimArcs && n.kind !== 'activity'}
+            onEnter={(e) => onHover({ kind: 'node', node: n, ...relPos(e) })}
+            onLeave={() => onHover(null)}
           />
         ))}
         </g>
@@ -503,6 +530,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
                 strokeWidth={3}
                 paintOrder="stroke"
                 opacity={dimArc(a) ? 0.2 : 1}
+                style={FOCUS_FADE}
                 pointerEvents="none"
               >
                 {a.mergedGroup ? a.mergedGroup.types.length + '×' : a.weight}
@@ -512,7 +540,8 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
           </g>
         )}
 
-        {tokenLayerRef && <g ref={tokenLayerRef} pointerEvents="none" data-testid="ocdfg-token-layer" />}
+        {tokenLayerRef && <g ref={tokenLayerRef} pointerEvents="none" data-export="live" data-testid="ocdfg-token-layer" />}
+        {pulseLayerRef && <g ref={pulseLayerRef} pointerEvents="none" data-export="live" data-testid="ocdfg-pulse-layer" />}
       </svg>
 
       {interactive && hover && <HoverTooltip x={hover.x} y={hover.y} title={tooltipTitle(result, hover)} rows={tooltipRows(result, hover)} />}
@@ -756,7 +785,7 @@ function ArcShape({
   }
 
   return (
-    <g opacity={opacity} onMouseEnter={onEnter} onMouseLeave={onLeave} data-arc-id={arc.id}>
+    <g opacity={opacity} style={FOCUS_FADE} onMouseEnter={onEnter} onMouseLeave={onLeave} data-arc-id={arc.id}>
       {/* Wide transparent hit area for hovering thin arcs. */}
       <path d={pathD(arc.points)} fill="none" stroke="transparent" strokeWidth={Math.max(8, arc.width + 6)} />
       {body}
@@ -796,6 +825,7 @@ function NodeShape({
   color,
   gradientId,
   dim,
+  quiet = false,
   onEnter,
   onLeave,
 }: {
@@ -804,12 +834,14 @@ function NodeShape({
   color: (t: string) => string;
   gradientId: string;
   dim: boolean;
+  /** Drawn faint (a start or end while the animation runs). */
+  quiet?: boolean;
   onEnter: (e: React.MouseEvent) => void;
   onLeave: () => void;
 }) {
   const x = n.x - n.width / 2;
   const y = n.y - n.height / 2;
-  const common = { opacity: dim ? 0.3 : 1, onMouseEnter: onEnter, onMouseLeave: onLeave, 'data-node-id': n.id };
+  const common = { opacity: (dim ? 0.3 : 1) * (quiet ? DIMMED_ARC_OPACITY : 1), style: FOCUS_FADE, onMouseEnter: onEnter, onMouseLeave: onLeave, 'data-node-id': n.id };
   const horizontal = o.direction === 'LR' || o.direction === 'RL';
 
   if (n.kind !== 'activity') {

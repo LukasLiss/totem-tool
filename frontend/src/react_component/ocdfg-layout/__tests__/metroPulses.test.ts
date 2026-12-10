@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { metroPulseData, openAt, pulseAt } from '../metro/metroPulses';
+import { metroPulseData } from '../metro/metroPulses';
+import { openAt, pulseAt } from '../terminalFlashes';
 import type { MetroArc, MetroDfgLayout, MetroStation } from '../metro/metroDfgLayout';
 import { decodeFlows, type FlowsPayload } from '../tokenAnimation';
 

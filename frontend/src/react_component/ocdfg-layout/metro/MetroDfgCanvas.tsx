@@ -12,7 +12,7 @@ import { HoverTooltip, type TooltipRow } from '../../MetricTooltip';
 import { bestFit, type FitRect } from '../fitMargins';
 import type { LabCanvasHandle } from '../LabCanvas';
 import type { MetroArc, MetroDfgLayout } from './metroDfgLayout';
-import { metroFocus, sameTarget, stationNeighbours, type MetroFocus, type MetroFocusTarget, type Neighbour } from './hoverFocus';
+import { graphFocus, stationNeighbours, useFocusTarget, type FocusTarget, type GraphFocus, type Neighbour } from '../hoverFocus';
 import { MetroDfgDefs, MetroDfgSvg, type MetroHover } from './MetroDfgSvg';
 import { METRO_FONT } from './useMetroDfgLayout';
 
@@ -223,30 +223,19 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
   };
 
   const [hover, setHover] = useState<MetroHover | null>(null);
-  // What the focus follows: set at once, let go only after a moment, so the
-  // pointer crossing the gap between two things doesn't flash the whole map.
-  const [target, setTarget] = useState<MetroFocusTarget | null>(null);
-  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (leaveTimer.current) clearTimeout(leaveTimer.current);
+  // What the focus follows (shared with the lanes, hoverFocus).
+  const [target, pointAt] = useFocusTarget();
+  const onHover = useCallback(
+    (h: MetroHover | null) => {
+      setHover(h);
+      pointAt(h ? focusTargetOf(h) : null);
     },
-    [],
+    [pointAt],
   );
-  const onHover = useCallback((h: MetroHover | null) => {
-    setHover(h);
-    if (leaveTimer.current) {
-      clearTimeout(leaveTimer.current);
-      leaveTimer.current = null;
-    }
-    const next = h ? focusTargetOf(h) : null;
-    if (next) setTarget((prev) => (sameTarget(prev, next) ? prev : next));
-    else leaveTimer.current = setTimeout(() => setTarget(null), LEAVE_GRACE_MS);
-  }, []);
   // Not while dragging the map; the legend's type when nothing is pointed at.
-  const focus = useMemo<MetroFocus | null>(() => {
-    if (hoverFocus && target && !grabbing) return metroFocus(layout, target);
-    return highlightType ? metroFocus(layout, { kind: 'type', type: highlightType }) : null;
+  const focus = useMemo<GraphFocus | null>(() => {
+    if (hoverFocus && target && !grabbing) return graphFocus(layout, target);
+    return highlightType ? graphFocus(layout, { kind: 'type', type: highlightType }) : null;
   }, [hoverFocus, target, grabbing, layout, highlightType]);
   useEffect(() => onFocusChange?.(focus?.arcs ?? null), [focus, onFocusChange]);
   const labelOf = useMemo(() => {
@@ -320,13 +309,11 @@ const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanva
 
 export default MetroDfgCanvas;
 
-/** How long the focus stays after the pointer left (ms). */
-const LEAVE_GRACE_MS = 120;
 /** Neighbours named in the tooltip's before/after rows; the rest are counted. */
 const NEIGHBOURS_SHOWN = 3;
 
 /** What pointing at `h` focuses: a terminal stands for its object type's route. */
-function focusTargetOf(h: MetroHover): MetroFocusTarget {
+function focusTargetOf(h: MetroHover): FocusTarget {
   if (h.kind === 'arc') return { kind: 'arc', id: h.arc.id };
   const s = h.station;
   if (s.kind !== 'activity') return { kind: 'type', type: s.types[0] };

@@ -7,7 +7,7 @@ import { memo, useMemo, type Ref } from 'react';
 import { DIMMED_ARC_OPACITY } from '../tokenAnimation';
 import { bundleChevrons } from './chevrons';
 import { curveHead } from './curveHead';
-import type { MetroFocus } from './hoverFocus';
+import { FOCUS_FADE, type GraphFocus } from '../hoverFocus';
 import { arcShapes, nearestArc } from './nearestArc';
 import { METRO, metroArcD, type MetroArc, type MetroDfgLayout, type MetroStation } from './metroDfgLayout';
 
@@ -20,7 +20,7 @@ interface Props {
   layout: MetroDfgLayout;
   colors: Record<string, string>;
   /** What stays in view (hoverFocus); the rest fades. */
-  focus?: MetroFocus | null;
+  focus?: GraphFocus | null;
   showFrequencies?: boolean;
   onHover?: (hover: MetroHover | null) => void;
   /** The token animation's layer (AnimationPanel draws into it): above the lines, below the stations, so tokens run into them. */
@@ -40,8 +40,8 @@ const FALLBACK = '#64748b';
 const FADED = 0.12;
 /** How far past a line's edge the pointer still counts as on it (map units, as the hover band). */
 const ARC_REACH = 6;
-/** Fading in and out with the focus, softly. */
-const SOFT = { transition: 'opacity 160ms ease-out' } as const;
+/** Fading in and out with the focus, softly (shared with the lanes). */
+const SOFT = FOCUS_FADE;
 /** Interleaving arcs sit faint in the background. */
 const INTERLEAVE_OPACITY = 0.4;
 

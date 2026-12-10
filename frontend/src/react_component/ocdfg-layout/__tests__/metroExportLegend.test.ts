@@ -52,3 +52,13 @@ describe('metroExportLegend', () => {
     expect(running.items.at(-1)).toEqual({ label: 'Flash length:', value: '0.2 s' });
   });
 });
+
+describe('metroExportLegend for the lanes', () => {
+  it('lists the settings changed from the defaults (a preset), else says so', () => {
+    const lanes = { ...base, style: 'lanes' as const, options: { ...DEFAULT_OPTIONS, crossPlacement: 'columns' as const, arrowStyle: 'plug' as const } };
+    const [, settings] = metroExportLegend(lanes).sections;
+    expect(settings.items.map((i) => i.value)).toEqual(['Columns (straight main flows)', 'Small, one size']);
+    const [, plain] = metroExportLegend({ ...lanes, options: DEFAULT_OPTIONS, flashSeconds: 0.2 }).sections;
+    expect(plain.items.map((i) => i.label)).toEqual(['Layout:', 'Flash length:']);
+  });
+});

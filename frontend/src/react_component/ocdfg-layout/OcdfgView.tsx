@@ -54,6 +54,7 @@ import { useLayoutOptions, type SaveLayout } from './useLayoutOptions';
 import AnimationPanel, { type AnimationControl } from './AnimationPanel';
 import { arcPaths, metroArcPaths } from './tokenAnimation';
 import { metroAnimationEffects } from './metro/metroPulses';
+import { lanesAnimationEffects } from './lanesFlashes';
 import { useOcdfgFlows } from './useOcdfgFlows';
 import MetroDfgCanvas from './metro/MetroDfgCanvas';
 import { useMetroDfgLayout } from './metro/useMetroDfgLayout';
@@ -292,13 +293,20 @@ export default function OcdfgView({
     [tokensShown, metroLayout, result],
   );
   const dimForTokens = tokensShown && flows.status === 'ready' && flows.tokens.count > 0;
-  // The metro map's hover highlight: the tokens and flashes fade with the lines.
+  // The hover highlight (shared by both canvases, hoverFocus): the tokens and flashes fade with the lines.
   const [focusArcs, setFocusArcs] = useState<ReadonlySet<string> | null>(null);
-  // On the metro map: the start and end places flash, the self loops count (metroPulses).
+  // The start and end places flash (terminalFlashes); on the metro map the self loops count too (metroPulses).
   const pulseLayer = useRef<SVGGElement | null>(null);
   const tokenEffects = useMemo(
-    () => (tokensShown && metroLayout ? metroAnimationEffects(metroLayout, colors, pulseLayer) : null),
-    [tokensShown, metroLayout, colors],
+    () =>
+      !tokensShown
+        ? null
+        : metroLayout
+          ? metroAnimationEffects(metroLayout, colors, pulseLayer)
+          : result
+            ? lanesAnimationEffects(result, pulseLayer)
+            : null,
+    [tokensShown, metroLayout, result, colors],
   );
   const [hoverType, setHoverType] = useState<string | null>(null);
 
@@ -341,12 +349,14 @@ export default function OcdfgView({
       : { text: `${value}/${max}`, active: value < max };
   };
   /** The export's legend: the map's types (and filters) and settings. */
-  const legendForExport = () =>
-    metroLayout
+  const legendForExport = () => {
+    const arcs = metroLayout ? metroLayout.arcs : result?.arcs;
+    return arcs
       ? metroExportLegend({
           types,
           colors,
-          drawn: new Set(metroLayout.arcs.map((a) => a.type)),
+          drawn: new Set(arcs.map((a) => a.type)),
+          style: metroLayout ? 'metro' : 'lanes',
           sliderMode,
           slider: (t) => (sliderMax[t] === undefined ? null : { value: sliderOf(t), max: sliderMax[t] }),
           options: deferredOptions,
@@ -354,9 +364,10 @@ export default function OcdfgView({
           flashSeconds: canRecord ? (animationControl.current?.flashSeconds() ?? null) : null,
         })
       : null;
+  };
   /** Stamp exports with the animation's moment (bottom right; in the legend strip when there is one). */
   const [includeTimestamp, setIncludeTimestamp] = useState(false);
-  /** Download the metro map as on screen; with the legend below it. */
+  /** Download the map (metro or lanes) as on screen; with the legend below it. */
   const downloadView = (withLegend: boolean) => {
     const svg = canvasRef.current?.svg();
     if (!svg) return;
@@ -376,7 +387,7 @@ export default function OcdfgView({
   const [videoFps, setVideoFps] = useState(30);
   /** The video's length at the playback's speed, read when the download menu opens. */
   const [videoSeconds, setVideoSeconds] = useState<number | null>(null);
-  const canRecord = metro && dimForTokens;
+  const canRecord = dimForTokens;
   /** How long the animation plays at the playback's speed: the video's length. */
   const videoLengthOf = (control: AnimationControl) =>
     (control.timeline.end - control.timeline.start) / Math.max(control.speed(), 1e-9);
@@ -605,7 +616,10 @@ export default function OcdfgView({
           panZoom={!detail && lock.open}
           lockGestures={detail ? undefined : lock.gestures}
           tokenLayerRef={tokensShown ? tokenLayer : undefined}
+          pulseLayerRef={tokensShown ? pulseLayer : undefined}
           dimArcs={dimForTokens}
+          onFocusChange={tokensShown ? setFocusArcs : undefined}
+          hoverFocus={!recording}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
           maxFitScale={detail ? 1 : 1.4}
@@ -613,7 +627,7 @@ export default function OcdfgView({
           onFittedChange={setFitted}
           fadeHidden={fadeHidden}
           onSized={revealGraph}
-          highlightType={hoverType}
+          highlightType={recording ? null : hoverType}
         />
       )}
 
@@ -798,7 +812,7 @@ export default function OcdfgView({
                 <SlidersHorizontal className="h-4 w-4" />
               </Button>
             )}
-            {metro && (
+            {graphShown && (
               // What the canvas shows, as a PNG or (the animation) a video; with the legend in a strip below.
               <DropdownMenu
                 onOpenChange={(open) => {
@@ -887,7 +901,7 @@ export default function OcdfgView({
           layer={tokenLayer}
           paths={tokenPaths}
           effects={tokenEffects}
-          focusArcs={metroLayout && !recording ? focusArcs : null}
+          focusArcs={recording ? null : focusArcs}
           controlRef={animationControl}
           recording={recording}
           colors={colors}

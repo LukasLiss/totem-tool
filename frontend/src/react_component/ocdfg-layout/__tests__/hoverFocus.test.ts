@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { metroFocus, sameTarget, stationNeighbours } from '../metro/hoverFocus';
+import { graphFocus, sameTarget, stationNeighbours } from '../hoverFocus';
 import type { MetroArc, MetroStation } from '../metro/metroDfgLayout';
 
 const station = (id: string, types: string[], kind: MetroStation['kind'] = 'activity') =>
@@ -28,9 +28,9 @@ const layout = {
 };
 const sorted = (s: Set<string>) => [...s].sort();
 
-describe('metroFocus', () => {
+describe('graphFocus', () => {
   it('an activity: its lines and the stations at their other ends, with the connecting types only', () => {
-    const f = metroFocus(layout, { kind: 'station', id: 'a' });
+    const f = graphFocus(layout, { kind: 'station', id: 'a' });
     expect(sorted(f.arcs)).toEqual(['item:a>b', 'item:a>c', 'order:a>b', 'order:o-start>a']);
     expect(sorted(f.primary)).toEqual(['a']);
     expect(sorted(f.stations.get('a')!)).toEqual(['item', 'order']);
@@ -41,27 +41,27 @@ describe('metroFocus', () => {
   });
 
   it('one dot: the same for that object type only', () => {
-    const f = metroFocus(layout, { kind: 'station', id: 'a', type: 'order' });
+    const f = graphFocus(layout, { kind: 'station', id: 'a', type: 'order' });
     expect(sorted(f.arcs)).toEqual(['order:a>b', 'order:o-start>a']);
     expect(sorted(f.stations.get('a')!)).toEqual(['order']);
     expect(f.stations.has('c')).toBe(false);
   });
 
   it('a line: the line and both its stations', () => {
-    const f = metroFocus(layout, { kind: 'arc', id: 'item:a>c' });
+    const f = graphFocus(layout, { kind: 'arc', id: 'item:a>c' });
     expect(sorted(f.arcs)).toEqual(['item:a>c']);
     expect(sorted(f.primary)).toEqual(['a', 'c']);
     expect(sorted(f.stations.get('a')!)).toEqual(['item']);
   });
 
   it('a line between parallel branches: also the line back, which it overlaps', () => {
-    const f = metroFocus(layout, { kind: 'arc', id: 'item:b>c' });
+    const f = graphFocus(layout, { kind: 'arc', id: 'item:b>c' });
     expect(sorted(f.arcs)).toEqual(['item:b>c', 'item:c>b']);
     expect(sorted(f.primary)).toEqual(['b', 'c']);
   });
 
   it('an object type: its whole route', () => {
-    const f = metroFocus(layout, { kind: 'type', type: 'order' });
+    const f = graphFocus(layout, { kind: 'type', type: 'order' });
     expect(sorted(f.arcs)).toEqual(['order:a>b', 'order:b>o-end', 'order:o-start>a']);
     expect(sorted(new Set(f.stations.keys()))).toEqual(['a', 'b', 'o-end', 'o-start']);
     expect(f.primary.size).toBe(0);
@@ -71,6 +71,15 @@ describe('metroFocus', () => {
     expect(sameTarget({ kind: 'station', id: 'a' }, { kind: 'station', id: 'a' })).toBe(true);
     expect(sameTarget({ kind: 'station', id: 'a' }, { kind: 'station', id: 'a', type: 'item' })).toBe(false);
     expect(sameTarget(null, null)).toBe(true);
+  });
+});
+
+describe('graphFocus on a self loop', () => {
+  it('keeps just the loop’s station with its type, and no line', () => {
+    const f = graphFocus(layout, { kind: 'loop', id: 'a', type: 'item' });
+    expect(f.arcs.size).toBe(0);
+    expect([...f.stations]).toEqual([['a', new Set(['item'])]]);
+    expect([...f.primary]).toEqual(['a']);
   });
 });
 

@@ -409,6 +409,20 @@ describe('column placement', () => {
     }
   });
 
+  it('leads no dashed parallel arc through another node', () => {
+    for (const example of EXAMPLES) {
+      const result = computeLayout(example.build(), clean);
+      for (const arc of result.arcs) {
+        if (arc.cls !== 'interleave') continue;
+        for (const n of result.nodes) {
+          if (n.id === arc.source || n.id === arc.target) continue;
+          const inside = arc.points.some((p) => Math.abs(p.x - n.x) < n.width / 2 && Math.abs(p.y - n.y) < n.height / 2);
+          expect(inside, `${example.id}: ${arc.id} through ${n.id}`).toBe(false);
+        }
+      }
+    }
+  });
+
   it('splits the stripe into equal stretches, in lane order', () => {
     for (const example of EXAMPLES) {
       const result = computeLayout(example.build(), clean);

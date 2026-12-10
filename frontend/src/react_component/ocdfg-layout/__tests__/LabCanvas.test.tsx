@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import LabCanvas from '../LabCanvas';
 import { fromTraces } from '../graph';
 import { computeLayout } from '../layout';
@@ -15,9 +15,9 @@ const graph = fromTraces({
 });
 const colors = { order: '#2563EB', item: '#10B981' };
 
-function setup(options = DEFAULT_OPTIONS) {
+function setup(options = DEFAULT_OPTIONS, onFocusChange?: (arcs: ReadonlySet<string> | null) => void) {
   const result = computeLayout(graph, options);
-  const view = render(<LabCanvas result={result} options={options} colors={colors} />);
+  const view = render(<LabCanvas result={result} options={options} colors={colors} onFocusChange={onFocusChange} />);
   const node = (id: string) => view.container.querySelector(`[data-node-id="${CSS.escape(id)}"]`)!;
   const arc = (id: string) => view.container.querySelector(`[data-arc-id="${CSS.escape(id)}"]`)!;
   const opacity = (el: Element) => Number(el.getAttribute('opacity'));
@@ -44,7 +44,7 @@ describe('LabCanvas hover highlighting', () => {
     expect(opacity(node('pay'))).toBe(1);
   });
 
-  it('fades activities that are not connected to the hovered activity', () => {
+  it('fades activities that are not connected to the hovered activity', async () => {
     const { node, arc, opacity } = setup();
     fireEvent.mouseEnter(node('pay'));
     // pay is connected to place (before) and ship (after), not to pick.
@@ -56,8 +56,51 @@ describe('LabCanvas hover highlighting', () => {
     expect(opacity(arc('place→pay@order'))).toBeGreaterThan(0.5);
     expect(opacity(arc('pick→ship@item'))).toBeLessThan(0.2);
 
+    // Let go after a moment (shared with the metro map), so crossing a gap doesn't flash the map.
     fireEvent.mouseLeave(node('pay'));
+    expect(opacity(node('pick'))).toBeLessThan(1);
+    await waitFor(() => expect(opacity(node('pick'))).toBe(1));
+  });
+
+  it("keeps an arc and its two ends while it is hovered, and a type's route on its start", () => {
+    const { node, arc, opacity } = setup();
+    fireEvent.mouseEnter(arc('pick→ship@item'));
     expect(opacity(node('pick'))).toBe(1);
+    expect(opacity(node('ship'))).toBe(1);
+    expect(opacity(node('pay'))).toBeLessThan(1);
+    expect(opacity(arc('place→pick@item'))).toBeLessThan(0.2);
+    fireEvent.mouseLeave(arc('pick→ship@item'));
+
+    fireEvent.mouseEnter(node('__start__:order'));
+    expect(opacity(arc('pay→ship@order'))).toBeGreaterThan(0.5);
+    expect(opacity(arc('pick→ship@item'))).toBeLessThan(0.2);
+    expect(opacity(node('pick'))).toBeLessThan(1);
+  });
+
+  it('keeps just the loop and its activity while a self loop is hovered', () => {
+    const looping = fromTraces({ order: [[['place', 'pay', 'pay', 'ship'], 4]] });
+    const result = computeLayout(looping, DEFAULT_OPTIONS);
+    const onFocusChange = vi.fn();
+    const view = render(<LabCanvas result={result} options={DEFAULT_OPTIONS} colors={colors} onFocusChange={onFocusChange} />);
+    const loop = view.container.querySelector('[data-self-loop="pay@order"]')!;
+    fireEvent.mouseEnter(loop);
+    const arc = view.container.querySelector('[data-arc-id="place→pay@order"]')!;
+    expect(Number(arc.getAttribute('opacity'))).toBeLessThan(0.2);
+    expect(Number(loop.getAttribute('opacity'))).toBeGreaterThan(0.5);
+    expect(Number(view.container.querySelector('[data-node-id="pay"]')!.getAttribute('opacity'))).toBe(1);
+    expect(Number(view.container.querySelector('[data-node-id="place"]')!.getAttribute('opacity'))).toBeLessThan(1);
+    expect([...(onFocusChange.mock.lastCall![0] as Set<string>)]).toEqual(['pay→pay@order']);
+  });
+
+  it('reports the arcs kept in view, for the tokens', async () => {
+    const onFocusChange = vi.fn();
+    const { node } = setup(DEFAULT_OPTIONS, onFocusChange);
+    expect(onFocusChange).toHaveBeenLastCalledWith(null);
+    fireEvent.mouseEnter(node('pay'));
+    const kept = onFocusChange.mock.lastCall![0] as Set<string>;
+    expect([...kept].sort()).toEqual(['pay→ship@order', 'place→pay@order']);
+    fireEvent.mouseLeave(node('pay'));
+    await waitFor(() => expect(onFocusChange).toHaveBeenLastCalledWith(null));
   });
 
   it('dims merge-point trunks of arcs that are not highlighted', () => {
