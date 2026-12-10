@@ -78,10 +78,10 @@ export type LaneOrder =
   | 'firstAppearance'
   | 'processAreas'
   | 'manual';
-export type CrossPlacement = 'lanes' | 'lanesBarycenter' | 'sugiyama';
+export type CrossPlacement = 'lanes' | 'columns' | 'lanesBarycenter' | 'sugiyama';
 export type SharedPlacement = 'centroid' | 'dominant' | 'median';
 export type BranchPlacement = 'mainStraight' | 'centered' | 'none';
-export type LoopSide = 'right' | 'left' | 'outer' | 'inner';
+export type LoopSide = 'right' | 'left' | 'outer' | 'inner' | 'quiet';
 export type EdgeStyle = 'straight' | 'polyline' | 'orthogonal' | 'octilinear' | 'spline' | 'bezier';
 export type BackArcStyle = 'sideChannel' | 'curve' | 'reversed';
 export type PortMode = 'center' | 'flowOnly' | 'flowAndSides' | 'nearest';
@@ -91,7 +91,7 @@ export type SelfLoopStyle = 'cornerRing' | 'sideLoop' | 'badge' | 'hidden';
 export type WidthScale = 'constant' | 'linear' | 'sqrt' | 'log' | 'rank';
 export type MetroWidthScope = 'type' | 'map';
 export type WidthNormalization = 'global' | 'perType';
-export type ArrowStyle = 'triangle' | 'open' | 'stealth' | 'circle' | 'chevrons' | 'tapered' | 'none';
+export type ArrowStyle = 'triangle' | 'open' | 'stealth' | 'circle' | 'chevrons' | 'tapered' | 'plug' | 'none';
 export type NodeStyle = 'box' | 'gradient' | 'pill' | 'station' | 'minimal';
 export type TerminalStyle = 'circle' | 'pill' | 'dot' | 'bar';
 export type ParallelArcs = 'normal' | 'dimmed' | 'hidden';
@@ -184,6 +184,12 @@ export interface PlacedNode {
   height: number;
   /** Object type of a start/end node. */
   objectType?: string;
+  /**
+   * Columns: the stretch of the node's type stripe (on the side where the
+   * flow enters) that belongs to each type, as offsets from the centre along
+   * that side. Each type's arcs enter inside its stretch.
+   */
+  typeBands?: Array<{ type: string; from: number; to: number }>;
 }
 
 export type ArcClass = 'forward' | 'back' | 'flat' | 'interleave' | 'self';
@@ -205,6 +211,12 @@ export interface RoutedArc {
   bundleSize: number;
   avgLeadTime?: number | null;
   labelPos?: Pt;
+  /**
+   * Columns: interleaving arcs a→b and b→a of one type share one line with a
+   * head at each end. The drawn one carries it; the other (drawn: false) has
+   * the same line reversed, for its tokens, and is not drawn itself.
+   */
+  twoWay?: { partner: string; drawn: boolean };
 }
 
 export interface Trunk {

@@ -6,6 +6,7 @@ import LabCanvas from '../LabCanvas';
 import { fromTraces } from '../graph';
 import { computeLayout } from '../layout';
 import { DEFAULT_OPTIONS } from '../options';
+import type { LayoutOptions } from '../types';
 
 // order: place → pay → ship; item: place → pick → ship; "pick" belongs to item only.
 const graph = fromTraces({
@@ -132,5 +133,57 @@ describe('LabCanvas self loops', () => {
   it('shades a self loop by its time like the other arcs', () => {
     const { loop } = draw({ ...DEFAULT_OPTIONS, selfLoopStyle: 'cornerRing', arcDurationShade: true });
     expect(Number(loop().getAttribute('opacity'))).toBeCloseTo(0.475);
+  });
+});
+
+describe('LabCanvas heads "small, one size"', () => {
+  // order: place → pay → check, back to pay once, then ship; pay repeats itself once.
+  const graph2 = fromTraces({
+    order: [
+      [['place', 'pay', 'check', 'ship'], 6],
+      [['place', 'pay', 'pay', 'check', 'pay', 'check', 'ship'], 2],
+    ],
+  });
+  const paths = (el: Element | null) => el!.querySelectorAll('path').length;
+  const draw = (arrowStyle: LayoutOptions['arrowStyle'], graph = graph2) => {
+    const options = { ...DEFAULT_OPTIONS, crossPlacement: 'columns' as const, arrowStyle };
+    const result = computeLayout(graph, options);
+    const view = render(<LabCanvas result={result} options={options} colors={colors} />);
+    const arc = (id: string) => view.container.querySelector(`[data-arc-id="${CSS.escape(id)}"]`);
+    const loop = () => view.container.querySelector('[data-self-loop="pay@order"]');
+    return { arc, loop, result };
+  };
+
+  it('draws a head on every arc and self loop, like the triangles', () => {
+    const triangle = draw('triangle');
+    const counts = {
+      forward: paths(triangle.arc('place→pay@order')),
+      back: paths(triangle.arc('check→pay@order')),
+      self: paths(triangle.loop()),
+    };
+    cleanup();
+    const plug = draw('plug');
+    expect(paths(plug.arc('place→pay@order'))).toBe(counts.forward);
+    expect(paths(plug.arc('check→pay@order'))).toBe(counts.back);
+    expect(paths(plug.loop())).toBe(counts.self);
+  });
+
+  it('draws parallel arcs in both directions as one line with a head at each end', () => {
+    const graph = fromTraces({
+      order: [
+        [['place', 'pick', 'pack', 'ship'], 5],
+        [['place', 'pack', 'pick', 'ship'], 3],
+      ],
+    });
+    const { arc, result } = draw('plug', graph);
+    const pair = result.arcs.filter((a) => a.twoWay);
+    expect(pair.length).toBe(2);
+    const drawn = pair.find((a) => a.twoWay!.drawn)!;
+    const hidden = pair.find((a) => !a.twoWay!.drawn)!;
+    expect(drawn.twoWay!.partner).toBe(hidden.id);
+    expect(hidden.points).toEqual([...drawn.points].reverse());
+    expect(arc(hidden.id)).toBeNull();
+    // Hit area, line and two heads.
+    expect(paths(arc(drawn.id))).toBe(4);
   });
 });

@@ -407,12 +407,13 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         {/* Halos first, so crossings read as over/under. */}
         {o.arcHalo &&
           result.arcs.map((a) =>
-            a.mergedGroup && a.mergedGroup.index > 0 ? null : (
+            (a.mergedGroup && a.mergedGroup.index > 0) || a.twoWay?.drawn === false ? null : (
               <path key={`halo-${a.id}`} d={pathD(a.points)} fill="none" stroke="#ffffff" strokeWidth={a.width + 3.5} strokeLinecap="round" strokeLinejoin="round" opacity={dimArc(a) ? 0.3 : 1} />
             ),
           )}
 
-        {result.arcs.map((a) => (
+        {/* A two-way line is drawn once, by its heavier arc. */}
+        {result.arcs.filter((a) => a.twoWay?.drawn !== false).map((a) => (
           <ArcShape
             key={a.id}
             arc={a}
@@ -514,7 +515,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         {tokenLayerRef && <g ref={tokenLayerRef} pointerEvents="none" data-testid="ocdfg-token-layer" />}
       </svg>
 
-      {interactive && hover && <HoverTooltip x={hover.x} y={hover.y} title={tooltipTitle(result, hover)} rows={tooltipRows(hover)} />}
+      {interactive && hover && <HoverTooltip x={hover.x} y={hover.y} title={tooltipTitle(result, hover)} rows={tooltipRows(result, hover)} />}
     </div>
   );
 });
@@ -527,7 +528,13 @@ function cssId(s: string) {
   return s.replace(/[^a-zA-Z0-9_-]/g, (c) => `_${c.charCodeAt(0)}`);
 }
 
+/** The other direction of a two-way line. */
+function partnerOf(result: LayoutResult, arc: RoutedArc): RoutedArc | undefined {
+  return arc.twoWay ? result.arcs.find((x) => x.id === arc.twoWay!.partner) : undefined;
+}
+
 function tooltipTitle(result: LayoutResult, hover: NonNullable<Hover>): string {
+  if (hover.kind === 'arc' && partnerOf(result, hover.arc)) return `${labelOf(result, hover.arc.source)} ⇄ ${labelOf(result, hover.arc.target)}`;
   if (hover.kind === 'arc') return `${labelOf(result, hover.arc.source)} → ${labelOf(result, hover.arc.target)}`;
   if (hover.kind === 'selfLoop') {
     const label = labelOf(result, hover.loop.node);
@@ -537,7 +544,19 @@ function tooltipTitle(result: LayoutResult, hover: NonNullable<Hover>): string {
   return n.kind === 'activity' ? n.label : `${n.objectType} ${n.kind}`;
 }
 
-function tooltipRows(hover: NonNullable<Hover>): TooltipRow[] {
+function tooltipRows(result: LayoutResult, hover: NonNullable<Hover>): TooltipRow[] {
+  const back = hover.kind === 'arc' ? partnerOf(result, hover.arc) : undefined;
+  if (hover.kind === 'arc' && back) {
+    // Both directions, as in the metro map.
+    const a = hover.arc;
+    const line = (x: RoutedArc) => `${x.weight.toLocaleString()}${x.avgLeadTime != null ? ` · ${formatDuration(x.avgLeadTime)}` : ''}`;
+    return [
+      { label: 'Object type', value: a.type },
+      { label: `${labelOf(result, a.source)} → ${labelOf(result, a.target)}`, value: line(a) },
+      { label: `${labelOf(result, back.source)} → ${labelOf(result, back.target)}`, value: line(back) },
+      { label: 'Between', value: 'parallel branches' },
+    ];
+  }
   if (hover.kind === 'arc') {
     const rows: TooltipRow[] = [
       { label: 'Object type', value: hover.arc.type },
@@ -598,6 +617,13 @@ function arrowHead(points: Pt[], width: number, o: LayoutOptions): Head | null {
   if (!e) return null;
   const { tip, d } = e;
   const n = { x: -d.y, y: d.x };
+  if (o.arrowStyle === 'plug') {
+    // One small size for every arc: just wider than the line.
+    const len = 7 * o.arrowSize;
+    const hw = Math.max(3.4 * o.arrowSize, width / 2 + 1.8);
+    const b = { x: tip.x - d.x * len, y: tip.y - d.y * len };
+    return { kind: 'fill', pts: [tip, { x: b.x + n.x * hw, y: b.y + n.y * hw }, { x: b.x - n.x * hw, y: b.y - n.y * hw }], trim: len * 0.8 };
+  }
   const s = (6 + width * 1.5) * o.arrowSize;
   const base = { x: tip.x - d.x * s, y: tip.y - d.y * s };
   const halfW = s * 0.55;
@@ -655,8 +681,12 @@ function ArcShape({
   const base = strength ?? o.arcOpacity;
   const opacity = dim ? 0.08 : interleave ? Math.min(0.45, base) : base;
   const head = arc.arrow && (!arc.mergedGroup || arc.mergedGroup.index === 0) ? arrowHead(arc.points, arc.width, o) : null;
-  const pts = head ? trimEnd(arc.points, head.trim) : arc.points;
-  const dash = interleave ? `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}` : undefined;
+  // A two-way line: a head at its start, too.
+  const tail = arc.twoWay && head ? arrowHead([...arc.points].reverse(), arc.width, o) : null;
+  const endTrimmed = head ? trimEnd(arc.points, head.trim) : arc.points;
+  const pts = tail ? [...trimEnd([...endTrimmed].reverse(), tail.trim)].reverse() : endTrimmed;
+  // Columns: one dash length for every arc, however thick.
+  const dash = !interleave ? undefined : o.crossPlacement === 'columns' ? '5 4' : `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}`;
   const headColor = arc.mergedGroup ? '#334155' : color;
 
   let body: React.ReactNode;
@@ -731,6 +761,7 @@ function ArcShape({
       <path d={pathD(arc.points)} fill="none" stroke="transparent" strokeWidth={Math.max(8, arc.width + 6)} />
       {body}
       {head && <HeadShape head={head} color={headColor} width={arc.width} />}
+      {tail && <HeadShape head={tail} color={headColor} width={arc.width} />}
       {chevrons}
     </g>
   );
@@ -789,7 +820,8 @@ function NodeShape({
     const lx = horizontal ? n.x : n.x + n.width / 2 + 6;
     const ly = horizontal ? (n.y - n.height / 2 - 8) : n.y;
     const anchor = horizontal ? 'middle' : 'start';
-    const text = o.terminalStyle !== 'pill' && (
+    // Columns with lane titles: the lane already names the type.
+    const text = o.terminalStyle !== 'pill' && !(o.crossPlacement === 'columns' && o.showLanes) && (
       <text x={lx} y={ly} textAnchor={anchor} dominantBaseline="middle" fontSize={11} fontWeight={600} fill={c}>
         {label}
       </text>
@@ -924,9 +956,19 @@ function NodeShape({
           </clipPath>
           <rect x={x} y={y} width={n.width} height={n.height} rx={7} fill="#ffffff" />
           <g clipPath={`url(#${clipId})`}>
-            {n.types.map((t, i) => (
-              <rect key={t} x={x + i * segW} y={y} width={segW + 0.5} height={stripe} fill={color(t)} />
-            ))}
+            {n.typeBands
+              ? n.typeBands.map((b) => {
+                  // On the side the flow enters, each type where its arcs come in.
+                  const len = b.to - b.from + 0.5;
+                  const r =
+                    o.direction === 'LR' || o.direction === 'RL'
+                      ? { x: o.direction === 'LR' ? x : x + n.width - stripe, y: n.y + b.from, width: stripe, height: len }
+                      : { x: n.x + b.from, y: o.direction === 'BT' ? y + n.height - stripe : y, width: len, height: stripe };
+                  return <rect key={b.type} {...r} fill={color(b.type)} />;
+                })
+              : n.types.map((t, i) => (
+                  <rect key={t} x={x + i * segW} y={y} width={segW + 0.5} height={stripe} fill={color(t)} />
+                ))}
           </g>
           <rect x={x} y={y} width={n.width} height={n.height} rx={7} fill="none" stroke="#cbd5e1" strokeWidth={1.2} />
           <text x={n.x} y={labelY + 2} textAnchor="middle" dominantBaseline="middle" fontSize={12} fontWeight={600} fill="#0f172a">

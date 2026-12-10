@@ -102,6 +102,11 @@ export const ASPECTS: Aspect[] = [
     group: 'Object types',
     choices: [
       { value: 'lanes', label: 'Strict lanes', hint: 'Each type keeps its own column; shared activities sit between their types.' },
+      {
+        value: 'columns',
+        label: 'Columns (straight main flows)',
+        hint: "Activities stand in fixed columns inside their lane; each type's main flow is one straight column. A shared activity stands in the lane of a type whose main flow passes it; each type's arcs enter and leave in its stretch of the node's stripe. Detours run on the side away from the type's loop-backs; parallel arcs in both directions share one line with two heads; terminals carry no name when the lane titles show. Replaces 'Shared activities', 'Arcs of several types' and the flow-side ports of 'Ports on a side'.",
+      },
       { value: 'lanesBarycenter', label: 'Lanes + barycentre', hint: 'Lane positions blended with the neighbours\' positions to reduce crossings.' },
       { value: 'sugiyama', label: 'Sugiyama (no lanes)', hint: 'Classic barycentre crossing minimisation, lanes only as start order.' },
     ],
@@ -135,6 +140,11 @@ export const ASPECTS: Aspect[] = [
       { value: 'left', label: 'Left side', hint: 'Redo parts and loop-back channels on the left of the flow.' },
       { value: 'outer', label: 'Outer side', hint: 'Away from the middle of the drawing.' },
       { value: 'inner', label: 'Inner side', hint: 'Towards the middle of the drawing.' },
+      {
+        value: 'quiet',
+        label: 'Quieter side',
+        hint: 'Columns: towards the neighbouring lane that fewer lines and activities cross into near the loops. Otherwise like the outer side.',
+      },
     ],
   },
   // ------------------------------------------------------------------ Arcs
@@ -264,6 +274,11 @@ export const ASPECTS: Aspect[] = [
       { value: 'circle', label: 'Dot', hint: 'Dot at the target.' },
       { value: 'chevrons', label: 'Chevrons along the arc', hint: 'Small chevrons repeated along the arc, no head.' },
       { value: 'tapered', label: 'Tapered arc', hint: 'The arc gets thinner towards its target.' },
+      {
+        value: 'plug',
+        label: 'Small, one size',
+        hint: "A small head of one size on every arc and self loop, however thick the line. With the column placement it points into the arc's type colour on the node's stripe.",
+      },
       { value: 'none', label: 'None', hint: 'Direction only from the layout.' },
     ],
   },
@@ -388,6 +403,12 @@ export const PRESETS: Preset[] = [
     label: 'Lanes & blocks',
     description: 'The proposed default: one lane per type, block structure, loops in side channels, highways.',
     options: {},
+  },
+  {
+    id: 'clean',
+    label: 'Clean lanes',
+    description: "Lanes & blocks on a column grid: each type's main flow runs in one straight column, shared activities stand in a home lane, arcs enter in their type's colour.",
+    options: { crossPlacement: 'columns', arrowStyle: 'plug', loopSide: 'quiet' },
   },
   {
     id: 'metro',

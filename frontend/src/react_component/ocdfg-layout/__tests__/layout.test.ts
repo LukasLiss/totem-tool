@@ -315,3 +315,134 @@ describe('computeLayout', () => {
     }
   });
 });
+
+describe('column placement', () => {
+  const clean = withDefaults(PRESETS.find((p) => p.id === 'clean')!.options);
+  const directions = ['TB', 'LR'] as const;
+
+  it.each(directions)('places nodes without overlaps and keeps arcs out of nodes (%s)', (direction) => {
+    for (const example of EXAMPLES) {
+      const result = computeLayout(example.build(), { ...clean, direction });
+      for (let i = 0; i < result.nodes.length; i++) {
+        for (let j = i + 1; j < result.nodes.length; j++) {
+          const a = result.nodes[i];
+          const b = result.nodes[j];
+          const overlapX = Math.abs(a.x - b.x) < (a.width + b.width) / 2 - 0.5;
+          const overlapY = Math.abs(a.y - b.y) < (a.height + b.height) / 2 - 0.5;
+          expect(overlapX && overlapY, `${example.id}: ${a.id} overlaps ${b.id}`).toBe(false);
+        }
+      }
+      expect(result.metrics.nodeHits, example.id).toBe(0);
+    }
+  });
+
+  it('puts every activity in the lane of one of its types', () => {
+    for (const example of EXAMPLES) {
+      const result = computeLayout(example.build(), clean);
+      const lane = new Map(result.lanes.map((l) => [l.type, l]));
+      for (const n of result.nodes) {
+        const inside = n.types.some((t) => {
+          const l = lane.get(t)!;
+          return n.x - n.width / 2 >= l.x - 0.5 && n.x + n.width / 2 <= l.x + l.width + 0.5;
+        });
+        expect(inside, `${example.id}: ${n.id} outside the lanes of ${n.types.join(', ')}`).toBe(true);
+      }
+    }
+  });
+
+  it('draws an arc between two activities of one column, with nothing between them, as a straight line', () => {
+    for (const example of EXAMPLES) {
+      const result = computeLayout(example.build(), clean);
+      const node = new Map(result.nodes.map((n) => [n.id, n]));
+      let straight = 0;
+      for (const arc of result.arcs) {
+        const s = node.get(arc.source)!;
+        const t = node.get(arc.target)!;
+        if (arc.cls !== 'forward' || s.kind !== 'activity' || t.kind !== 'activity' || Math.abs(s.x - t.x) > 0.5) continue;
+        const between = result.nodes.some(
+          (n) => n !== s && n !== t && Math.abs(n.x - s.x) < n.width / 2 && n.y > s.y && n.y < t.y,
+        );
+        if (between) continue;
+        const x0 = arc.points[0].x;
+        expect(arc.points.every((p) => Math.abs(p.x - x0) < 0.01), `${example.id}: ${arc.id}`).toBe(true);
+        straight++;
+      }
+      expect(straight, example.id).toBeGreaterThan(0);
+    }
+  });
+
+  it.each(['bezier', 'orthogonal', 'polyline'] as const)('turns every forward arc at most twice (%s)', (edgeStyle) => {
+    // A turn: a stretch where the line moves sideways, between vertical runs.
+    const turns = (pts: Array<{ x: number; y: number }>) => {
+      let n = 0;
+      let sideways = false;
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i].x === pts[i - 1].x && pts[i].y === pts[i - 1].y) continue;
+        const dx = Math.abs(pts[i].x - pts[i - 1].x);
+        const now = dx > 0.3 && dx > 0.15 * Math.abs(pts[i].y - pts[i - 1].y);
+        if (now && !sideways) n++;
+        sideways = now;
+      }
+      return n;
+    };
+    for (const example of EXAMPLES) {
+      const result = computeLayout(example.build(), { ...clean, edgeStyle });
+      for (const arc of result.arcs) {
+        if (arc.cls !== 'forward') continue;
+        expect(turns(arc.points), `${example.id}: ${arc.id}`).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+
+  it("lets every arc entering an activity from above end in its type's stretch of the stripe", () => {
+    for (const example of EXAMPLES) {
+      const result = computeLayout(example.build(), clean);
+      const node = new Map(result.nodes.map((n) => [n.id, n]));
+      for (const arc of result.arcs) {
+        const t = node.get(arc.target)!;
+        const end = arc.points[arc.points.length - 1];
+        if (t.kind !== 'activity' || Math.abs(end.y - (t.y - t.height / 2)) > 0.5) continue; // not on the top side
+        const band = t.typeBands!.find((b) => b.type === arc.type)!;
+        const at = end.x - t.x;
+        expect(at >= band.from - 0.5 && at <= band.to + 0.5, `${example.id}: ${arc.id} at ${at.toFixed(1)}, band ${band.from.toFixed(1)}…${band.to.toFixed(1)}`).toBe(true);
+      }
+    }
+  });
+
+  it('splits the stripe into equal stretches, in lane order', () => {
+    for (const example of EXAMPLES) {
+      const result = computeLayout(example.build(), clean);
+      for (const n of result.nodes) {
+        if (n.kind !== 'activity') continue;
+        const bands = n.typeBands!;
+        const seg = n.width / bands.length;
+        bands.forEach((b, i) => {
+          expect(b.from, `${example.id}: ${n.id}`).toBeCloseTo(-n.width / 2 + i * seg, 6);
+          expect(b.to, `${example.id}: ${n.id}`).toBeCloseTo(-n.width / 2 + (i + 1) * seg, 6);
+          if (i > 0) expect(result.laneOrder.indexOf(b.type)).toBeGreaterThan(result.laneOrder.indexOf(bands[i - 1].type));
+        });
+      }
+    }
+  });
+
+  it('puts a self loop on the side of its type in the stripe', () => {
+    for (const example of EXAMPLES) {
+      const result = computeLayout(example.build(), clean);
+      const node = new Map(result.nodes.map((n) => [n.id, n]));
+      for (const loop of result.selfLoops) {
+        const n = node.get(loop.node)!;
+        const b = n.typeBands?.find((x) => x.type === loop.type);
+        if (!b || Math.abs(b.from + b.to) < 1) continue; // middle stretch
+        expect(Math.sign(loop.center.x - n.x), `${example.id}: ${loop.node} ${loop.type}`).toBe(Math.sign(b.from + b.to));
+      }
+    }
+  });
+
+  it('aligns more activities in columns than the strict lanes', () => {
+    for (const example of EXAMPLES) {
+      const columns = (opts: LayoutOptions) =>
+        new Set(computeLayout(example.build(), opts).nodes.filter((n) => n.kind === 'activity').map((n) => Math.round(n.x))).size;
+      expect(columns(clean), example.id).toBeLessThanOrEqual(columns(DEFAULT_OPTIONS));
+    }
+  });
+});
