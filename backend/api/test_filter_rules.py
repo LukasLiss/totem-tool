@@ -36,7 +36,7 @@ from rest_framework.test import APIClient, APITestCase
 from totem_lib.ocel.ocel_duckdb import create_ocel_schema
 
 from . import views
-from .models import EventLog, Project
+from .models import EventLog, FilterRuleSet, Project
 from .views._ocel_db import _close_ocel_db
 from .views._sql_filter import clear_sql_rule_cache
 
@@ -356,17 +356,41 @@ class FilterRuleTests(APITestCase):
                            filter_rules_ref=key)
         self.assertEqual(both["num_events"], 1)
 
-    def test_references_are_per_user_and_unknown_ones_are_ignored(self):
+    def _assert_unknown_ref(self, response):
+        self.assertEqual(response.status_code, 400, getattr(response, "data", None))
+        self.assertEqual(response.json()["code"], "unknown_filter_ref")
+
+    def test_references_are_per_user_and_unknown_ones_are_refused(self):
         key = self.client.post("/api/filter-rule-sets/", {"rules": [self._many_variants(10)]},
                                format="json").data["key"]
         other = User.objects.create_user("ref-thief", password="pw")
         self.project.users.add(other)
         client = APIClient()
         client.force_authenticate(other)
-        response = client.get(f"/api/files/{self.log.pk}/statistics/", {"filter_rules_ref": key})
-        self.assertEqual(response.json()["num_events"], 6)  # not their filter: unfiltered
-        self.assertEqual(self._stats("", filter_rules_ref="0" * 64)["num_events"], 6)
-        self.assertEqual(self._stats("", filter_rules_ref="not-a-key")["num_events"], 6)
+        # Not their filter: refused rather than silently serving unfiltered data.
+        self._assert_unknown_ref(
+            client.get(f"/api/files/{self.log.pk}/statistics/", {"filter_rules_ref": key}))
+        stats = f"/api/files/{self.log.pk}/statistics/"
+        self._assert_unknown_ref(self.client.get(stats, {"filter_rules_ref": "0" * 64}))
+        self._assert_unknown_ref(self.client.get(stats, {"filter_rules_ref": "not-a-key"}))
+
+    def test_unknown_reference_is_refused_by_endpoints_with_catch_all_handlers(self):
+        # These views wrap their work in `except Exception`; the ref must
+        # still reach DRF as a 400, not a 500 or an unfiltered result.
+        ref = {"filter_rules_ref": "0" * 64}
+        self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/discover_mlpa/", ref))
+        self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/discover_totem/", ref))
+        self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/NoE/", ref))
+
+    def test_deleting_user_data_deletes_their_filter_rule_sets(self):
+        self.client.post("/api/filter-rule-sets/", {"rules": [self._many_variants(10)]}, format="json")
+        other = User.objects.create_user("rule-keeper", password="pw")
+        FilterRuleSet.objects.create(user=other, key="1" * 64, rules=[])
+        self.assertEqual(FilterRuleSet.objects.filter(user=self.user).count(), 1)
+        response = self.client.delete("/api/delete-data/", {"confirm": "DELETE"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(FilterRuleSet.objects.filter(user=self.user).exists())
+        self.assertTrue(FilterRuleSet.objects.filter(user=other).exists())
 
     def test_registering_rejects_bad_and_oversized_rules(self):
         post = lambda body: self.client.post("/api/filter-rule-sets/", body, format="json")

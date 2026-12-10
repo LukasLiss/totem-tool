@@ -1084,8 +1084,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 {"error": "File not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             is_filtered = _has_filter(fp)
             filter_cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
@@ -1193,10 +1193,10 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Conformance runs against the same view of the log the rest of
+        # the tool shows: honor an active global filter.
+        fp = _parse_filter_params(request)
         try:
-            # Conformance runs against the same view of the log the rest of
-            # the tool shows: honor an active global filter.
-            fp = _parse_filter_params(request)
             with job_scope(request, "TOTeM conformance") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Applying filters")
                 with _filter_shadow(db, fp):
@@ -1264,8 +1264,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
             )
 
         model = asset.content_json
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             with job_scope(request, "OCPN flattened replay") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Applying filters")
                 with _filter_shadow(db, fp):
@@ -1398,10 +1398,10 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         leading_object_type = validated.get("leading_object_type")
         execution_column = validated.get("execution_column")
         max_states = validated["max_states"]
+        fp = _parse_filter_params(request)
         try:
             with job_scope(request, "OCCN conformance") as job:
                 try:
-                    fp = _parse_filter_params(request)
                     with _with_ocel_db(user_file, job) as db:
                         job.report(None, "Extracting replay units")
                         with _filter_shadow(db, fp):
@@ -1482,8 +1482,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
             )
             if error is not None:
                 return error
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             with _with_ocel_db(user_file) as db:
                 with _filter_shadow(db, fp):
                     error = self._replay_unit_request_error(db, validated)
@@ -1563,8 +1563,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 {"error": "File not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             is_filtered = _has_filter(fp)
 
             # `discover_mlpa` keys on the file alone — it takes no parameters.
@@ -1623,8 +1623,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         except ValueError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             is_filtered = _has_filter(fp)
 
             # Every parameter is part of the key. Filter params are included so
@@ -2052,8 +2052,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 {"error": "File not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             is_filtered = _has_filter(fp)
             filter_cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
@@ -2306,9 +2306,9 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 {"error": "SQL queries are only available for converted (.duckdb) event logs"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Global/local filter params shadow `events` with a filtered view.
+        filter_params = _parse_filter_params(request)
         try:
-            # Global/local filter params shadow `events` with a filtered view.
-            filter_params = _parse_filter_params(request)
             with _sandboxed_query_connection(log_path, filter_params) as conn:
                 cursor = conn.execute(wrapped)
                 columns = [d[0] for d in cursor.description]

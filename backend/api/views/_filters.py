@@ -8,6 +8,9 @@ import json
 import logging
 import re
 
+from rest_framework import status
+from rest_framework.exceptions import APIException
+
 from totem_lib.ocel import FilterRuleError, normalize_rule
 
 logger = logging.getLogger(__name__)
@@ -18,6 +21,27 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # filter rules (attribute, relation, lifespan, variant, SQL, …) as a list of
 # normalized `{"type", "params"}` dicts; see totem_lib.ocel.filter_rules.
 FILTER_KEYS = ("after", "before", "activities", "object_types", "rules")
+
+
+class UnknownFilterRuleRef(APIException):
+    """A ``filter_rules_ref`` that names no rule set of the requesting user.
+
+    Ignoring it would show the unfiltered log as if it were filtered, so the
+    request fails with 400 and ``code: "unknown_filter_ref"``; the frontend
+    then registers its rules again and retries once (see
+    frontend/src/lib/filterRuleRefs.ts). It is raised by
+    ``_parse_filter_params``, so views call that outside their catch-all
+    ``try`` blocks and let DRF turn the exception into the response.
+    """
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    default_code = "unknown_filter_ref"
+
+    def __init__(self):
+        super().__init__(detail={
+            "code": self.default_code,
+            "error": "Unknown filter reference. Register the filter rules again.",
+        })
 
 
 def _has_filter(fp) -> bool:
@@ -121,21 +145,21 @@ def _referenced_filter_rules(request, key):
     """The rules registered under ``key`` by this user (see ``filter_rule_sets``).
 
     A large filter is sent by reference because its rules would not fit into
-    a request line. An unknown key is dropped and logged, like a malformed
-    rule: keys are only ever handed out by the registration endpoint and the
-    rows live as long as the user.
+    a request line. A key this user never registered (another user's, one
+    deleted with the user's data, garbage) raises ``UnknownFilterRuleRef``:
+    dropping it would return unfiltered data as if it were filtered.
     """
     from ..models import FilterRuleSet
 
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated or not _HEX64.match(key):
-        return []
+        raise UnknownFilterRuleRef()
     stored = (
         FilterRuleSet.objects.filter(user=user, key=key).values_list("rules", flat=True).first()
     )
     if stored is None:
-        logger.warning("Ignoring unknown filter_rules_ref %s", key[:12])
-        return []
+        logger.info("Unknown filter_rules_ref %s", key[:12])
+        raise UnknownFilterRuleRef()
     # Stored rules were normalized on registration; normalizing again keeps
     # rows written by an older build in today's canonical form.
     return _parse_filter_rules(json.dumps(stored))

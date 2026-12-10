@@ -1,6 +1,6 @@
 import axios from "axios";
 import { useFilterStore, buildFilterParams } from "@/store/filterStore";
-import { shortenFilterRules } from "@/lib/filterRuleRefs";
+import { retryWithFreshFilterRules, shortenFilterRules } from "@/lib/filterRuleRefs";
 import {
   computationFileId,
   computationLabel,
@@ -281,6 +281,12 @@ axios.interceptors.response.use(
     return resp;
   },
   async (error) => {
+    // A `filter_rules_ref` the backend does not know (registered by the user
+    // signed in before, or deleted with the user's data): register the rules
+    // again and resend once. The tracked job stays open for the resend.
+    const resent = retryWithFreshFilterRules(error, (config) => axios(config));
+    if (resent) return resent;
+
     const cfg = error.config || {};
     const url = String(cfg.url ?? "");
     // A tracked request that will not be retried below is over for the

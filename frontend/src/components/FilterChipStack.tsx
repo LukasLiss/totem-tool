@@ -12,7 +12,7 @@
  *
  * Applying stays explicit: every view reloads its data on it.
  */
-import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { Calendar, CheckCheck, ChevronDown, Filter, Layers, Plus, SlidersHorizontal, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -346,7 +346,9 @@ export default function FilterChipStack() {
   const storeStats   = useFilterStore((s) => s.stats);
   const appliedRules = useFilterStore((s) => s.appliedRules);
   const stats: FilterStats = storeStats ?? DEFAULT_STATS;
-  const appliedKey = JSON.stringify(appliedRules);
+  // Memoized: a large variant selection makes these strings long, and the
+  // bar re-renders on every resize and keystroke.
+  const appliedKey = useMemo(() => JSON.stringify(appliedRules), [appliedRules]);
 
 
   useEffect(() => {
@@ -453,7 +455,7 @@ export default function FilterChipStack() {
     return () => { stale = true; };
   }, [fileId, projectId]);
 
-  const currentKey = JSON.stringify(filters);
+  const currentKey = useMemo(() => JSON.stringify(filters), [filters]);
   const dirty = currentKey !== appliedKey;
 
   const ruleForType = (type: FilterType) => filters.find(f => f.type === type);
@@ -627,12 +629,14 @@ export default function FilterChipStack() {
 
   const compact = isMobile || overflowing;
 
-  // Anything that changes the full bar's width: measure it afresh.
-  const fitKey = JSON.stringify([filters, stats, dirty, applying, !!fileId]);
+  // Anything that changes the full bar's width: measure it afresh. Compared
+  // by reference (`filters` is state, `stats` comes from the store or is a
+  // constant), so a large selection is not serialized on every render.
+  const hasFile = !!fileId;
   useLayoutEffect(() => {
     fullWidthRef.current = null;
     setOverflowing(false);
-  }, [fitKey]);
+  }, [filters, stats, dirty, applying, hasFile]);
   // Runs before the browser paints, so a bar that does not fit is never shown.
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -645,7 +649,7 @@ export default function FilterChipStack() {
     } else if (fullWidthRef.current != null && fullWidthRef.current <= available) {
       setOverflowing(false);
     }
-  }, [rootWidth, overflowing, isMobile, fitKey]);
+  }, [rootWidth, overflowing, isMobile, filters, stats, dirty, applying, hasFile]);
 
   // One root for both layouts, so the size observer keeps watching it.
   return (

@@ -8,6 +8,7 @@ import { getApiUrl } from "../config/api";
 import ProcessAreaSketch from "@/components/ProcessAreaSketch";
 import { BrandedPage, PAGE_BOX_CLASS } from "@/components/BrandedPage";
 import { ArrowLeft } from "lucide-react";
+import { clearFilterRulesKeys } from "@/lib/filterRuleRefs";
 
 // "Admin login" / "Back to …": small and muted, a quiet way out, not an action.
 // leading-4: the 16 px line of the sketch's caption, so the two line up.
@@ -142,6 +143,8 @@ export const Login = () => {
 
     // Initialize the access & refresh token in localStorage
     localStorage.clear();
+    // Filter keys registered by whoever was signed in before are not ours.
+    clearFilterRulesKeys();
     localStorage.setItem('access_token', data.access);
     localStorage.setItem('refresh_token', data.refresh);
 
