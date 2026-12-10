@@ -26,14 +26,14 @@ happen between picking and packing that the model does not allow?"
 
 ## Reading the result
 
-Each object type is checked on its own layer of the graph and keeps its colour from the
-ordinary OC-DFG, so you can always tell *whose* deviation you are looking at. Two line styles
-are added on top of the model:
+The model itself is drawn in **grey**, so the only colour on the canvas belongs to the
+deviations — each in a bright version of its object type's colour, so you can always tell
+*whose* deviation you are looking at. Two line styles mark the two kinds:
 
 | Style | Meaning |
 | --- | --- |
 | **Dotted** arc | A **log move** — events the log recorded that the model does not allow at that point. A dotted loop on an activity means that activity repeated. |
-| **Double** line | A **model move** — activities the model requires that the log skipped. The line goes around the nodes that were bypassed. |
+| **Solid** bright line | A **model move** — activities the model requires that the log skipped. The line goes around the nodes that were bypassed. |
 
 **The number on a deviation counts the objects it affects**, not the events — "12" on a dotted
 arc means twelve items went that way. Hover the arc for the event count, the object type, and,

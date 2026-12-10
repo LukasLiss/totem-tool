@@ -6,7 +6,7 @@
  * (`react_component/ocdfg-layout/`) is a bespoke SVG pipeline, not React
  * Flow, and its 1570-line layout engine is what makes an OC-DFG readable. We
  * feed it the *model* instead of a discovered graph, and append the deviation
- * arcs carrying `deviation`, which `ArcShape` styles dotted or double-lined.
+ * arcs carrying `deviation`, which `ArcShape` styles dotted or solid.
  */
 import type { DeviationArc } from "@/api/ocdfgConformanceApi";
 import type { LabArc, LabGraph, LabNode } from "@/react_component/ocdfg-layout/types";
