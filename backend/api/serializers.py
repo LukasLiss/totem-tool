@@ -509,7 +509,7 @@ class DashboardSerializer(serializers.ModelSerializer):
     order_in_project = serializers.IntegerField(required=False)  
     class Meta:
         model = Dashboard
-        fields = ['id', 'project', 'name', 'order_in_project', 'created_at']
+        fields = ['id', 'project', 'name', 'order_in_project', 'created_at', 'pills_collapsed', 'legends_collapsed', 'filter_pills_on_hover']
 
     def validate_project(self, value):
         # Only projects the requesting user is a member of. Without this a

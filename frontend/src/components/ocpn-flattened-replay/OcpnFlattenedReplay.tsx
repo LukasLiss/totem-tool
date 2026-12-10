@@ -5,66 +5,46 @@
  *
  * Places with missing or remaining tokens get a red halo whose strength
  * follows their deviation; hovering a place shows its produced / consumed /
- * missing / remaining token counts. The fitness of each object type and the
- * average over the object types are shown above the net.
+ * missing / remaining token counts.
  *
- * Used by the Analysis view and the dashboard widget.
+ * The canvas is the OC Petri net's (OcpnNetCanvas): the control pill and the
+ * fit, and in the top left the title with, under it, the results panel in
+ * the legend's place (the fitness of each object type, their average and the
+ * key to the marks; no separate legend, the panel lists the types). In the
+ * top right: re-running and the stored net to replay on (chips).
+ *
+ * Used by the Conformance page and the dashboard widget.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
-import {
-  Background,
-  BackgroundVariant,
-  ConnectionMode,
-  Controls,
-  ReactFlow,
-  ReactFlowProvider,
-  applyNodeChanges,
-  type NodeChange,
-  type ReactFlowInstance,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { AlertTriangle, Loader2, Play, RefreshCw } from "lucide-react";
+import { ReactFlowProvider, type Node } from "@xyflow/react";
+import { Play, RefreshCw } from "lucide-react";
 
 import { listAssets, extractAssetApiError, type ProjectAsset } from "@/api/assetsApi";
 import {
   extractReplayError,
   runOcpnFlattenedReplay,
   type OcpnFlattenedReplayResponse,
-  type OcpnReplayObjectTypeResult,
 } from "@/api/ocpnFlattenedReplayApi";
-import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { VisualizerEmptyState } from "@/components/ui/VisualizerEmptyState";
+import { WidgetStatus } from "@/components/ui/WidgetStatus";
+import { CANVAS_PANEL_SHELL, PANEL_CHIP_ICON_CLASS } from "@/components/canvas/panelHeader";
+import { CanvasSelect } from "@/react_component/orgamining/canvas";
+import { OcpnNetCanvas, type OcpnNet } from "@/react_component/OcpnNetCanvas";
 import { parseOcpnModelFile } from "@/editors/shared/model-types";
 import { modelToFlow } from "@/editors/ocpn/model";
 import { layoutOcpn } from "@/editors/ocpn/layout";
 import { toDisplay } from "@/editors/ocpn/display";
 import { TransitionNode } from "@/editors/ocpn/nodes";
-import { edgeTypes } from "@/editors/ocpn/ArcEdge";
-import { isPlaceNode, type ArcFlowEdge, type OcpnFlowNode, type OcpnObjectType } from "@/editors/ocpn/types";
+import { isPlaceNode, type OcpnFlowNode } from "@/editors/ocpn/types";
 import { getEffectiveFilterConfig, useFilterVersion } from "@/store/filterStore";
-import { HoverTooltip, type TooltipRow } from "@/react_component/MetricTooltip";
+import { HoverTooltip } from "@/react_component/MetricTooltip";
 
 import { ReplayPlaceNode, type ReplayPlaceFlowNode } from "./ReplayPlaceNode";
-import {
-  DEVIATION_RGB,
-  fitnessTone,
-  formatFitness,
-  objectTypeTooltip,
-  placeStatsById,
-  placeTooltip,
-  unmappedEventCount,
-} from "./replayPresentation";
+import { ReplayResultsPanel, type ReplayHover } from "./ReplayResultsPanel";
+import { placeStatsById, placeTooltip } from "./replayPresentation";
 
-type HoverState = { x: number; y: number; title: string; rows: TooltipRow[] };
+type HoverState = ReplayHover;
 
 const nodeTypes = {
   place: ReplayPlaceNode,
@@ -85,6 +65,11 @@ export interface OcpnFlattenedReplayProps {
   height?: number | string;
   /** Opens the Model Assets view (shown when the project has no OCPN). */
   onOpenModelAssets?: () => void;
+  /** The in-canvas title (dashboard); off where the page around shows one. */
+  showTitle?: boolean;
+  onToggleFilter?: () => void;
+  /** Given: the title shows the local filter. */
+  onLocalFilterChange?: (params: Record<string, string>) => void;
 }
 
 type ReplayState =
@@ -93,7 +78,7 @@ type ReplayState =
   | { status: "error"; message: string }
   | { status: "done"; result: OcpnFlattenedReplayResponse };
 
-async function buildFlow(result: OcpnFlattenedReplayResponse) {
+async function buildFlow(result: OcpnFlattenedReplayResponse): Promise<OcpnNet> {
   const parsed = parseOcpnModelFile(result.model);
   if (parsed.ok === false) throw new Error(parsed.error);
   const flow = modelToFlow(parsed.model);
@@ -112,41 +97,6 @@ async function buildFlow(result: OcpnFlattenedReplayResponse) {
   return { nodes: withStats, edges: display.edges, objectTypes: flow.objectTypes };
 }
 
-function ObjectTypeChip({
-  result,
-  color,
-  onHover,
-}: {
-  result: OcpnReplayObjectTypeResult;
-  color?: string;
-  onHover: (hover: HoverState | null) => void;
-}) {
-  // Informational notes stay in the hover card; the icon marks real issues.
-  const hasWarning =
-    unmappedEventCount(result) > 0 || result.silent_search_limit_hits > 0;
-  const show = (event: React.MouseEvent) =>
-    onHover({ x: event.clientX, y: event.clientY, ...objectTypeTooltip(result) });
-  return (
-    <div
-      className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs"
-      data-testid={`replay-type-${result.object_type}`}
-      onMouseEnter={show}
-      onMouseMove={show}
-      onMouseLeave={() => onHover(null)}
-    >
-      <span
-        className="inline-block h-2.5 w-2.5 rounded-full"
-        style={{ backgroundColor: color ?? "#64748B" }}
-      />
-      <span className="font-medium">{result.object_type}</span>
-      <span className={`font-mono tabular-nums ${fitnessTone(result.fitness)}`}>
-        {formatFitness(result.fitness)}
-      </span>
-      {hasWarning && <AlertTriangle className="h-3 w-3 text-amber-500" />}
-    </div>
-  );
-}
-
 const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
   fileId,
   projectId,
@@ -157,6 +107,9 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
   localFilterParams,
   height = "100%",
   onOpenModelAssets,
+  showTitle = false,
+  onToggleFilter,
+  onLocalFilterChange,
 }) => {
   const filterVersion = useFilterVersion();
   const effectiveFilterVersion = filterEnabled ? filterVersion : 0;
@@ -166,12 +119,10 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
   const [assetsError, setAssetsError] = useState<string | null>(null);
   const [selectedAssetId, setSelectedAssetId] = useState<number | null>(initialAssetId);
   const [state, setState] = useState<ReplayState>({ status: "idle" });
-  const [nodes, setNodes] = useState<OcpnFlowNode[]>([]);
-  const [edges, setEdges] = useState<ArcFlowEdge[]>([]);
-  const [objectTypes, setObjectTypes] = useState<OcpnObjectType[]>([]);
+  // The replayed net with its place statistics; the canvas (OcpnNetCanvas) draws it.
+  const [net, setNet] = useState<OcpnNet | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
-
-  const rfInstance = useRef<ReactFlowInstance | null>(null);
+  const [resultsCollapsed, setResultsCollapsed] = useState(false);
   const requestSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const filterEnabledRef = useRef(filterEnabled);
@@ -218,9 +169,7 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
     abortRef.current = null;
     requestSeq.current += 1;
     setState({ status: "idle" });
-    setNodes([]);
-    setEdges([]);
-    setObjectTypes([]);
+    setNet(null);
     setHover(null);
   }, []);
 
@@ -254,11 +203,9 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
       });
       const flow = await buildFlow(result);
       if (seq !== requestSeq.current) return;
-      setNodes(flow.nodes);
-      setEdges(flow.edges);
-      setObjectTypes(flow.objectTypes);
+      // A new net (it opens fitted).
+      setNet(flow);
       setState({ status: "done", result });
-      requestAnimationFrame(() => rfInstance.current?.fitView({ padding: 0.15 }));
     } catch (error) {
       if (seq !== requestSeq.current) return;
       if (axios.isCancel(error) || (error instanceof Error && error.name === "CanceledError")) {
@@ -309,8 +256,8 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
    * the OCCN arc hover, and the card follows the pointer.
    */
   const showPlaceHover = useCallback(
-    (event: React.MouseEvent, node: OcpnFlowNode) => {
-      if (!isPlaceNode(node)) {
+    (event: React.MouseEvent, node: Node) => {
+      if (!isPlaceNode(node as OcpnFlowNode)) {
         setHover(null);
         return;
       }
@@ -325,200 +272,159 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
   );
   const hidePlaceHover = useCallback(() => setHover(null), []);
 
-  const onNodesChange = useCallback(
-    (changes: NodeChange<OcpnFlowNode>[]) =>
-      setNodes((current) => applyNodeChanges(changes, current) as OcpnFlowNode[]),
-    []
-  );
-
+  const objectTypes = net?.objectTypes;
   const typeColors = useMemo(
-    () => Object.fromEntries(objectTypes.map((t) => [t.name, t.color])),
+    () => Object.fromEntries((objectTypes ?? []).map((t) => [t.name, t.color])),
     [objectTypes]
   );
 
-  const renderAssetSelect = () => {
-    if (!projectId) return null;
-    if (assetsLoading) {
-      return <span className="text-xs text-muted-foreground">Loading OCPN models…</span>;
-    }
-    if (assetsError) {
-      return <span className="text-xs text-destructive">{assetsError}</span>;
-    }
-    if (assets.length === 0) {
-      return (
-        <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          No OCPN models in this project.
-          {onOpenModelAssets && (
-            <Button size="sm" variant="outline" onClick={onOpenModelAssets}>
-              Model Assets
-            </Button>
-          )}
-        </span>
-      );
-    }
-    return (
-      <Select
-        value={assetAvailable ? String(selectedAssetId) : undefined}
-        onValueChange={handleSelect}
-        disabled={state.status === "running"}
-      >
-        <SelectTrigger className="h-8 w-56" aria-label="OCPN model">
-          <SelectValue placeholder="Select a stored OCPN model" />
-        </SelectTrigger>
-        <SelectContent>
-          {assets.map((asset) => (
-            <SelectItem key={asset.id} value={String(asset.id)}>
-              {asset.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  };
+  const result = state.status === "done" ? state.result : null;
 
-  const renderBody = () => {
+  // Shown instead of the net: no log, running, an error, not started yet.
+  const renderPlaceholder = () => {
     if (!fileId) {
-      return (
-        <VisualizerEmptyState
-          label="OCPN Flattened Replay"
-          message="Select an event log to replay it on an OC Petri net."
-          overlay={false}
-        />
-      );
+      return <WidgetStatus kind="empty" message="Select an event log to replay it on an OC Petri net." />;
     }
     if (state.status === "running") {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-          <Loader2 className="h-6 w-6 animate-spin" />
-          <p>Replaying every object type…</p>
-          <Button size="sm" variant="outline" onClick={cancel}>
-            Cancel
-          </Button>
-        </div>
+        <WidgetStatus
+          kind="running"
+          label="Replaying every object type…"
+          fileId={fileId}
+          urlIncludes="/ocpn_flattened_replay/"
+          onCancel={cancel}
+        />
       );
     }
     if (state.status === "error") {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
-          <p role="alert" className="max-w-xl text-sm text-destructive">
-            {state.message}
-          </p>
-          <Button size="sm" variant="outline" onClick={run} disabled={!assetAvailable}>
-            <RefreshCw className="mr-1 h-4 w-4" /> Try again
-          </Button>
-        </div>
+        <WidgetStatus
+          kind="error"
+          message={state.message}
+          action={{ label: "Try again", icon: RefreshCw, onClick: run, disabled: !assetAvailable }}
+        />
       );
     }
     if (state.status === "idle") {
+      if (assetsError) return <WidgetStatus kind="error" message={assetsError} />;
+      // Without a model to choose, say why and where to get one.
+      const noModels = Boolean(projectId) && !assetsLoading && assets.length === 0;
+      if (noModels) {
+        return onOpenModelAssets ? (
+          <WidgetStatus
+            kind="idle"
+            message="No OCPN models in this project."
+            action={{ label: "Model Assets", onClick: onOpenModelAssets }}
+          />
+        ) : (
+          <WidgetStatus kind="empty" message="No OCPN models in this project." />
+        );
+      }
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
-          <p className="max-w-md">
-            Each object type of the selected OC Petri net is replayed separately
-            (token-based replay, one case per object). Deviations are shown on the
-            combined net.
-          </p>
-          <Button onClick={run} disabled={!assetAvailable}>
-            <Play className="mr-1 h-4 w-4" /> Run replay
-          </Button>
-        </div>
+        <WidgetStatus
+          kind="idle"
+          message={
+            !assetAvailable && !assetsLoading
+              ? "Choose the stored OC Petri net in the top right."
+              : "Not replayed yet."
+          }
+          action={{
+            label: "Run replay",
+            icon: Play,
+            onClick: run,
+            disabled: !assetAvailable,
+            title:
+              "Each object type of the selected OC Petri net is replayed separately " +
+              "(token-based replay, one case per object). Deviations are shown on the combined net.",
+          }}
+        />
       );
     }
-    return (
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
+    return null;
+  };
+
+  // Top right: re-running (once there is a result; before, the big button
+  // starts it) and the stored net to replay on.
+  const topRight = (
+    <>
+      {result && (
+        <button
+          type="button"
+          onClick={run}
+          disabled={!fileId || !assetAvailable}
+          title="Re-run the replay"
+          aria-label="Re-run replay"
+          style={CANVAS_PANEL_SHELL}
+          className={`${PANEL_CHIP_ICON_CLASS} disabled:opacity-40`}
+        >
+          <RefreshCw className="h-3.5 w-3.5 text-slate-500" />
+        </button>
+      )}
+      {projectId ? (
+        <CanvasSelect<string>
+          label="OCPN model"
+          value={assetAvailable ? String(selectedAssetId) : ""}
+          options={assets.map((asset) => ({ value: String(asset.id), label: asset.name }))}
+          onChange={handleSelect}
+          placeholder={
+            assetsLoading
+              ? "Loading models…"
+              : assets.length === 0
+                ? "No OCPN models"
+                : "Choose a model"
+          }
+          disabled={state.status === "running" || assetsLoading || assets.length === 0}
+        />
+      ) : null}
+    </>
+  );
+
+  return (
+    <>
+      <OcpnNetCanvas
+        height={height}
+        net={net}
+        placeholder={renderPlaceholder()}
+        title={
+          showTitle
+            ? {
+                label: "OCPN Flattened Replay",
+                fileId: fileId ?? undefined,
+                filterEnabled,
+                onToggleFilter,
+                localFilterParams,
+                onLocalFilterChange,
+              }
+            : null
+        }
+        pillStorageKey="ocpnReplay"
+        fadeKey={fileId}
+        // The results panel lists the types with their colours: no legend besides it.
+        showLegend={false}
+        topRight={topRight}
+        leftPanel={
+          result ? (
+            <ReplayResultsPanel
+              result={result}
+              typeColors={typeColors}
+              collapsed={resultsCollapsed}
+              onCollapsedChange={setResultsCollapsed}
+              onHover={setHover}
+            />
+          ) : undefined
+        }
         nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        onNodesChange={onNodesChange}
         onNodeMouseEnter={showPlaceHover}
         onNodeMouseMove={showPlaceHover}
         onNodeMouseLeave={hidePlaceHover}
-        onNodeDragStart={hidePlaceHover}
-        onInit={(instance) => {
-          rfInstance.current = instance;
-        }}
-        fitView
-        nodesConnectable={false}
-        zoomOnDoubleClick={false}
-        minZoom={0.1}
-        proOptions={{ hideAttribution: true }}
-        connectionMode={ConnectionMode.Loose}
-      >
-        <Background variant={BackgroundVariant.Dots} gap={18} size={1.4} color="#CBD5E1" />
-        <Controls showInteractive={false} />
-      </ReactFlow>
-    );
-  };
-
-  const result = state.status === "done" ? state.result : null;
-
-  return (
-    <div
-      className="flex h-full w-full flex-col"
-      style={{ height: typeof height === "number" ? `${height}px` : height }}
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2">
-        {renderAssetSelect()}
-        {state.status === "running" ? (
-          <Button size="sm" variant="destructive" onClick={cancel}>
-            Cancel
-          </Button>
-        ) : (
-          <Button size="sm" variant="outline" onClick={run} disabled={!fileId || !assetAvailable}>
-            {result ? (
-              <>
-                <RefreshCw className="mr-1 h-4 w-4" /> Re-run
-              </>
-            ) : (
-              <>
-                <Play className="mr-1 h-4 w-4" /> Run
-              </>
-            )}
-          </Button>
-        )}
-        {result && (
-          <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <span
-                className="inline-block h-3 w-3 rounded-full border"
-                style={{ boxShadow: `0 0 0 3px rgba(${DEVIATION_RGB}, 0.5)` }}
-              />
-              missing / remaining tokens
-            </span>
-            <span style={{ color: "#B91C1C" }}>−missing</span>
-            <span style={{ color: "#B45309" }}>+remaining</span>
-          </div>
-        )}
-      </div>
-      {result && (
-        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2" data-testid="replay-summary">
-          <div className="mr-1 flex items-baseline gap-1.5">
-            <span className="text-xs text-muted-foreground">Average fitness</span>
-            <span
-              className={`text-lg font-semibold tabular-nums ${fitnessTone(result.average_fitness)}`}
-              data-testid="replay-average-fitness"
-            >
-              {formatFitness(result.average_fitness)}
-            </span>
-          </div>
-          {result.object_types.map((typeResult) => (
-            <ObjectTypeChip
-              key={typeResult.object_type}
-              result={typeResult}
-              color={typeColors[typeResult.object_type]}
-              onHover={setHover}
-            />
-          ))}
-          {result.log_object_types_not_in_model.length > 0 && (
-            <span className="text-xs text-muted-foreground">
-              Not in model (not replayed): {result.log_object_types_not_in_model.join(", ")}
-            </span>
-          )}
+      />
+      {/* Left-aligned: a dashboard tile centres its text, which the card would take over. */}
+      {hover && (
+        <div style={{ textAlign: "left" }}>
+          <HoverTooltip {...hover} />
         </div>
       )}
-      <div className="relative min-h-0 flex-1">{renderBody()}</div>
-      {hover && <HoverTooltip {...hover} />}
-    </div>
+    </>
   );
 };
 

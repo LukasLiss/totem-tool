@@ -8,7 +8,7 @@ import { GridStackNode } from 'gridstack';
 import type { LinkedQuery } from "@/react_component/sql/linkedQuery";
 import { useSqlQueryData } from "@/react_component/sql/useSqlQueryData";
 import { formatChartNumber, linkedQueryOf, withUnit } from "@/components/sql-widgets/sqlWidgetUtils";
-import { WidgetMessage } from "@/components/sql-widgets/shared";
+import { WidgetMessage, WidgetQueryRunning } from "@/components/sql-widgets/shared";
 import { WidgetHeader } from "@/components/ui/WidgetTitle";
 import { ChartValueLegend, PieCallout } from "@/components/sql-widgets/chartLegend";
 import { limitCategories, rowsToCategories } from "@/components/sql-widgets/chartData";
@@ -386,7 +386,7 @@ const PieChartComponent: React.FC<ComponentProps> = ({
         ) : error ? (
           <WidgetMessage tone="error">{error}</WidgetMessage>
         ) : isLoading ? (
-          <WidgetMessage>Loading…</WidgetMessage>
+          <WidgetQueryRunning fileId={selectedFile?.id} />
         ) : chartData.length === 0 ? (
           <WidgetMessage>No data to display. Configure the query and columns in edit mode.</WidgetMessage>
         ) : (

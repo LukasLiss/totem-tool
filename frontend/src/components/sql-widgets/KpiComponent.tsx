@@ -10,7 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import type { LinkedQuery } from "@/react_component/sql/linkedQuery";
 import { KPI_DEFAULT_QUERY } from "./constants";
 import { useSqlQueryData } from "@/react_component/sql/useSqlQueryData";
-import { WidgetMessage } from "./shared";
+import { WidgetMessage, WidgetQueryRunning } from "./shared";
 import { linkedQueryOf, type SqlWidgetNodeFields, type SqlWidgetProps } from "./sqlWidgetUtils";
 import { formatKpiValue, kpiSampleNumber, pickKpiValue, useKpiSize } from "./kpiUtils";
 import WidgetDraftTile from "@/components/WidgetDraftTile";
@@ -159,7 +159,7 @@ const KpiComponent: React.FC<SqlWidgetProps<KpiNodeFields>> = ({
         ) : data.error ? (
           <WidgetMessage tone="error">{data.error}</WidgetMessage>
         ) : data.loading ? (
-          <WidgetMessage>Loading…</WidgetMessage>
+          <WidgetQueryRunning fileId={fileId} />
         ) : !value || formatted == null ? (
           <WidgetMessage>The query returned no rows.</WidgetMessage>
         ) : (
