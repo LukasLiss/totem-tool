@@ -15,6 +15,8 @@ import { OCDFG_PROJECT_LAYOUT_KEY } from "@/react_component/ocdfg-layout/options
 import { useProjectLayoutStorage } from "@/react_component/ocdfg-layout/useLayoutOptions";
 import LogStatistics from "@/components/LogStatistics";
 import { usePersistedLocalFilter } from "@/hooks/usePersistedLocalFilter";
+import { usePageTransitionDone } from "@/lib/pageTransition";
+import { PillStartCollapsedContext } from "@/components/canvas/pillContext";
 
 /**
  * The Overview page: a first look at the selected event log.
@@ -34,8 +36,14 @@ export function DevDashboard() {
   const [dfgLocalFilter, setDfgLocalFilter] = usePersistedLocalFilter(projectId, "overview_dfg");
   // Same project-stored layout as Analysis → OC-DFG.
   const ocdfgLayout = useProjectLayoutStorage(selectedFile?.project, OCDFG_PROJECT_LAYOUT_KEY);
+  // Opening a project from the start page, the DFG mounts once the page
+  // transition has finished (its card keeps its height meanwhile). Only the
+  // moment it mounts changes.
+  const transitionDone = usePageTransitionDone();
 
   return (
+    // A first look: the graphs' control pills start collapsed, out of the way.
+    <PillStartCollapsedContext.Provider value={true}>
     <div>
       <div className="flex min-w-0 flex-1 flex-col gap-4 p-4 pt-4">
         <LogStatistics
@@ -50,8 +58,12 @@ export function DevDashboard() {
           initialLocalFilterParams={processAreaFilter}
           onLocalFilterChange={setProcessAreaFilter}
         />
-        <Card className="@container/card" data-testid="overview-dfg-card">
-          <CardHeader className="items-center relative z-10 justify-between">
+        {/* No padding below the canvas: it runs to the card's edge (the card
+            clips it at the rounded corners), so the pill sits at the bottom
+            of the card and its shadow isn't cut off above an empty strip. */}
+        <Card className="@container/card gap-0 overflow-hidden pb-0" data-testid="overview-dfg-card">
+          {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
+          <CardHeader className="items-center relative z-10 justify-between px-4">
             <div className="flex flex-wrap items-center gap-2">
               <CardTitle>Object-Centric Directly-Follows Graph</CardTitle>
               <GlobalFilterToggle filterEnabled={dfgFilterEnabled} onToggle={() => setDfgFilterEnabled(p => !p)} />
@@ -60,7 +72,7 @@ export function DevDashboard() {
             <CardDescription>Directly-follows relations per object type with arc weights and automatic layout</CardDescription>
           </CardHeader>
           <CardContent className="h-[min(640px,70svh)] p-0">
-            <NewOCDFGVariantsVisualizer
+            {transitionDone && <NewOCDFGVariantsVisualizer
               height="100%"
               fileId={selectedFile?.id}
               showControls={true}
@@ -73,11 +85,12 @@ export function DevDashboard() {
               storedLayout={ocdfgLayout.stored}
               onLayoutChange={ocdfgLayout.save}
               layoutScope={ocdfgLayout.scope}
-            />
+            />}
           </CardContent>
         </Card>
       </div>
     </div>
+    </PillStartCollapsedContext.Provider>
   )
 }
 

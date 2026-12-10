@@ -8,6 +8,8 @@ import { backgroundForTypes, textColorForBackground } from '@/utils/objectColors
 import { HoverTooltip, type TooltipRow } from '../MetricTooltip';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
 import { bestFit, type FitRect } from './fitMargins';
+import { createViewGlide } from '@/components/canvas/viewGlide';
+import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
 import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
@@ -59,6 +61,10 @@ interface LabCanvasProps {
    * strength.
    */
   deviationEmphasis?: 'none' | 'greyscale';
+  /** The host's fade-in (fadeIn): hidden while true, fading in after; unset, no fade. */
+  fadeHidden?: boolean;
+  /** Called once the box is measured and the view fitted to it. */
+  onSized?: () => void;
   className?: string;
 }
 
@@ -70,6 +76,15 @@ type Hover =
   | null;
 
 const PAD = 36;
+
+/** The view zoomed by `factor` (below 1: closer) around a point, the view's centre by default. */
+function zoomedView(v: ViewBox, factor: number, cx?: number, cy?: number): ViewBox {
+  const px = cx ?? v.x + v.w / 2;
+  const py = cy ?? v.y + v.h / 2;
+  const w = Math.min(20000, Math.max(40, v.w * factor));
+  const h = (v.h * w) / v.w;
+  return { x: px - ((px - v.x) * w) / v.w, y: py - ((py - v.y) * h) / v.h, w, h };
+}
 /** Pointer movement (px) from which pressing and moving counts as panning. */
 const DRAG_THRESHOLD = 3;
 /** `#rrggbb` -> [r, g, b]; anything unparseable falls back to slate. */
@@ -151,6 +166,8 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     fitKey,
     onFittedChange,
     highlightType = null,
+    fadeHidden,
+    onSized,
     className,
     view: controlledView,
     onViewChange,
@@ -209,13 +226,29 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   }, []);
   const lastFitKey = useRef(fitKey);
 
+  // The zoom and fit buttons glide there (viewGlide); the wheel, a pinch and
+  // dragging stay immediate and stop a glide still running.
+  const glide = useMemo(() => createViewGlide(), []);
+  useEffect(() => () => glide.cancel(), [glide]);
+
   useEffect(() => {
     if (lastFitKey.current !== fitKey) {
       lastFitKey.current = fitKey;
       setUserMoved(false);
     }
-    if (!onViewChange && (!userMoved.current || !interactive)) setOwnView(fitBox);
-  }, [fitBox, fitKey, interactive, onViewChange, setUserMoved]);
+    if (!onViewChange && (!userMoved.current || !interactive)) {
+      // A new fit (a box or panel change) replaces a fit glide still on its way.
+      glide.cancel();
+      setOwnView(fitBox);
+    }
+  }, [fitBox, fitKey, interactive, onViewChange, setUserMoved, glide]);
+
+  // Measured and fitted to the box: the host may show a graph it held back (fadeIn).
+  const onSizedRef = useRef(onSized);
+  onSizedRef.current = onSized;
+  useEffect(() => {
+    if (size.w >= 40 && size.h >= 40) onSizedRef.current?.();
+  }, [size]);
 
   const scaleOf = useCallback(() => {
     const el = wrapRef.current;
@@ -224,24 +257,22 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   }, [view]);
 
   const zoomAt = useCallback((factor: number, cx?: number, cy?: number) => {
-    setView((v: ViewBox) => {
-      const px = cx ?? v.x + v.w / 2;
-      const py = cy ?? v.y + v.h / 2;
-      const w = Math.min(20000, Math.max(40, v.w * factor));
-      const h = (v.h * w) / v.w;
-      return { x: px - ((px - v.x) * w) / v.w, y: py - ((py - v.y) * h) / v.h, w, h };
-    });
+    glide.cancel();
+    setView((v: ViewBox) => zoomedView(v, factor, cx, cy));
     setUserMoved(true);
-  }, [setView, setUserMoved]);
+  }, [glide, setView, setUserMoved]);
 
   useImperativeHandle(ref, () => ({
     fit: () => {
       setUserMoved(false);
-      setView(fitBox);
+      glide.start(viewRef.current, fitBox, setView);
     },
-    zoom: (f) => zoomAt(f),
+    zoom: (f) => {
+      glide.start(viewRef.current, zoomedView(viewRef.current, f), setView);
+      setUserMoved(true);
+    },
     svg: () => svgRef.current,
-  }), [fitBox, zoomAt, setView, setUserMoved]);
+  }), [fitBox, glide, setView, setUserMoved]);
 
   // Trackpad, pinch, mouse wheel and two-finger touch (shared with the other
   // canvases): two fingers move, a pinch or the mouse wheel zooms at the
@@ -251,6 +282,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   const [grabbing, setGrabbing] = useState(false);
   useCanvasGestures(svgRef, panZoom, {
     onPan: (dx, dy) => {
+      glide.cancel();
       const s = scaleOf();
       setView((v: ViewBox) => ({ ...v, x: v.x - dx * s, y: v.y - dy * s }));
       setUserMoved(true);
@@ -278,6 +310,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     // Grab and move with the mouse or one finger; a second finger is a gesture.
     if (!panZoom || e.button !== 0 || (e.pointerType === 'touch' && !e.isPrimary)) return;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    glide.cancel();
     drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, panning: false };
     setGrabbing(true);
   };
@@ -436,7 +469,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         height="100%"
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         preserveAspectRatio="xMidYMid meet"
-        style={{ cursor: panZoom ? (grabbing ? 'grabbing' : 'grab') : 'default', fontFamily: FONT, background: '#ffffff', touchAction: panZoom ? 'none' : 'auto' }}
+        style={{ cursor: panZoom ? (grabbing ? 'grabbing' : 'grab') : 'default', fontFamily: FONT, background: '#ffffff', touchAction: panZoom ? 'none' : 'auto', ...(fadeHidden === undefined ? {} : fadeInStyle(fadeHidden)) }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

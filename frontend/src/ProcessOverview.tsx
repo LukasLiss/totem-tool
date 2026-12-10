@@ -26,15 +26,19 @@ import ComputationPanel from "@/components/ComputationPanel";
 import { FilterStackProvider } from "@/contexts/FilterStackContext";
 
 /**
- * On a phone the sidebar is a drawer over the page. Picking a view from it
- * should reveal that view, so the drawer closes on every view change.
+ * The sidebar lies over the page: a drawer on a phone, and expanded over the
+ * page on larger screens (overlay mode). Picking a view from it should reveal
+ * that view, so it closes on every view change.
  */
 function CloseMobileSidebarOnNavigate() {
   const { viewMode } = useContext(DashboardContext);
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, setOpen, overlay } = useSidebar();
   useEffect(() => {
     setOpenMobile(false);
-  }, [viewMode, setOpenMobile]);
+    if (overlay) setOpen(false);
+    // Only on a view change: setOpen changes with the open state itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode, setOpenMobile, overlay]);
   return null;
 }
 
@@ -81,18 +85,24 @@ export function ProcessOverview() {
   };
 
   return (
-    <SidebarProvider>
+    // Overlay: opening the sidebar never narrows the page (no re-layout of the
+    // dashboard or the visualizers); it starts collapsed to its icon strip.
+    <SidebarProvider overlay defaultOpen={false}>
       <AppSidebar />
       <CloseMobileSidebarOnNavigate />
-      {/* Exactly as tall as the window (less the inset sidebar's 8 px margin
+      {/* Exactly as tall as the window (less the inset sidebar's 4 px margin
           above and below from md up): the page itself never scrolls; the top
           bar stays and only the content below it scrolls. */}
-      <SidebarInset className="h-dvh md:h-[calc(100dvh-1rem)] overflow-hidden">
+      {/* view-transition-name: the start page's box opens up into this card
+          when a project opens (see startPageTransition). */}
+      <SidebarInset className="h-dvh md:h-[calc(100dvh-0.5rem)] overflow-hidden [view-transition-name:totem-page]">
         <FilterStackProvider>
           {viewMode.type !== 'dashboard' && (
             <header className="flex shrink-0 items-center gap-3 px-4 border-b bg-background" style={{ minHeight: 60 }}>
-              <SidebarTrigger className="shrink-0" style={{ width: 36, height: 36 }} />
-              <div className="w-px h-7 bg-border shrink-0" />
+              {/* Phones only: there the sidebar is a drawer with no icon strip.
+                  From md up, the logo in the sidebar opens it. */}
+              <SidebarTrigger className="shrink-0 md:hidden" style={{ width: 36, height: 36 }} />
+              <div className="w-px h-7 bg-border shrink-0 md:hidden" />
               <div className="flex-1 overflow-x-auto">
                 <FilterChipStack />
               </div>

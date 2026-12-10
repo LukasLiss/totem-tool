@@ -6,6 +6,8 @@
  * a dark silent transition, and arcs in the place's color, variable arcs as a
  * double line, laid out left to right. The net depends on the log, so the
  * draft is a fixed example: three object types meeting in one transition.
+ * `deviation` adds the flattened replay's halo around the blue inner place,
+ * as on its side panel thumbnail (OcpnThumbnail).
  */
 
 import React from "react";
@@ -22,6 +24,9 @@ const PLACE_R = 8;
 const TRANSITION = { w: 30, h: 16 };
 const SILENT = { w: 14, h: 10 };
 const ARROW = 4;
+// The replay's deviation halo, as on the side panel thumbnail.
+const DEVIATION = "#F43F5E";
+const DEVIATION_PLACE = "pA1";
 
 type SketchNode =
   | { kind: "place"; x: number; y: number; type: number; marker?: "initial" | "final" }
@@ -70,12 +75,14 @@ const halfWidth = (node: SketchNode) =>
 const OcpnSketch: React.FC<{
   /** Sizing of the SVG; defaults to the full width, at most `max-w-sm`. */
   className?: string;
-}> = ({ className }) => (
+  /** The flattened replay's draft: a deviation halo around one place. */
+  deviation?: boolean;
+}> = ({ className, deviation = false }) => (
   <svg
     viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
     className={cn("mx-auto block", className ?? "w-full max-w-sm")}
     role="img"
-    aria-label="Layout sketch of the object-centric Petri net"
+    aria-label={deviation ? "Layout sketch of the OCPN flattened replay" : "Layout sketch of the object-centric Petri net"}
   >
     {ARCS.map(([from, to, type, variable], i) => {
       const a = NODES[from];
@@ -98,6 +105,14 @@ const OcpnSketch: React.FC<{
         </g>
       );
     })}
+
+    {deviation && (
+      // A soft glow with a ring around it, so the deviation stands out even small.
+      <g>
+        <circle cx={NODES[DEVIATION_PLACE].x} cy={NODES[DEVIATION_PLACE].y} r={PLACE_R + 7} fill={DEVIATION} fillOpacity={0.45} />
+        <circle cx={NODES[DEVIATION_PLACE].x} cy={NODES[DEVIATION_PLACE].y} r={PLACE_R + 7} fill="none" stroke={DEVIATION} strokeWidth={1.2} />
+      </g>
+    )}
 
     {Object.entries(NODES).map(([id, node]) => {
       if (node.kind === "place") {
