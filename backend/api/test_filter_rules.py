@@ -381,6 +381,7 @@ class FilterRuleTests(APITestCase):
         self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/discover_mlpa/", ref))
         self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/discover_totem/", ref))
         self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/NoE/", ref))
+        self._assert_unknown_ref(self.client.get("/api/occn/", {"file_id": self.log.pk, **ref}))
 
     def test_deleting_user_data_deletes_their_filter_rule_sets(self):
         self.client.post("/api/filter-rule-sets/", {"rules": [self._many_variants(10)]}, format="json")

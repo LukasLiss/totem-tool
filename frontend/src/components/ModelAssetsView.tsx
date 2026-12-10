@@ -79,6 +79,7 @@ const CONFORMANCE_COMPONENT_BY_TYPE: Partial<Record<AssetType, ConformanceCompon
   TOTEM: "totem",
   OCCN: "occn",
   OCPN: "ocpnReplay",
+  OCDFG: "ocdfg",
 };
 const CONFORMANCE_TYPES = Object.keys(CONFORMANCE_COMPONENT_BY_TYPE) as AssetType[];
 
