@@ -64,6 +64,8 @@ export interface OcdfgViewProps {
   layoutScope?: string;
   /** Show the layout button and panel. */
   layoutEditable?: boolean;
+  /** Push conformance deviations forward; see LabCanvas for the modes. */
+  deviationEmphasis?: 'none' | 'greyscale';
   onSizeChange?: (size: { width: number; height: number }) => void;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
@@ -91,6 +93,7 @@ export default function OcdfgView({
   saveLayout,
   layoutScope,
   layoutEditable = true,
+  deviationEmphasis = 'none',
   onSizeChange,
   children,
 }: OcdfgViewProps) {
@@ -366,6 +369,7 @@ export default function OcdfgView({
           colors={colors}
           panZoom={!detail && !locked}
           tokenLayerRef={tokensOn && canAnimateTokens ? tokenLayer : undefined}
+          deviationEmphasis={deviationEmphasis}
           dimArcs={tokensOn && canAnimateTokens && flows.status === 'ready' && flows.tokens.count > 0}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
