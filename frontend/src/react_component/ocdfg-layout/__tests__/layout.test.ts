@@ -377,7 +377,8 @@ describe('column placement', () => {
       let n = 0;
       let sideways = false;
       for (let i = 1; i < pts.length; i++) {
-        if (pts[i].x === pts[i - 1].x && pts[i].y === pts[i - 1].y) continue;
+        // Repeated points and sub-pixel steps (where two rounded corners meet) say nothing about the direction.
+        if (Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) < 0.5) continue;
         const dx = Math.abs(pts[i].x - pts[i - 1].x);
         const now = dx > 0.3 && dx > 0.15 * Math.abs(pts[i].y - pts[i - 1].y);
         if (now && !sideways) n++;

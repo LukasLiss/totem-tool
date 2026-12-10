@@ -407,8 +407,18 @@ export const PRESETS: Preset[] = [
   {
     id: 'clean',
     label: 'Clean lanes',
-    description: "Lanes & blocks on a column grid: each type's main flow runs in one straight column, shared activities stand in a home lane, arcs enter in their type's colour.",
-    options: { crossPlacement: 'columns', arrowStyle: 'plug', loopSide: 'quiet' },
+    description: "Lanes & blocks on a column grid: each type's main flow runs in one straight column, shared activities stand in a home lane, arcs enter in their type's colour. Finer lines and heads, more room around the activities for self loops.",
+    options: {
+      crossPlacement: 'columns',
+      arrowStyle: 'plug',
+      loopSide: 'quiet',
+      minWidth: 0.8,
+      maxWidth: 4.5,
+      arrowSize: 0.8,
+      rankGap: 64,
+      nodeGap: 44,
+      laneGap: 56,
+    },
   },
   {
     id: 'metro',

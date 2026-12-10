@@ -16,9 +16,9 @@
  *     merge points and self loops.
  *  6. Flow space → screen, metrics.
  */
-import { classifyArcs, globalFlowOrder } from './arcClasses';
-import { blockExtents, describeBlock, type Extents } from './blocks';
-import type { WArc } from './flow';
+import { classifyArcs, globalFlowOrder } from "./arcClasses";
+import { blockExtents, describeBlock, type Extents } from "./blocks";
+import type { WArc } from "./flow";
 import {
   catmullRom,
   clipToRect,
@@ -31,11 +31,11 @@ import {
   resample,
   roundCorners,
   simplify,
-} from './geometry';
-import { filterGraph } from './graph';
-import { orderLanes } from './lanes';
-import { mainTracks, type FlowArc } from './mainTracks';
-import { measure, type MetricArc } from './metrics';
+} from "./geometry";
+import { filterGraph } from "./graph";
+import { orderLanes } from "./lanes";
+import { mainTracks, type FlowArc } from "./mainTracks";
+import { measure, type MetricArc } from "./metrics";
 import type {
   ArcClass,
   LabArc,
@@ -52,14 +52,15 @@ import type {
   Side,
   Trunk,
   TypeSummary,
-} from './types';
+} from "./types";
 
 const CHAR_W = 6.4;
 /** Lane titles: 11px uppercase with letter spacing. */
 const LANE_LABEL_CHAR_W = 8.2;
 const LANE_LABEL_HEIGHT = 14;
 const LANE_LABEL_PAD = 8;
-const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const now = () =>
+  typeof performance !== "undefined" ? performance.now() : Date.now();
 
 interface Item {
   key: string;
@@ -133,19 +134,28 @@ interface Segment {
   y: number;
 }
 
-export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: LayoutExtras = {}): LayoutResult {
+export function computeLayout(
+  graph: LabGraph,
+  options: LayoutOptions,
+  extras: LayoutExtras = {},
+): LayoutResult {
   const started = now();
   const opts = options;
   const notes: string[] = [];
-  const g = filterGraph(graph, opts.hiddenTypes, opts.variantCoverage, opts.arcThreshold);
+  const g = filterGraph(
+    graph,
+    opts.hiddenTypes,
+    opts.variantCoverage,
+    opts.arcThreshold,
+  );
   if (g.nodes.length === 0) return emptyResult(notes, started);
 
-  const horizontal = opts.direction === 'LR' || opts.direction === 'RL';
+  const horizontal = opts.direction === "LR" || opts.direction === "RL";
   const nodeById = new Map(g.nodes.map((n) => [n.id, n]));
   const types = g.types;
   const terminalType = new Map<string, string>();
   for (const n of g.nodes) {
-    if (n.kind !== 'activity') terminalType.set(n.id, n.types[0]);
+    if (n.kind !== "activity") terminalType.set(n.id, n.types[0]);
   }
   const selfArcs = g.arcs.filter((a) => a.source === a.target);
   const arcs = g.arcs.filter((a) => a.source !== a.target);
@@ -153,7 +163,7 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // Events per (activity, type): every event has exactly one predecessor per object.
   const typeFreq = new Map<string, Map<string, number>>();
   for (const a of g.arcs) {
-    if (nodeById.get(a.target)?.kind !== 'activity') continue;
+    if (nodeById.get(a.target)?.kind !== "activity") continue;
     const m = typeFreq.get(a.target) ?? new Map<string, number>();
     m.set(a.type, (m.get(a.type) ?? 0) + a.weight);
     typeFreq.set(a.target, m);
@@ -163,7 +173,10 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // 1. Main flow per object type
   // ------------------------------------------------------------------
   const { blocks, typedClass, imMissing } = classifyArcs(g, opts, extras);
-  if (imMissing) notes.push('Inductive-miner trees are not loaded — using the light cut detection.');
+  if (imMissing)
+    notes.push(
+      "Inductive-miner trees are not loaded — using the light cut detection.",
+    );
 
   // ------------------------------------------------------------------
   // 2. Global ranks
@@ -174,7 +187,7 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   const maxRank = Math.max(0, ...rank.values());
   const rankSpan = new Map<string, { min: number; max: number }>();
   for (const n of g.nodes) {
-    if (n.kind !== 'activity') continue;
+    if (n.kind !== "activity") continue;
     for (const t of n.types) {
       const r = rank.get(n.id)!;
       const span = rankSpan.get(t) ?? { min: r, max: r };
@@ -190,7 +203,7 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   const typeActivities = new Map<string, Map<string, number>>();
   const activityTypes = new Map<string, string[]>();
   for (const n of g.nodes) {
-    if (n.kind !== 'activity') continue;
+    if (n.kind !== "activity") continue;
     activityTypes.set(n.id, n.types);
     for (const t of n.types) {
       const m = typeActivities.get(t) ?? new Map<string, number>();
@@ -199,12 +212,19 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     }
   }
   const objects = new Map<string, number>();
-  for (const a of arcs) if (nodeById.get(a.source)?.kind === 'start') objects.set(a.type, (objects.get(a.type) ?? 0) + a.weight);
+  for (const a of arcs)
+    if (nodeById.get(a.source)?.kind === "start")
+      objects.set(a.type, (objects.get(a.type) ?? 0) + a.weight);
   const laneResult = orderLanes(opts.laneOrder, {
     types,
     typeActivities,
     activityTypes,
-    arcs: arcs.map((a) => ({ s: a.source, t: a.target, type: a.type, w: a.weight })),
+    arcs: arcs.map((a) => ({
+      s: a.source,
+      t: a.target,
+      type: a.type,
+      w: a.weight,
+    })),
     terminalType,
     objects,
     rankSpan,
@@ -223,12 +243,12 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     const i = laneIdx.get(t) ?? 0;
     const leftHalf = nLanes > 1 && i < (nLanes - 1) / 2;
     switch (opts.loopSide) {
-      case 'left':
+      case "left":
         return -1;
-      case 'outer':
-      case 'quiet':
+      case "outer":
+      case "quiet":
         return leftHalf ? -1 : 1;
-      case 'inner':
+      case "inner":
         return leftHalf ? 1 : -1;
       default:
         return 1;
@@ -237,21 +257,33 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
 
   // Node sizes: screen size, then flow-space size (cross × flow).
   const screenSize = new Map<string, { w: number; h: number }>();
-  for (const n of g.nodes) screenSize.set(n.id, nodeScreenSize(n, opts, horizontal));
-  const crossSize = (id: string) => (horizontal ? screenSize.get(id)!.h : screenSize.get(id)!.w);
-  const flowSize = (id: string) => (horizontal ? screenSize.get(id)!.w : screenSize.get(id)!.h);
-  const actIds = g.nodes.filter((n) => n.kind === 'activity').map((n) => n.id);
-  const meanCross = actIds.length ? actIds.reduce((s, id) => s + crossSize(id), 0) / actIds.length : 120;
+  for (const n of g.nodes)
+    screenSize.set(n.id, nodeScreenSize(n, opts, horizontal));
+  const crossSize = (id: string) =>
+    horizontal ? screenSize.get(id)!.h : screenSize.get(id)!.w;
+  const flowSize = (id: string) =>
+    horizontal ? screenSize.get(id)!.w : screenSize.get(id)!.h;
+  const actIds = g.nodes.filter((n) => n.kind === "activity").map((n) => n.id);
+  const meanCross = actIds.length
+    ? actIds.reduce((s, id) => s + crossSize(id), 0) / actIds.length
+    : 120;
   const U = meanCross + opts.nodeGap;
 
-  const useBlockOffsets = opts.crossPlacement !== 'sugiyama' && opts.branchPlacement !== 'none';
+  const useBlockOffsets =
+    opts.crossPlacement !== "sugiyama" && opts.branchPlacement !== "none";
   const extents = new Map<string, Extents>();
   const extentsOf = (t: string) => {
     const block = blocks.get(t);
     const acts = [...(typeActivities.get(t)?.keys() ?? [])];
     let ext: Extents;
-    if (block && useBlockOffsets) ext = blockExtents(block, opts.branchPlacement, sideOf(t));
-    else ext = { left: 0.5, right: 0.5, offsets: new Map(acts.map((a) => [a, 0])) };
+    if (block && useBlockOffsets)
+      ext = blockExtents(block, opts.branchPlacement, sideOf(t));
+    else
+      ext = {
+        left: 0.5,
+        right: 0.5,
+        offsets: new Map(acts.map((a) => [a, 0])),
+      };
     ext.left = Math.max(ext.left, 0.5);
     ext.right = Math.max(ext.right, 0.5);
     return ext;
@@ -269,22 +301,29 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // Desired cross position of every node.
   const desired = new Map<string, number>();
   for (const n of g.nodes) {
-    if (n.kind !== 'activity') {
+    if (n.kind !== "activity") {
       desired.set(n.id, laneCenter.get(n.types[0]) ?? 0);
       continue;
     }
     const pos = n.types
       .filter((t) => laneCenter.has(t))
-      .map((t) => ({ t, x: laneCenter.get(t)! + (extents.get(t)!.offsets.get(n.id) ?? 0) * U }));
+      .map((t) => ({
+        t,
+        x: laneCenter.get(t)! + (extents.get(t)!.offsets.get(n.id) ?? 0) * U,
+      }));
     if (pos.length === 0) {
       desired.set(n.id, 0);
       continue;
     }
-    if (opts.sharedPlacement === 'dominant') {
+    if (opts.sharedPlacement === "dominant") {
       const freq = typeFreq.get(n.id);
-      pos.sort((a, b) => (freq?.get(b.t) ?? 0) - (freq?.get(a.t) ?? 0) || laneIdx.get(a.t)! - laneIdx.get(b.t)!);
+      pos.sort(
+        (a, b) =>
+          (freq?.get(b.t) ?? 0) - (freq?.get(a.t) ?? 0) ||
+          laneIdx.get(a.t)! - laneIdx.get(b.t)!,
+      );
       desired.set(n.id, pos[0].x);
-    } else if (opts.sharedPlacement === 'median') {
+    } else if (opts.sharedPlacement === "median") {
       const xs = pos.map((p) => p.x).sort((a, b) => a - b);
       const m = xs.length >> 1;
       desired.set(n.id, xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2);
@@ -292,22 +331,29 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       desired.set(n.id, pos.reduce((s, p) => s + p.x, 0) / pos.length);
     }
   }
-  if (opts.terminalPlacement === 'adjacent') {
+  if (opts.terminalPlacement === "adjacent") {
     for (const n of g.nodes) {
-      if (n.kind === 'activity') continue;
-      const nb = arcs.filter((a) => (n.kind === 'start' ? a.source === n.id : a.target === n.id));
+      if (n.kind === "activity") continue;
+      const nb = arcs.filter((a) =>
+        n.kind === "start" ? a.source === n.id : a.target === n.id,
+      );
       const tw = nb.reduce((s, a) => s + a.weight, 0);
       if (tw > 0) {
         desired.set(
           n.id,
-          nb.reduce((s, a) => s + a.weight * desired.get(n.kind === 'start' ? a.target : a.source)!, 0) / tw,
+          nb.reduce(
+            (s, a) =>
+              s +
+              a.weight * desired.get(n.kind === "start" ? a.target : a.source)!,
+            0,
+          ) / tw,
         );
       }
     }
   }
 
   // Columns: every node stands in a fixed column of its lane (see columnGrid).
-  const grid = opts.crossPlacement === 'columns' ? columnGrid() : null;
+  const grid = opts.crossPlacement === "columns" ? columnGrid() : null;
   if (grid) for (const n of g.nodes) desired.set(n.id, grid.x(n.id));
 
   /**
@@ -328,8 +374,14 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   function columnGrid() {
     const flowIdx = new Map(globalOrder.map((id, i) => [id, i]));
     const structural: FlowArc[] = arcs
-      .filter((a) => typedClass.get(a.id) !== 'interleave')
-      .map((a) => ({ ...a, cls: (flowIdx.get(a.target) ?? 0) > (flowIdx.get(a.source) ?? 0) ? 'forward' : 'back' }));
+      .filter((a) => typedClass.get(a.id) !== "interleave")
+      .map((a) => ({
+        ...a,
+        cls:
+          (flowIdx.get(a.target) ?? 0) > (flowIdx.get(a.source) ?? 0)
+            ? "forward"
+            : "back",
+      }));
     const mainIds = mainTracks(g, structural, globalOrder);
     const onMain = new Map<string, Set<string>>();
     for (const a of structural) {
@@ -343,16 +395,25 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     for (const n of g.nodes) {
       const own = n.types.filter((t) => laneIdx.has(t));
       const passing = own.filter((t) => onMain.get(t)?.has(n.id));
-      const pool = n.kind === 'activity' && passing.length ? passing : own;
+      const pool = n.kind === "activity" && passing.length ? passing : own;
       const freq = typeFreq.get(n.id);
       // The lane nearest to all its types, weighted by their events there.
       const reach = (lane: string) =>
-        own.reduce((s, t) => s + (freq?.get(t) ?? 0) * Math.abs(laneIdx.get(lane)! - laneIdx.get(t)!), 0);
+        own.reduce(
+          (s, t) =>
+            s +
+            (freq?.get(t) ?? 0) *
+              Math.abs(laneIdx.get(lane)! - laneIdx.get(t)!),
+          0,
+        );
       pool.sort(
-        (a, b) => reach(a) - reach(b) || (freq?.get(b) ?? 0) - (freq?.get(a) ?? 0) || laneIdx.get(a)! - laneIdx.get(b)!,
+        (a, b) =>
+          reach(a) - reach(b) ||
+          (freq?.get(b) ?? 0) - (freq?.get(a) ?? 0) ||
+          laneIdx.get(a)! - laneIdx.get(b)!,
       );
       homeOf.set(n.id, pool[0] ?? laneOrder[0]);
-      if (n.kind === 'activity' && pool.length > 1) choices.set(n.id, pool);
+      if (n.kind === "activity" && pool.length > 1) choices.set(n.id, pool);
     }
     // Shared activities decide together: each moves to the candidate lane
     // nearest to the lanes of its neighbours (arcs weighted like the lane
@@ -360,19 +421,28 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     const neighbours = new Map<string, Array<{ o: string; w: number }>>();
     for (const a of structural) {
       const w = 1 + Math.log1p(a.weight);
-      neighbours.set(a.source, [...(neighbours.get(a.source) ?? []), { o: a.target, w }]);
-      neighbours.set(a.target, [...(neighbours.get(a.target) ?? []), { o: a.source, w }]);
+      neighbours.set(a.source, [
+        ...(neighbours.get(a.source) ?? []),
+        { o: a.target, w },
+      ]);
+      neighbours.set(a.target, [
+        ...(neighbours.get(a.target) ?? []),
+        { o: a.source, w },
+      ]);
     }
     for (let pass = 0; pass < 8; pass++) {
       let moved = false;
       for (const [id, pool] of choices) {
         const cost = (lane: string) =>
           (neighbours.get(id) ?? []).reduce(
-            (s, { o, w }) => s + w * Math.abs(laneIdx.get(lane)! - laneIdx.get(homeOf.get(o)!)!),
+            (s, { o, w }) =>
+              s +
+              w * Math.abs(laneIdx.get(lane)! - laneIdx.get(homeOf.get(o)!)!),
             0,
           );
         let best = homeOf.get(id)!;
-        for (const lane of pool) if (cost(lane) < cost(best) - 1e-9) best = lane;
+        for (const lane of pool)
+          if (cost(lane) < cost(best) - 1e-9) best = lane;
         if (best !== homeOf.get(id)) {
           homeOf.set(id, best);
           moved = true;
@@ -384,10 +454,12 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     // Loop side 'quiet': a type's loops go towards the neighbouring lane that
     // fewer arcs cross into and fewer activities stand in, along the rows the
     // loops span (no neighbour: nothing in the way).
-    if (opts.loopSide === 'quiet') {
+    if (opts.loopSide === "quiet") {
       const laneOfNode = (id: string) => laneIdx.get(homeOf.get(id)!)!;
       for (const t of laneOrder) {
-        const loops = structural.filter((a) => a.type === t && a.cls === 'back');
+        const loops = structural.filter(
+          (a) => a.type === t && a.cls === "back",
+        );
         if (loops.length === 0) continue;
         const i = laneIdx.get(t)!;
         const cost = (s: 1 | -1) => {
@@ -435,13 +507,16 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     };
     for (const t of laneOrder) slotAt(t, 0);
     const taken = new Set<string>();
-    const cell = (lane: string, off: number, r: number) => `${lane}\u0001${off}\u0001${r}`;
+    const cell = (lane: string, off: number, r: number) =>
+      `${lane}\u0001${off}\u0001${r}`;
     const slotOf = new Map<string, ColSlot>();
     const assign = (id: string, want: number, outwards: 1 | -1) => {
       const lane = homeOf.get(id)!;
       const r = rank.get(id)!;
       for (let k = 0; ; k++) {
-        for (const off of k === 0 ? [want] : [want + outwards * k, want - outwards * k]) {
+        for (const off of k === 0
+          ? [want]
+          : [want + outwards * k, want - outwards * k]) {
           if (taken.has(cell(lane, off, r))) continue;
           taken.add(cell(lane, off, r));
           slotOf.set(id, slotAt(lane, off));
@@ -449,12 +524,21 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         }
       }
     };
-    const byId = (a: LabNode, b: LabNode) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    const away = (t: string) => (-sideOf(t)) as 1 | -1;
-    for (const n of g.nodes) if (n.kind !== 'activity') assign(n.id, 0, 1);
-    const acts = g.nodes.filter((n) => n.kind === 'activity');
-    const isMain = (n: LabNode) => onMain.get(homeOf.get(n.id)!)?.has(n.id) ?? false;
-    for (const n of acts.filter(isMain).sort((a, b) => rank.get(a.id)! - rank.get(b.id)! || b.frequency - a.frequency || byId(a, b))) {
+    const byId = (a: LabNode, b: LabNode) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    const away = (t: string) => -sideOf(t) as 1 | -1;
+    for (const n of g.nodes) if (n.kind !== "activity") assign(n.id, 0, 1);
+    const acts = g.nodes.filter((n) => n.kind === "activity");
+    const isMain = (n: LabNode) =>
+      onMain.get(homeOf.get(n.id)!)?.has(n.id) ?? false;
+    for (const n of acts
+      .filter(isMain)
+      .sort(
+        (a, b) =>
+          rank.get(a.id)! - rank.get(b.id)! ||
+          b.frequency - a.frequency ||
+          byId(a, b),
+      )) {
       assign(n.id, 0, away(homeOf.get(n.id)!));
     }
     // The axis stays free between two stations of a main track standing on it.
@@ -462,17 +546,30 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       if (!mainIds.has(a.id)) continue;
       const s = slotOf.get(a.source);
       if (!s || s !== slotOf.get(a.target)) continue;
-      for (let r = rank.get(a.source)! + 1; r < rank.get(a.target)!; r++) taken.add(cell(s.lane, s.off, r));
+      for (let r = rank.get(a.source)! + 1; r < rank.get(a.target)!; r++)
+        taken.add(cell(s.lane, s.off, r));
     }
-    for (const n of acts.filter((x) => !isMain(x)).sort((a, b) => b.frequency - a.frequency || rank.get(a.id)! - rank.get(b.id)! || byId(a, b))) {
+    for (const n of acts
+      .filter((x) => !isMain(x))
+      .sort(
+        (a, b) =>
+          b.frequency - a.frequency ||
+          rank.get(a.id)! - rank.get(b.id)! ||
+          byId(a, b),
+      )) {
       const t = homeOf.get(n.id)!;
-      const want = useBlockOffsets ? extents.get(t)?.offsets.get(n.id) ?? 0 : 0;
+      const want = useBlockOffsets
+        ? (extents.get(t)?.offsets.get(n.id) ?? 0)
+        : 0;
       assign(n.id, want, want > 0 ? 1 : want < 0 ? -1 : away(t));
     }
 
     // The stripe: every type an equal stretch of the activity's flow side.
     const stripeTypes = (id: string) =>
-      nodeById.get(id)!.types.filter((t) => laneIdx.has(t)).sort((a, b) => laneIdx.get(a)! - laneIdx.get(b)!);
+      nodeById
+        .get(id)!
+        .types.filter((t) => laneIdx.has(t))
+        .sort((a, b) => laneIdx.get(a)! - laneIdx.get(b)!);
     const stretch = (id: string, t: string) => {
       const ts = stripeTypes(id);
       const half = crossSize(id) / 2;
@@ -486,20 +583,28 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     // them, leaves and enters at one point that lies in the stretch on both
     // nodes, so it runs straight; heavier arcs first. Where the stretches
     // don't overlap, the points stay apart and the arc makes a small curve.
-    const nodeCells = new Set(g.nodes.map((n) => cell(slotOf.get(n.id)!.lane, slotOf.get(n.id)!.off, rank.get(n.id)!)));
-    const pk = (id: string, t: string, side: 'in' | 'out') => `${id}\u0001${t}\u0001${side}`;
+    const nodeCells = new Set(
+      g.nodes.map((n) =>
+        cell(slotOf.get(n.id)!.lane, slotOf.get(n.id)!.off, rank.get(n.id)!),
+      ),
+    );
+    const pk = (id: string, t: string, side: "in" | "out") =>
+      `${id}\u0001${t}\u0001${side}`;
     const parent = new Map<string, string>();
-    const comp = new Map<string, { lo: number; hi: number; sum: number; n: number }>();
+    const comp = new Map<
+      string,
+      { lo: number; hi: number; sum: number; n: number }
+    >();
     const find = (k: string): string => {
       let r = k;
       while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!;
       return r;
     };
-    const compOf = (id: string, t: string, side: 'in' | 'out') => {
+    const compOf = (id: string, t: string, side: "in" | "out") => {
       const k = find(pk(id, t, side));
       let c = comp.get(k);
       if (!c) {
-        if (nodeById.get(id)!.kind === 'activity') {
+        if (nodeById.get(id)!.kind === "activity") {
           const s = stretch(id, t);
           const m = Math.min(6, (s.to - s.from) * 0.2);
           c = { lo: s.from + m, hi: s.to - m, sum: (s.from + s.to) / 2, n: 1 };
@@ -510,17 +615,21 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       return { k, c };
     };
     const ties = structural
-      .filter((a) => a.cls === 'forward' && a.source !== a.target)
+      .filter((a) => a.cls === "forward" && a.source !== a.target)
       .filter((a) => {
         const s = slotOf.get(a.source)!;
         if (s !== slotOf.get(a.target)) return false;
-        for (let r = rank.get(a.source)! + 1; r < rank.get(a.target)!; r++) if (nodeCells.has(cell(s.lane, s.off, r))) return false;
+        for (let r = rank.get(a.source)! + 1; r < rank.get(a.target)!; r++)
+          if (nodeCells.has(cell(s.lane, s.off, r))) return false;
         return true;
       })
-      .sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      .sort(
+        (a, b) =>
+          b.weight - a.weight || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
     for (const a of ties) {
-      const p = compOf(a.source, a.type, 'out');
-      const q = compOf(a.target, a.type, 'in');
+      const p = compOf(a.source, a.type, "out");
+      const q = compOf(a.target, a.type, "in");
       if (p.k === q.k) continue;
       const lo = Math.max(p.c.lo, q.c.lo);
       const hi = Math.min(p.c.hi, q.c.hi);
@@ -529,16 +638,18 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       comp.set(p.k, { lo, hi, sum: p.c.sum + q.c.sum, n: p.c.n + q.c.n });
       comp.delete(q.k);
     }
-    const portOff = (id: string, t: string, side: 'in' | 'out') => {
+    const portOff = (id: string, t: string, side: "in" | "out") => {
       const n = nodeById.get(id)!;
-      if (n.kind !== 'activity' && !parent.has(pk(id, t, side))) return 0;
+      if (n.kind !== "activity" && !parent.has(pk(id, t, side))) return 0;
       const c = compOf(id, t, side).c;
       const want = c.n ? c.sum / c.n : 0;
       return Math.min(c.hi, Math.max(c.lo, want));
     };
     const dx = (id: string) => {
       const n = nodeById.get(id)!;
-      return n.kind === 'activity' ? 0 : portOff(id, n.types[0], n.kind === 'start' ? 'out' : 'in');
+      return n.kind === "activity"
+        ? 0
+        : portOff(id, n.types[0], n.kind === "start" ? "out" : "in");
     };
     for (const n of g.nodes) {
       const s = slotOf.get(n.id)!;
@@ -546,10 +657,18 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     }
     for (const t of laneOrder) {
       const s = slotAt(t, 0);
-      const title = opts.showLanes ? (horizontal ? LANE_LABEL_HEIGHT : t.length * LANE_LABEL_CHAR_W + 4) : 0;
+      const title = opts.showLanes
+        ? horizontal
+          ? LANE_LABEL_HEIGHT
+          : t.length * LANE_LABEL_CHAR_W + 4
+        : 0;
       s.width = Math.max(s.width, 26, title);
     }
-    const laneSlots = laneOrder.map((t) => [...slots.values()].filter((s) => s.lane === t).sort((a, b) => a.off - b.off));
+    const laneSlots = laneOrder.map((t) =>
+      [...slots.values()]
+        .filter((s) => s.lane === t)
+        .sort((a, b) => a.off - b.off),
+    );
     const ordered = laneSlots.flat();
     /** Column positions: side by side, lanes `laneGap` further apart, plus any widening. */
     const layout = () => {
@@ -576,7 +695,9 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       axis: (t: string) => slotAt(t, 0).center,
       /** An activity's stripe: every type an equal stretch, in lane order. */
       bands: (id: string) =>
-        nodeById.get(id)!.kind === 'activity' ? stripeTypes(id).map((t) => ({ type: t, ...stretch(id, t) })) : undefined,
+        nodeById.get(id)!.kind === "activity"
+          ? stripeTypes(id).map((t) => ({ type: t, ...stretch(id, t) }))
+          : undefined,
     };
   }
 
@@ -584,21 +705,37 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // Arc widths and groups
   // ------------------------------------------------------------------
   const widthOf = makeWidthScale(g.arcs, opts);
-  const mergePoints = opts.mergePoints && opts.portMode !== 'center';
+  const mergePoints = opts.mergePoints && opts.portMode !== "center";
   // Columns: every type keeps its own slot, so arcs of several types between
   // the same activities run side by side at their slots instead of in one band.
-  const bundling = mergePoints || grid ? 'separate' : opts.bundling;
-  if (opts.mergePoints && opts.bundling !== 'separate' && opts.portMode !== 'center') {
-    notes.push('Merge points join arcs per object type, so arcs are not bundled into highways.');
+  const bundling = mergePoints || grid ? "separate" : opts.bundling;
+  if (
+    opts.mergePoints &&
+    opts.bundling !== "separate" &&
+    opts.portMode !== "center"
+  ) {
+    notes.push(
+      "Merge points join arcs per object type, so arcs are not bundled into highways.",
+    );
   }
   const groupMap = new Map<string, Group>();
   for (const a of arcs) {
     const tc = typedClass.get(a.id)!;
-    if (tc === 'interleave' && opts.parallelArcs === 'hidden') continue;
+    if (tc === "interleave" && opts.parallelArcs === "hidden") continue;
     const rs = rank.get(a.source)!;
     const rt = rank.get(a.target)!;
-    const cls: ArcClass = tc === 'interleave' ? 'interleave' : rt > rs ? 'forward' : rt < rs ? 'back' : 'flat';
-    const key = bundling === 'separate' ? a.id : `${a.source}\u0001${a.target}\u0001${cls}`;
+    const cls: ArcClass =
+      tc === "interleave"
+        ? "interleave"
+        : rt > rs
+          ? "forward"
+          : rt < rs
+            ? "back"
+            : "flat";
+    const key =
+      bundling === "separate"
+        ? a.id
+        : `${a.source}\u0001${a.target}\u0001${cls}`;
     let grp = groupMap.get(key);
     if (!grp) {
       grp = {
@@ -634,17 +771,19 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   const groups = [...groupMap.values()];
   const bandGap = Math.max(1, opts.trackGap * 0.4);
   for (const grp of groups) {
-    grp.members.sort((a, b) => (laneIdx.get(a.type) ?? 0) - (laneIdx.get(b.type) ?? 0));
+    grp.members.sort(
+      (a, b) => (laneIdx.get(a.type) ?? 0) - (laneIdx.get(b.type) ?? 0),
+    );
     grp.widths = grp.members.map((a) => widthOf(a.weight, a.type));
     grp.weight = grp.members.reduce((s, a) => s + a.weight, 0);
     grp.lane = laneIdx.get(grp.members[0].type) ?? 0;
     grp.side = sideOf(grp.members[0].type);
     const n = grp.members.length;
-    if (n === 1 || bundling === 'merged') {
+    if (n === 1 || bundling === "merged") {
       grp.corridor = n === 1 ? grp.widths[0] : mergedWidth(grp.widths, opts);
       grp.offsets = grp.members.map(() => 0);
     } else {
-      const gap = bundling === 'fanned' ? opts.trackGap * 2.5 : bandGap;
+      const gap = bundling === "fanned" ? opts.trackGap * 2.5 : bandGap;
       const total = grp.widths.reduce((s, w) => s + w, 0) + gap * (n - 1);
       let c = -total / 2;
       grp.offsets = grp.widths.map((w) => {
@@ -654,7 +793,10 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         // a downward route points to lower cross values, hence the minus.
         return -o;
       });
-      grp.corridor = bundling === 'fanned' ? Math.max(...grp.widths) + bandGap * (n - 1) : total;
+      grp.corridor =
+        bundling === "fanned"
+          ? Math.max(...grp.widths) + bandGap * (n - 1)
+          : total;
     }
   }
 
@@ -665,7 +807,9 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   const ranks: Item[][] = Array.from({ length: nRanks }, () => []);
   const nodeItem = new Map<string, Item>();
   let tie = 0;
-  for (const n of [...g.nodes].sort((a, b) => desired.get(a.id)! - desired.get(b.id)!)) {
+  for (const n of [...g.nodes].sort(
+    (a, b) => desired.get(a.id)! - desired.get(b.id)!,
+  )) {
     const it: Item = {
       key: n.id,
       rank: rank.get(n.id)!,
@@ -680,14 +824,14 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     nodeItem.set(n.id, it);
     ranks[it.rank].push(it);
   }
-  const drawStraight = opts.edgeStyle === 'straight';
-  const sideChannel = opts.backArcStyle === 'sideChannel';
+  const drawStraight = opts.edgeStyle === "straight";
+  const sideChannel = opts.backArcStyle === "sideChannel";
   for (const grp of groups) {
     const rs = rank.get(grp.s)!;
     const rt = rank.get(grp.t)!;
     const mk = (r: number, channel: boolean): Item => {
       const it: Item = {
-        key: `${grp.id}#${r}${channel ? 'c' : ''}`,
+        key: `${grp.id}#${r}${channel ? "c" : ""}`,
         rank: r,
         size: Math.max(2, grp.corridor),
         desired: 0,
@@ -701,22 +845,35 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       ranks[r].push(it);
       return it;
     };
-    if (grp.cls === 'forward' && !drawStraight) {
+    if (grp.cls === "forward" && !drawStraight) {
       for (let r = rs + 1; r < rt; r++) grp.chain.push(mk(r, false));
-    } else if (grp.cls === 'back' && !sideChannel && opts.backArcStyle === 'reversed' && !drawStraight) {
+    } else if (
+      grp.cls === "back" &&
+      !sideChannel &&
+      opts.backArcStyle === "reversed" &&
+      !drawStraight
+    ) {
       for (let r = rs - 1; r > rt; r--) grp.chain.push(mk(r, false));
-    } else if (grp.cls === 'back' && sideChannel) {
+    } else if (grp.cls === "back" && sideChannel) {
       for (let r = rt; r <= rs; r++) grp.channelItems.push(mk(r, true));
     }
   }
   /** Columns: an arc's port on the flow side lies at its type's point in the stripe (terminals: at the centre). */
   const portShift = (grp: Group, id: string) => {
-    if (!grid || nodeById.get(id)!.kind !== 'activity') return 0;
-    const out = (id === grp.s) !== (grp.cls === 'back' && opts.backArcStyle === 'reversed');
-    return grp.members.reduce((s, m) => s + grid.portOff(id, m.type, out ? 'out' : 'in'), 0) / grp.members.length;
+    if (!grid || nodeById.get(id)!.kind !== "activity") return 0;
+    const out =
+      (id === grp.s) !==
+      (grp.cls === "back" && opts.backArcStyle === "reversed");
+    return (
+      grp.members.reduce(
+        (s, m) => s + grid.portOff(id, m.type, out ? "out" : "in"),
+        0,
+      ) / grp.members.length
+    );
   };
   const refreshDummyTargets = (useX: boolean) => {
-    const pos = (id: string) => (useX ? nodeItem.get(id)!.x : nodeItem.get(id)!.desired);
+    const pos = (id: string) =>
+      useX ? nodeItem.get(id)!.x : nodeItem.get(id)!.desired;
     for (const grp of groups) {
       const a = pos(grp.s) + portShift(grp, grp.s);
       const b = pos(grp.t) + portShift(grp, grp.t);
@@ -732,8 +889,12 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         const nt = nodeItem.get(grp.t)!;
         const edge =
           grp.side > 0
-            ? Math.max(pos(grp.s) + ns.size / 2, pos(grp.t) + nt.size / 2) + opts.nodeGap * 0.5 + grp.corridor / 2
-            : Math.min(pos(grp.s) - ns.size / 2, pos(grp.t) - nt.size / 2) - opts.nodeGap * 0.5 - grp.corridor / 2;
+            ? Math.max(pos(grp.s) + ns.size / 2, pos(grp.t) + nt.size / 2) +
+              opts.nodeGap * 0.5 +
+              grp.corridor / 2
+            : Math.min(pos(grp.s) - ns.size / 2, pos(grp.t) - nt.size / 2) -
+              opts.nodeGap * 0.5 -
+              grp.corridor / 2;
         grp.channelItems.forEach((it) => {
           it.desired = edge;
           it.base = edge;
@@ -748,7 +909,51 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     if (a.node || b.node) return Math.max(6, opts.nodeGap * 0.4);
     return Math.max(3, opts.trackGap);
   };
-  const place = (items: Item[], key: (it: Item) => number) => pav(items, key, gapBetween);
+  const place = (items: Item[], key: (it: Item) => number) =>
+    pav(items, key, gapBetween);
+  /**
+   * A side loop's side: columns, the side of its type's stretch of the
+   * stripe (middle stretch: like otherwise); otherwise opposite to the type's
+   * loop channels, to stay clear of them.
+   */
+  const selfSide = (id: string, t: string): 1 | -1 => {
+    const b = grid?.bands(id)?.find((x) => x.type === t);
+    if (b && Math.abs(b.from + b.to) > 1) return b.from + b.to < 0 ? -1 : 1;
+    return -sideOf(t) as 1 | -1;
+  };
+  /**
+   * Columns: how far side self loops reach out of their node, per node and
+   * side, so the corridors and loop channels pass outside them (see the self
+   * loops below for their shape).
+   */
+  const selfReach = new Map<string, { left: number; right: number }>();
+  if (grid && opts.selfLoopStyle === "sideLoop") {
+    const byNode = new Map<string, LabArc[]>();
+    for (const a of selfArcs)
+      if (nodeItem.has(a.source))
+        byNode.set(a.source, [...(byNode.get(a.source) ?? []), a]);
+    for (const [id, list] of byNode) {
+      list.sort(
+        (a, b) => (laneIdx.get(a.type) ?? 0) - (laneIdx.get(b.type) ?? 0),
+      );
+      const r = { left: 0, right: 0 };
+      list.forEach((a, k) => {
+        const w = widthOf(a.weight, a.type);
+        const reach = 0.95 * (20 + k * (9 + w)) + w / 2 + 2;
+        if (selfSide(id, a.type) > 0) r.right = Math.max(r.right, reach);
+        else r.left = Math.max(r.left, reach);
+      });
+      selfReach.set(id, r);
+    }
+  }
+  /** A node's extent across the flow, its side self loops included. */
+  const extentOf = (it: Item) => {
+    const r = it.node ? selfReach.get(it.key) : undefined;
+    return {
+      lo: it.x - it.size / 2 - (r?.left ?? 0),
+      hi: it.x + it.size / 2 + (r?.right ?? 0),
+    };
+  };
   const nodeClear = Math.max(6, opts.nodeGap * 0.4);
   const lineClear = Math.max(3, opts.trackGap);
   if (grid) {
@@ -765,7 +970,8 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         it.base = x;
       }
       refreshDummyTargets(true);
-      for (const items of ranks) for (const it of items) if (it.channel) it.x = it.desired;
+      for (const items of ranks)
+        for (const it of items) if (it.channel) it.x = it.desired;
       const needs = placeCorridors(grid);
       if (needs.size === 0 || iter >= 5) break;
       needs.forEach((extra, slot) => (slot.extra += extra));
@@ -789,7 +995,12 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   function placeCorridors(gr: NonNullable<typeof grid>): Map<ColSlot, number> {
     const needs = new Map<ColSlot, number>();
     const nodesIn = ranks.map((items) =>
-      items.filter((it) => it.node).map((it) => ({ l: it.x - it.size / 2 - nodeClear, r: it.x + it.size / 2 + nodeClear })),
+      items
+        .filter((it) => it.node)
+        .map((it) => ({
+          l: extentOf(it).lo - nodeClear,
+          r: extentOf(it).hi + nodeClear,
+        })),
     );
     const linesIn: Array<Array<{ l: number; r: number }>> = ranks.map(() => []);
     const endsOf = (grp: Group) => ({
@@ -802,7 +1013,8 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       const iv: Array<[number, number]> = [];
       for (const it of grp.chain) {
         for (const b of nodesIn[it.rank]) iv.push([b.l - h, b.r + h]);
-        for (const b of linesIn[it.rank]) iv.push([b.l - h - lineClear, b.r + h + lineClear]);
+        for (const b of linesIn[it.rank])
+          iv.push([b.l - h - lineClear, b.r + h + lineClear]);
       }
       iv.sort((p, q) => p[0] - q[0]);
       const merged: Array<[number, number]> = [];
@@ -813,9 +1025,14 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       }
       return merged;
     };
-    const isFree = (blocked: Array<[number, number]>, x: number) => !blocked.some(([l, r]) => x > l + 1e-6 && x < r - 1e-6);
+    const isFree = (blocked: Array<[number, number]>, x: number) =>
+      !blocked.some(([l, r]) => x > l + 1e-6 && x < r - 1e-6);
     const chains = groups.filter((grp) => grp.chain.length > 0);
-    const loopTypes = new Set(groups.filter((grp) => grp.channelItems.length > 0).map((grp) => grp.members[0].type));
+    const loopTypes = new Set(
+      groups
+        .filter((grp) => grp.channelItems.length > 0)
+        .map((grp) => grp.members[0].type),
+    );
     const straight = new Set(
       chains.filter((grp) => {
         const { a, b } = endsOf(grp);
@@ -838,8 +1055,14 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       // A detour beside its ends goes to the side away from its type's loop
       // channels, so lines running down and lines running back up don't mix.
       const loopSide = (x: number) =>
-        loopTypes.has(grp.members[0].type) && outside(x) > 0.5 && Math.sign(x - (lo + hi) / 2) === grp.side;
-      const cost = (x: number) => outside(x) + (loopSide(x) ? U * 0.6 : 0) + Math.abs(x - b) * 1e-3 + Math.abs(x - a) * 1e-4;
+        loopTypes.has(grp.members[0].type) &&
+        outside(x) > 0.5 &&
+        Math.sign(x - (lo + hi) / 2) === grp.side;
+      const cost = (x: number) =>
+        outside(x) +
+        (loopSide(x) ? U * 0.6 : 0) +
+        Math.abs(x - b) * 1e-3 +
+        Math.abs(x - a) * 1e-4;
       let best = NaN;
       for (const x of [b, a, ...blocked.flat()]) {
         if (!isFree(blocked, x)) continue;
@@ -857,7 +1080,18 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         const prev = gr.ordered[i - 1];
         const mid = (prev.left + prev.width + gr.ordered[i].left) / 2;
         if (mid <= lo || mid >= hi) continue;
-        if (at < 0 || Math.abs(mid - b) < Math.abs((gr.ordered[at - 1].left + gr.ordered[at - 1].width + gr.ordered[at].left) / 2 - b)) at = i;
+        if (
+          at < 0 ||
+          Math.abs(mid - b) <
+            Math.abs(
+              (gr.ordered[at - 1].left +
+                gr.ordered[at - 1].width +
+                gr.ordered[at].left) /
+                2 -
+                b,
+            )
+        )
+          at = i;
       }
       if (at < 0) continue;
       const slot = gr.ordered[at];
@@ -869,10 +1103,13 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     return needs;
   }
 
-  if (opts.crossPlacement === 'lanesBarycenter' || opts.crossPlacement === 'sugiyama') {
+  if (
+    opts.crossPlacement === "lanesBarycenter" ||
+    opts.crossPlacement === "sugiyama"
+  ) {
     const { up, down } = connections(groups, nodeItem);
-    const lambda = opts.crossPlacement === 'sugiyama' ? 1 : 0.5;
-    const sweeps = opts.crossPlacement === 'sugiyama' ? 8 : 4;
+    const lambda = opts.crossPlacement === "sugiyama" ? 1 : 0.5;
+    const sweeps = opts.crossPlacement === "sugiyama" ? 8 : 4;
     for (let s = 0; s < sweeps; s++) {
       const downward = s % 2 === 0;
       const order = downward ? ranks : [...ranks].reverse();
@@ -890,19 +1127,24 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   }
 
   // Straighten long-arc chains where the neighbours leave room.
-  const sortedRanks = () => ranks.map((items) => [...items].sort((a, b) => a.x - b.x));
+  const sortedRanks = () =>
+    ranks.map((items) => [...items].sort((a, b) => a.x - b.x));
   let byX = sortedRanks();
   const fits = (it: Item, c: number) => {
     const row = byX[it.rank];
     const i = row.indexOf(it);
     const L = row[i - 1];
     const R = row[i + 1];
-    if (L && c - it.size / 2 - gapBetween(L, it) < L.x + L.size / 2 - 0.01) return false;
-    if (R && c + it.size / 2 + gapBetween(it, R) > R.x - R.size / 2 + 0.01) return false;
+    if (L && c - it.size / 2 - gapBetween(L, it) < L.x + L.size / 2 - 0.01)
+      return false;
+    if (R && c + it.size / 2 + gapBetween(it, R) > R.x - R.size / 2 + 0.01)
+      return false;
     return true;
   };
   // (Columns: the corridors are straight already.)
-  for (const grp of grid ? [] : [...groups].sort((a, b) => b.chain.length - a.chain.length)) {
+  for (const grp of grid
+    ? []
+    : [...groups].sort((a, b) => b.chain.length - a.chain.length)) {
     if (grp.chain.length === 0) continue;
     const xs = grp.chain.map((it) => it.x).sort((a, b) => a - b);
     const median = xs[xs.length >> 1];
@@ -927,36 +1169,60 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     .sort((a, b) => a.channelItems.length - b.channelItems.length)) {
     const half = grp.corridor / 2;
     const clear = Math.max(6, opts.nodeGap * 0.4);
-    let X = grp.side > 0 ? Math.max(...grp.channelItems.map((i) => i.x)) : Math.min(...grp.channelItems.map((i) => i.x));
+    const X0 =
+      grp.side > 0
+        ? Math.max(...grp.channelItems.map((i) => i.x))
+        : Math.min(...grp.channelItems.map((i) => i.x));
     const r0 = rank.get(grp.t)!;
     const r1 = rank.get(grp.s)!;
-    for (let iter = 0; iter < 200; iter++) {
-      let moved = false;
-      for (let r = r0; r <= r1; r++) {
-        for (const it of ranks[r]) {
-          // Columns: also clear of the long arcs' corridors.
-          const corridor = grid !== null && !it.node && !it.channel;
-          if (!it.node && !corridor) continue;
-          const gap = corridor ? lineClear : clear;
-          const lo = it.x - it.size / 2;
-          const hi = it.x + it.size / 2;
-          if (X + half + gap > lo && X - half - gap < hi) {
-            X = grp.side > 0 ? hi + gap + half : lo - gap - half;
+    // Clear of the self loops too where that costs little; a channel pushed
+    // from self loop to self loop would wander off into other lanes.
+    const place = (reach: boolean) => {
+      let X = X0;
+      for (let iter = 0; iter < 200; iter++) {
+        let moved = false;
+        for (let r = r0; r <= r1; r++) {
+          for (const it of ranks[r]) {
+            // Columns: also clear of the long arcs' corridors.
+            const corridor = grid !== null && !it.node && !it.channel;
+            if (!it.node && !corridor) continue;
+            const gap = corridor ? lineClear : clear;
+            const { lo, hi } =
+              it.node && reach
+                ? extentOf(it)
+                : { lo: it.x - it.size / 2, hi: it.x + it.size / 2 };
+            if (X + half + gap > lo && X - half - gap < hi) {
+              X = grp.side > 0 ? hi + gap + half : lo - gap - half;
+              moved = true;
+            }
+          }
+        }
+        for (const o of placedChannels) {
+          const o0 = rank.get(o.t)!;
+          const o1 = rank.get(o.s)!;
+          if (o1 < r0 || o0 > r1) continue;
+          const need =
+            (o.corridor + grp.corridor) / 2 + Math.max(3, opts.trackGap);
+          if (Math.abs(X - o.channelX) < need) {
+            X = grp.side > 0 ? o.channelX + need : o.channelX - need;
             moved = true;
           }
         }
+        if (!moved) break;
       }
-      for (const o of placedChannels) {
-        const o0 = rank.get(o.t)!;
-        const o1 = rank.get(o.s)!;
-        if (o1 < r0 || o0 > r1) continue;
-        const need = (o.corridor + grp.corridor) / 2 + Math.max(3, opts.trackGap);
-        if (Math.abs(X - o.channelX) < need) {
-          X = grp.side > 0 ? o.channelX + need : o.channelX - need;
-          moved = true;
+      return X;
+    };
+    const plain = place(false);
+    let X = plain;
+    if (selfReach.size > 0) {
+      let most = 0;
+      for (let r = r0; r <= r1; r++)
+        for (const it of ranks[r]) {
+          const s = it.node ? selfReach.get(it.key) : undefined;
+          if (s) most = Math.max(most, grp.side > 0 ? s.right : s.left);
         }
-      }
-      if (!moved) break;
+      const wide = place(true);
+      if (Math.abs(wide - plain) <= most + clear) X = wide;
     }
     grp.channelX = X;
     grp.channelItems.forEach((it) => (it.x = X));
@@ -966,7 +1232,7 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // ------------------------------------------------------------------
   // 5a. Ports
   // ------------------------------------------------------------------
-  const centerMode = opts.portMode === 'center';
+  const centerMode = opts.portMode === "center";
   const itemX = (id: string) => nodeItem.get(id)!.x;
   const isAdjacent = (a: string, b: string) => {
     const r = rank.get(a)!;
@@ -981,59 +1247,71 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     const x0 = itemX(id);
     const lo = Math.min(x0, X);
     const hi = Math.max(x0, X);
-    return ranks[rank.get(id)!].some((it) => it.node && it.key !== id && it.x + it.size / 2 > lo && it.x - it.size / 2 < hi);
+    return ranks[rank.get(id)!].some(
+      (it) =>
+        it.node &&
+        it.key !== id &&
+        it.x + it.size / 2 > lo &&
+        it.x - it.size / 2 < hi,
+    );
   };
-  const nextX = (grp: Group) => (grp.chain.length ? grp.chain[0].x : itemX(grp.t));
-  const prevX = (grp: Group) => (grp.chain.length ? grp.chain[grp.chain.length - 1].x : itemX(grp.s));
+  const nextX = (grp: Group) =>
+    grp.chain.length ? grp.chain[0].x : itemX(grp.t);
+  const prevX = (grp: Group) =>
+    grp.chain.length ? grp.chain[grp.chain.length - 1].x : itemX(grp.s);
   const attachments: Attach[] = [];
   for (const grp of groups) {
-    if (grp.cls === 'interleave') continue;
+    if (grp.cls === "interleave") continue;
     let src: Side;
     let tgt: Side;
     let ks = 0;
     let kt = 0;
-    if (grp.cls === 'forward') {
-      src = 'out';
-      tgt = 'in';
+    if (grp.cls === "forward") {
+      src = "out";
+      tgt = "in";
       ks = nextX(grp);
       kt = prevX(grp);
-      if (opts.portMode === 'nearest' && grp.chain.length === 0) {
+      if (opts.portMode === "nearest" && grp.chain.length === 0) {
         const dx = itemX(grp.t) - itemX(grp.s);
         const dy = opts.rankGap + (flowSize(grp.s) + flowSize(grp.t)) / 2;
         if (Math.abs(dx) > 1.6 * dy) {
-          src = dx > 0 ? 'right' : 'left';
-          tgt = 'in';
+          src = dx > 0 ? "right" : "left";
+          tgt = "in";
           ks = 2e6 + Math.abs(dx);
         }
       }
-    } else if (grp.cls === 'back') {
-      if (opts.backArcStyle === 'reversed') {
-        src = 'in';
-        tgt = 'out';
+    } else if (grp.cls === "back") {
+      if (opts.backArcStyle === "reversed") {
+        src = "in";
+        tgt = "out";
         ks = nextX(grp);
         kt = prevX(grp);
-      } else if (opts.portMode === 'flowOnly') {
-        src = 'out';
-        tgt = 'in';
+      } else if (opts.portMode === "flowOnly") {
+        src = "out";
+        tgt = "in";
         const X = sideChannel ? grp.channelX : itemX(grp.s) + grp.side * 1000;
         ks = X;
         kt = X;
       } else {
-        src = grp.side > 0 ? 'right' : 'left';
+        src = grp.side > 0 ? "right" : "left";
         tgt = src;
-        const dS = sideChannel ? Math.abs(grp.channelX - itemX(grp.s)) : rank.get(grp.s)! - rank.get(grp.t)!;
-        const dT = sideChannel ? Math.abs(grp.channelX - itemX(grp.t)) : rank.get(grp.s)! - rank.get(grp.t)!;
+        const dS = sideChannel
+          ? Math.abs(grp.channelX - itemX(grp.s))
+          : rank.get(grp.s)! - rank.get(grp.t)!;
+        const dT = sideChannel
+          ? Math.abs(grp.channelX - itemX(grp.t))
+          : rank.get(grp.s)! - rank.get(grp.t)!;
         ks = -1e6 + dS;
         kt = 1e6 - dT;
         // A node between an end and its channel would be crossed by the
         // horizontal stub: leave/enter through the bottom/top port instead
         // and make the horizontal run in the free gap between the layers.
         if (sideChannel && blocksStub(grp.s, grp.channelX)) {
-          src = 'out';
+          src = "out";
           ks = grp.channelX;
         }
         if (sideChannel && blocksStub(grp.t, grp.channelX)) {
-          tgt = 'in';
+          tgt = "in";
           kt = grp.channelX;
         }
       }
@@ -1041,19 +1319,31 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       // flat
       if (isAdjacent(grp.s, grp.t)) {
         const right = itemX(grp.t) > itemX(grp.s);
-        src = right ? 'right' : 'left';
-        tgt = right ? 'left' : 'right';
+        src = right ? "right" : "left";
+        tgt = right ? "left" : "right";
       } else {
-        src = 'in';
-        tgt = 'in';
+        src = "in";
+        tgt = "in";
         ks = itemX(grp.t);
         kt = itemX(grp.s);
       }
     }
     grp.srcSide = src;
     grp.tgtSide = tgt;
-    attachments.push({ g: grp, node: grp.s, side: src, isSource: true, key: ks });
-    attachments.push({ g: grp, node: grp.t, side: tgt, isSource: false, key: kt });
+    attachments.push({
+      g: grp,
+      node: grp.s,
+      side: src,
+      isSource: true,
+      key: ks,
+    });
+    attachments.push({
+      g: grp,
+      node: grp.t,
+      side: tgt,
+      isSource: false,
+      key: kt,
+    });
   }
   const bySide = new Map<string, Attach[]>();
   for (const at of attachments) {
@@ -1062,50 +1352,62 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     list.push(at);
     bySide.set(k, list);
   }
-  /**
-   * A side loop's side: columns, the side of its type's stretch of the
-   * stripe (middle stretch: like otherwise); otherwise opposite to the type's
-   * loop channels, to stay clear of them.
-   */
-  const selfSide = (id: string, t: string): 1 | -1 => {
-    const b = grid?.bands(id)?.find((x) => x.type === t);
-    if (b && Math.abs(b.from + b.to) > 1) return b.from + b.to < 0 ? -1 : 1;
-    return -sideOf(t) as 1 | -1;
-  };
   // Columns: where a self loop and loop-back ports share a side, the self
   // loop takes the half towards the incoming flow, the ports the other half.
   const selfLoopAt = new Set<string>();
-  if (grid && opts.selfLoopStyle === 'sideLoop') {
-    for (const a of selfArcs) selfLoopAt.add(`${a.source}\u0001${selfSide(a.source, a.type) > 0 ? 'right' : 'left'}`);
+  if (grid && opts.selfLoopStyle === "sideLoop") {
+    for (const a of selfArcs)
+      selfLoopAt.add(
+        `${a.source}\u0001${selfSide(a.source, a.type) > 0 ? "right" : "left"}`,
+      );
   }
-  const spread = mergePoints ? 'byType' : opts.portSpread;
+  const spread = mergePoints ? "byType" : opts.portSpread;
   for (const list of bySide.values()) {
     const node = nodeById.get(list[0].node)!;
     const side = list[0].side;
-    const L = side === 'in' || side === 'out' ? crossSize(node.id) : flowSize(node.id);
+    const L =
+      side === "in" || side === "out" ? crossSize(node.id) : flowSize(node.id);
     const margin = Math.min(10, L * 0.18);
     const avail = Math.max(0, L - 2 * margin);
-    list.sort((a, b) => a.key - b.key || a.g.lane - b.g.lane || (a.g.id < b.g.id ? -1 : 1));
+    list.sort(
+      (a, b) =>
+        a.key - b.key || a.g.lane - b.g.lane || (a.g.id < b.g.id ? -1 : 1),
+    );
     let positions: number[];
     // Terminals carry one object type, so "per type" means one port there;
     // they still get distributed ports unless arcs are meant to meet.
-    if (centerMode || spread === 'single' || (mergePoints && node.kind !== 'activity')) {
+    if (
+      centerMode ||
+      spread === "single" ||
+      (mergePoints && node.kind !== "activity")
+    ) {
       positions = list.map(() => 0);
-    } else if (grid && (side === 'in' || side === 'out')) {
+    } else if (grid && (side === "in" || side === "out")) {
       positions = gridPorts(list, node.id);
     } else if (selfLoopAt.has(`${node.id}\u0001${side}`)) {
       const half = L / 2;
-      positions = evenly(list, Math.max(0, half - margin), opts.trackGap).map((p) => p + half / 2);
-    } else if (spread === 'byType' && node.kind === 'activity') {
-      const nodeTypes = [...node.types].sort((a, b) => (laneIdx.get(a) ?? 0) - (laneIdx.get(b) ?? 0));
+      positions = evenly(list, Math.max(0, half - margin), opts.trackGap).map(
+        (p) => p + half / 2,
+      );
+    } else if (spread === "byType" && node.kind === "activity") {
+      const nodeTypes = [...node.types].sort(
+        (a, b) => (laneIdx.get(a) ?? 0) - (laneIdx.get(b) ?? 0),
+      );
       const slot = (t: string) => {
         const i = nodeTypes.indexOf(t);
-        return nodeTypes.length <= 1 ? 0 : -avail / 2 + (avail * (i + 0.5)) / nodeTypes.length;
+        return nodeTypes.length <= 1
+          ? 0
+          : -avail / 2 + (avail * (i + 0.5)) / nodeTypes.length;
       };
-      positions = list.map((at) => at.g.members.reduce((s, m) => s + slot(m.type), 0) / at.g.members.length);
+      positions = list.map(
+        (at) =>
+          at.g.members.reduce((s, m) => s + slot(m.type), 0) /
+          at.g.members.length,
+      );
       // Side ports run along the flow axis: keep the order of the type slots
       // only on the flow sides, spread side attachments evenly.
-      if (side === 'left' || side === 'right') positions = evenly(list, avail, opts.trackGap);
+      if (side === "left" || side === "right")
+        positions = evenly(list, avail, opts.trackGap);
     } else {
       positions = evenly(list, avail, opts.trackGap);
     }
@@ -1124,11 +1426,16 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     const otherX = (at: Attach) => {
       const grp = at.g;
       // A loop heads to its channel beside the flow.
-      if (grp.cls === 'back' && opts.backArcStyle !== 'reversed') {
+      if (grp.cls === "back" && opts.backArcStyle !== "reversed") {
         return sideChannel ? grp.channelX : itemX(id) + grp.side * 1e4;
       }
-      if (at.isSource) return grp.chain.length ? grp.chain[0].x : itemX(grp.t) + portShift(grp, grp.t);
-      return grp.chain.length ? grp.chain[grp.chain.length - 1].x : itemX(grp.s) + portShift(grp, grp.s);
+      if (at.isSource)
+        return grp.chain.length
+          ? grp.chain[0].x
+          : itemX(grp.t) + portShift(grp, grp.t);
+      return grp.chain.length
+        ? grp.chain[grp.chain.length - 1].x
+        : itemX(grp.s) + portShift(grp, grp.s);
     };
     const positions = list.map((at) => portShift(at.g, id));
     const bySlot = new Map<number, number[]>();
@@ -1141,23 +1448,40 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       if (idx.length < 2) continue;
       const slot = positions[idx[0]];
       const home = itemX(id) + slot;
-      idx.sort((a, b) => otherX(list[a]) - otherX(list[b]) || list[a].g.lane - list[b].g.lane || (list[a].g.id < list[b].g.id ? -1 : 1));
+      idx.sort(
+        (a, b) =>
+          otherX(list[a]) - otherX(list[b]) ||
+          list[a].g.lane - list[b].g.lane ||
+          (list[a].g.id < list[b].g.id ? -1 : 1),
+      );
       let anchor = 0;
       idx.forEach((i, k) => {
-        if (Math.abs(otherX(list[i]) - home) < Math.abs(otherX(list[idx[anchor]]) - home)) anchor = k;
+        if (
+          Math.abs(otherX(list[i]) - home) <
+          Math.abs(otherX(list[idx[anchor]]) - home)
+        )
+          anchor = k;
       });
       const w = (i: number) => Math.max(2, list[i].g.corridor);
-      for (let k = anchor - 1; k >= 0; k--) positions[idx[k]] = positions[idx[k + 1]] - (w(idx[k]) + w(idx[k + 1])) / 2 - gap;
-      for (let k = anchor + 1; k < idx.length; k++) positions[idx[k]] = positions[idx[k - 1]] + (w(idx[k]) + w(idx[k - 1])) / 2 + gap;
+      for (let k = anchor - 1; k >= 0; k--)
+        positions[idx[k]] =
+          positions[idx[k + 1]] - (w(idx[k]) + w(idx[k + 1])) / 2 - gap;
+      for (let k = anchor + 1; k < idx.length; k++)
+        positions[idx[k]] =
+          positions[idx[k - 1]] + (w(idx[k]) + w(idx[k - 1])) / 2 + gap;
       // Inside the type's stretch of the stripe.
-      const band = grid!.bands(id)?.find((b) => slot >= b.from - 1e-6 && slot <= b.to + 1e-6);
+      const band = grid!
+        .bands(id)
+        ?.find((b) => slot >= b.from - 1e-6 && slot <= b.to + 1e-6);
       if (!band) continue;
       // The straightest arc keeps its slot; the others move closer where the stretch is short.
       const lo = Math.min(...idx.map((i) => positions[i] - w(i) / 2));
       const hi = Math.max(...idx.map((i) => positions[i] + w(i) / 2));
       const at = positions[idx[anchor]];
-      const left = lo < band.from + 1 ? Math.max(0, at - band.from - 1) / (at - lo) : 1;
-      const right = hi > band.to - 1 ? Math.max(0, band.to - 1 - at) / (hi - at) : 1;
+      const left =
+        lo < band.from + 1 ? Math.max(0, at - band.from - 1) / (at - lo) : 1;
+      const right =
+        hi > band.to - 1 ? Math.max(0, band.to - 1 - at) / (hi - at) : 1;
       idx.forEach((i, k) => {
         if (k < anchor) positions[i] = at + (positions[i] - at) * left;
         if (k > anchor) positions[i] = at + (positions[i] - at) * right;
@@ -1169,45 +1493,70 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // ------------------------------------------------------------------
   // 5b. Channel tracks and rank positions
   // ------------------------------------------------------------------
-  const orthogonalish = opts.edgeStyle === 'orthogonal' || opts.edgeStyle === 'octilinear';
+  const orthogonalish =
+    opts.edgeStyle === "orthogonal" || opts.edgeStyle === "octilinear";
   /** Arcs turning in the gaps take tracks there (columns: in every style but straight lines). */
-  const tracked = orthogonalish || (grid !== null && opts.edgeStyle !== 'straight');
+  const tracked =
+    orthogonalish || (grid !== null && opts.edgeStyle !== "straight");
   /**
    * Columns, in the curve styles: a shift of a few pixels across a gap is one
    * gentle S over the whole gap, not two tight corners on a track of its own.
    */
-  const softJogs = grid !== null && (opts.edgeStyle === 'bezier' || opts.edgeStyle === 'spline' || opts.edgeStyle === 'polyline');
+  const softJogs =
+    grid !== null &&
+    (opts.edgeStyle === "bezier" ||
+      opts.edgeStyle === "spline" ||
+      opts.edgeStyle === "polyline");
   const SOFT_JOG = Math.max(12, opts.trackGap * 3);
-  const isSoftJog = (from: number, to: number) => softJogs && Math.abs(to - from) >= 0.5 && Math.abs(to - from) < SOFT_JOG;
+  const isSoftJog = (from: number, to: number) =>
+    softJogs && Math.abs(to - from) >= 0.5 && Math.abs(to - from) < SOFT_JOG;
   const portCross = (grp: Group, source: boolean) => {
     const id = source ? grp.s : grp.t;
     const side = source ? grp.srcSide : grp.tgtSide;
     const pos = source ? grp.srcPos : grp.tgtPos;
-    if (side === 'in' || side === 'out') return itemX(id) + pos;
-    return itemX(id) + (side === 'right' ? 1 : -1) * crossSize(id) / 2;
+    if (side === "in" || side === "out") return itemX(id) + pos;
+    return itemX(id) + ((side === "right" ? 1 : -1) * crossSize(id)) / 2;
   };
   const segments: Segment[] = [];
-  const chainXs = (grp: Group) => [portCross(grp, true), ...grp.chain.map((it) => it.x), portCross(grp, false)];
+  const chainXs = (grp: Group) => [
+    portCross(grp, true),
+    ...grp.chain.map((it) => it.x),
+    portCross(grp, false),
+  ];
   for (const grp of groups) {
-    const wrapsLoop = grp.cls === 'back' && sideChannel && (grp.srcSide === 'out' || grp.tgtSide === 'in');
-    if (!tracked && !(grp.cls === 'flat' && grp.srcSide === 'in') && !wrapsLoop) continue;
+    const wrapsLoop =
+      grp.cls === "back" &&
+      sideChannel &&
+      (grp.srcSide === "out" || grp.tgtSide === "in");
+    if (!tracked && !(grp.cls === "flat" && grp.srcSide === "in") && !wrapsLoop)
+      continue;
     const rs = rank.get(grp.s)!;
     const rt = rank.get(grp.t)!;
-    if (grp.cls === 'forward' && grp.srcSide === 'out') {
+    if (grp.cls === "forward" && grp.srcSide === "out") {
       const xs = chainXs(grp);
-      xs.slice(0, -1).forEach((x, i) => segments.push(seg(grp, rs + i, x, xs[i + 1])));
-    } else if (grp.cls === 'forward') {
+      xs.slice(0, -1).forEach((x, i) =>
+        segments.push(seg(grp, rs + i, x, xs[i + 1])),
+      );
+    } else if (grp.cls === "forward") {
       const xs = chainXs(grp);
-      xs.slice(1, -1).forEach((x, i) => segments.push(seg(grp, rs + 1 + i, x, xs[i + 2])));
-    } else if (grp.cls === 'back' && opts.backArcStyle === 'reversed') {
+      xs.slice(1, -1).forEach((x, i) =>
+        segments.push(seg(grp, rs + 1 + i, x, xs[i + 2])),
+      );
+    } else if (grp.cls === "back" && opts.backArcStyle === "reversed") {
       const xs = chainXs(grp);
-      xs.slice(0, -1).forEach((x, i) => segments.push(seg(grp, rs - 1 - i, x, xs[i + 1])));
+      xs.slice(0, -1).forEach((x, i) =>
+        segments.push(seg(grp, rs - 1 - i, x, xs[i + 1])),
+      );
     } else if (wrapsLoop) {
       const X = grp.channelX;
-      if (grp.srcSide === 'out') segments.push(seg(grp, rs, portCross(grp, true), X));
-      if (grp.tgtSide === 'in') segments.push(seg(grp, rt - 1, X, portCross(grp, false)));
-    } else if (grp.cls === 'flat' && grp.srcSide === 'in') {
-      segments.push(seg(grp, rs - 1, portCross(grp, true), portCross(grp, false)));
+      if (grp.srcSide === "out")
+        segments.push(seg(grp, rs, portCross(grp, true), X));
+      if (grp.tgtSide === "in")
+        segments.push(seg(grp, rt - 1, X, portCross(grp, false)));
+    } else if (grp.cls === "flat" && grp.srcSide === "in") {
+      segments.push(
+        seg(grp, rs - 1, portCross(grp, true), portCross(grp, false)),
+      );
     }
   }
   const channelNeed = new Map<number, number>();
@@ -1233,7 +1582,11 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       const hi = Math.max(s.from, s.to) + opts.trackGap + s.g.corridor;
       let placed = false;
       for (let i = 0; i < tracks.length && !placed; i++) {
-        if (tracks[i].every((o) => Math.max(o.from, o.to) < lo || Math.min(o.from, o.to) > hi)) {
+        if (
+          tracks[i].every(
+            (o) => Math.max(o.from, o.to) < lo || Math.min(o.from, o.to) > hi,
+          )
+        ) {
           tracks[i].push(s);
           s.track = i;
           placed = true;
@@ -1245,23 +1598,38 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       }
     }
     channelTracks.set(c, tracks);
-    const thick = tracks.reduce((acc, tr) => acc + Math.max(...tr.map((s) => s.g.corridor)), 0);
-    channelNeed.set(c, thick + (tracks.length + 1) * Math.max(4, opts.trackGap * 1.6) + 12);
+    const thick = tracks.reduce(
+      (acc, tr) => acc + Math.max(...tr.map((s) => s.g.corridor)),
+      0,
+    );
+    channelNeed.set(
+      c,
+      thick + (tracks.length + 1) * Math.max(4, opts.trackGap * 1.6) + 12,
+    );
   }
-  const bandH: number[] = ranks.map((items) => Math.max(14, ...items.filter((i) => i.node).map((i) => flowSize(i.key))));
-  const gapAfter: number[] = ranks.map((_, r) => Math.max(opts.rankGap, channelNeed.get(r) ?? 0));
+  const bandH: number[] = ranks.map((items) =>
+    Math.max(14, ...items.filter((i) => i.node).map((i) => flowSize(i.key))),
+  );
+  const gapAfter: number[] = ranks.map((_, r) =>
+    Math.max(opts.rankGap, channelNeed.get(r) ?? 0),
+  );
   const bandTop: number[] = [];
   let y = Math.max(opts.rankGap, channelNeed.get(-1) ?? 0);
   for (let r = 0; r < nRanks; r++) {
     bandTop.push(y);
     y += bandH[r] + gapAfter[r];
   }
-  const channelTop = (c: number) => (c < 0 ? bandTop[0] - Math.max(opts.rankGap, channelNeed.get(-1) ?? 0) : bandTop[c] + bandH[c]);
-  const channelH = (c: number) => (c < 0 ? Math.max(opts.rankGap, channelNeed.get(-1) ?? 0) : gapAfter[c]);
+  const channelTop = (c: number) =>
+    c < 0
+      ? bandTop[0] - Math.max(opts.rankGap, channelNeed.get(-1) ?? 0)
+      : bandTop[c] + bandH[c];
+  const channelH = (c: number) =>
+    c < 0 ? Math.max(opts.rankGap, channelNeed.get(-1) ?? 0) : gapAfter[c];
   for (const [c, tracks] of channelTracks) {
     const pitch = Math.max(4, opts.trackGap * 1.6);
     const sizes = tracks.map((tr) => Math.max(...tr.map((s) => s.g.corridor)));
-    const total = sizes.reduce((a, b) => a + b, 0) + pitch * (tracks.length - 1);
+    const total =
+      sizes.reduce((a, b) => a + b, 0) + pitch * (tracks.length - 1);
     let cy = channelTop(c) + channelH(c) / 2 - total / 2;
     tracks.forEach((tr, i) => {
       const mid = cy + sizes[i] / 2;
@@ -1270,7 +1638,8 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     });
   }
   for (const s of segments) {
-    if (Math.abs(s.to - s.from) < 0.5) s.y = channelTop(s.channel) + channelH(s.channel) / 2;
+    if (Math.abs(s.to - s.from) < 0.5)
+      s.y = channelTop(s.channel) + channelH(s.channel) / 2;
   }
   const segsOf = new Map<Group, Segment[]>();
   for (const s of segments) {
@@ -1284,20 +1653,26 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // 5c. Route center lines (flow space)
   // ------------------------------------------------------------------
   const sideNormal = (side: Side): Pt =>
-    side === 'in' ? { x: 0, y: -1 } : side === 'out' ? { x: 0, y: 1 } : side === 'right' ? { x: 1, y: 0 } : { x: -1, y: 0 };
+    side === "in"
+      ? { x: 0, y: -1 }
+      : side === "out"
+        ? { x: 0, y: 1 }
+        : side === "right"
+          ? { x: 1, y: 0 }
+          : { x: -1, y: 0 };
   const portPoint = (id: string, side: Side, pos: number): Pt => {
     const x = itemX(id);
     const c = fy(id);
     const cw = crossSize(id) / 2;
     const fh = flowSize(id) / 2;
-    if (side === 'in') return { x: x + pos, y: c - fh };
-    if (side === 'out') return { x: x + pos, y: c + fh };
-    if (side === 'right') return { x: x + cw, y: c + pos };
+    if (side === "in") return { x: x + pos, y: c - fh };
+    if (side === "out") return { x: x + pos, y: c + fh };
+    if (side === "right") return { x: x + cw, y: c + pos };
     return { x: x - cw, y: c + pos };
   };
   const stub = Math.min(16, opts.rankGap * 0.3);
   for (const grp of groups) {
-    if (grp.cls === 'interleave') {
+    if (grp.cls === "interleave") {
       grp.ctrl = interleaveRoute(grp);
       grp.center = grp.ctrl;
       continue;
@@ -1306,65 +1681,99 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     grp.tgtN = sideNormal(grp.tgtSide!);
     grp.srcPt = portPoint(grp.s, grp.srcSide!, grp.srcPos);
     grp.tgtPt = portPoint(grp.t, grp.tgtSide!, grp.tgtPos);
-    if (centerMode && grp.cls === 'forward') {
-      const toward = grp.chain.length ? { x: grp.chain[0].x, y: bandTop[grp.chain[0].rank] } : { x: itemX(grp.t), y: fy(grp.t) };
+    if (centerMode && grp.cls === "forward") {
+      const toward = grp.chain.length
+        ? { x: grp.chain[0].x, y: bandTop[grp.chain[0].rank] }
+        : { x: itemX(grp.t), y: fy(grp.t) };
       const back = grp.chain.length
-        ? { x: grp.chain[grp.chain.length - 1].x, y: bandTop[grp.chain[grp.chain.length - 1].rank] + bandH[grp.chain[grp.chain.length - 1].rank] }
+        ? {
+            x: grp.chain[grp.chain.length - 1].x,
+            y:
+              bandTop[grp.chain[grp.chain.length - 1].rank] +
+              bandH[grp.chain[grp.chain.length - 1].rank],
+          }
         : { x: itemX(grp.s), y: fy(grp.s) };
-      grp.srcPt = clipToRect({ x: itemX(grp.s), y: fy(grp.s) }, crossSize(grp.s) / 2, flowSize(grp.s) / 2, toward);
-      grp.tgtPt = clipToRect({ x: itemX(grp.t), y: fy(grp.t) }, crossSize(grp.t) / 2, flowSize(grp.t) / 2, back);
+      grp.srcPt = clipToRect(
+        { x: itemX(grp.s), y: fy(grp.s) },
+        crossSize(grp.s) / 2,
+        flowSize(grp.s) / 2,
+        toward,
+      );
+      grp.tgtPt = clipToRect(
+        { x: itemX(grp.t), y: fy(grp.t) },
+        crossSize(grp.t) / 2,
+        flowSize(grp.t) / 2,
+        back,
+      );
       grp.srcN = unit({ x: toward.x - grp.srcPt.x, y: toward.y - grp.srcPt.y });
       grp.tgtN = unit({ x: back.x - grp.tgtPt.x, y: back.y - grp.tgtPt.y });
     }
     if (mergePoints) {
-      grp.srcJ = { x: grp.srcPt.x + grp.srcN.x * stub, y: grp.srcPt.y + grp.srcN.y * stub };
-      grp.tgtJ = { x: grp.tgtPt.x + grp.tgtN.x * stub, y: grp.tgtPt.y + grp.tgtN.y * stub };
+      grp.srcJ = {
+        x: grp.srcPt.x + grp.srcN.x * stub,
+        y: grp.srcPt.y + grp.srcN.y * stub,
+      };
+      grp.tgtJ = {
+        x: grp.tgtPt.x + grp.tgtN.x * stub,
+        y: grp.tgtPt.y + grp.tgtN.y * stub,
+      };
     }
     const P0 = grp.srcJ ?? grp.srcPt;
     const P1 = grp.tgtJ ?? grp.tgtPt;
     const n0 = grp.srcN;
     const into = { x: -grp.tgtN.x, y: -grp.tgtN.y };
-    if (grp.cls === 'forward' || (grp.cls === 'back' && opts.backArcStyle === 'reversed')) {
-      const down = grp.cls === 'forward';
+    if (
+      grp.cls === "forward" ||
+      (grp.cls === "back" && opts.backArcStyle === "reversed")
+    ) {
+      const down = grp.cls === "forward";
       const gates = grp.chain.map((it) => ({
         x: it.x,
         entry: down ? bandTop[it.rank] : bandTop[it.rank] + bandH[it.rank],
         exit: down ? bandTop[it.rank] + bandH[it.rank] : bandTop[it.rank],
       }));
-      const segs = (segsOf.get(grp) ?? []).sort((a, b) => (down ? a.channel - b.channel : b.channel - a.channel));
+      const segs = (segsOf.get(grp) ?? []).sort((a, b) =>
+        down ? a.channel - b.channel : b.channel - a.channel,
+      );
       grp.ctrl = chainRoute(P0, n0, gates, P1, into, segs, down);
-    } else if (grp.cls === 'back' && opts.backArcStyle === 'sideChannel') {
+    } else if (grp.cls === "back" && opts.backArcStyle === "sideChannel") {
       const X = grp.channelX;
       const segs = segsOf.get(grp) ?? [];
       const head: Pt[] =
-        grp.srcSide === 'out'
+        grp.srcSide === "out"
           ? (() => {
-              const yb = segs.find((s) => s.channel === rank.get(grp.s))?.y ?? P0.y + stub * 1.5;
+              const yb =
+                segs.find((s) => s.channel === rank.get(grp.s))?.y ??
+                P0.y + stub * 1.5;
               return [P0, { x: P0.x, y: yb }, { x: X, y: yb }];
             })()
           : [P0, { x: X, y: P0.y }];
       const tail: Pt[] =
-        grp.tgtSide === 'in'
+        grp.tgtSide === "in"
           ? (() => {
-              const ya = segs.find((s) => s.channel === rank.get(grp.t)! - 1)?.y ?? P1.y - stub * 1.5;
+              const ya =
+                segs.find((s) => s.channel === rank.get(grp.t)! - 1)?.y ??
+                P1.y - stub * 1.5;
               return [{ x: X, y: ya }, { x: P1.x, y: ya }, P1];
             })()
           : [{ x: X, y: P1.y }, P1];
       grp.ctrl = [...head, ...tail];
-    } else if (grp.cls === 'back') {
+    } else if (grp.cls === "back") {
       // Side curve: one cubic bulging to the loop side.
       const span = Math.abs(P0.y - P1.y);
       const bulge = 40 + 0.25 * span;
-      const c1 = grp.srcSide === 'out'
-        ? { x: P0.x + grp.side * bulge, y: P0.y + bulge * 0.8 }
-        : { x: P0.x + grp.side * bulge, y: P0.y };
-      const c2 = grp.tgtSide === 'in'
-        ? { x: P1.x + grp.side * bulge, y: P1.y - bulge * 0.8 }
-        : { x: P1.x + grp.side * bulge, y: P1.y };
+      const c1 =
+        grp.srcSide === "out"
+          ? { x: P0.x + grp.side * bulge, y: P0.y + bulge * 0.8 }
+          : { x: P0.x + grp.side * bulge, y: P0.y };
+      const c2 =
+        grp.tgtSide === "in"
+          ? { x: P1.x + grp.side * bulge, y: P1.y - bulge * 0.8 }
+          : { x: P1.x + grp.side * bulge, y: P1.y };
       grp.ctrl = [P0, c1, c2, P1];
     } else {
       // flat
-      if (grp.srcSide === 'in') {
+      if (grp.srcSide === "in") {
         const s = segsOf.get(grp)?.[0];
         const yt = s?.y ?? P0.y - Math.max(18, opts.rankGap * 0.4);
         grp.ctrl = [P0, { x: P0.x, y: yt }, { x: P1.x, y: yt }, P1];
@@ -1375,9 +1784,17 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     grp.center = styleRoute(grp, into);
   }
 
-  function chainRoute(P0: Pt, n0: Pt, gates: Array<{ x: number; entry: number; exit: number }>, P1: Pt, into: Pt, segs: Segment[], down: boolean): Pt[] {
+  function chainRoute(
+    P0: Pt,
+    n0: Pt,
+    gates: Array<{ x: number; entry: number; exit: number }>,
+    P1: Pt,
+    into: Pt,
+    segs: Segment[],
+    down: boolean,
+  ): Pt[] {
     const v = down ? 1 : -1;
-    if (opts.edgeStyle === 'straight') return [P0, P1];
+    if (opts.edgeStyle === "straight") return [P0, P1];
     if (!tracked) {
       const pts: Pt[] = [P0];
       gates.forEach((gt) => {
@@ -1401,28 +1818,49 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         continue;
       }
       const s = segs[si++];
-      const ty = s ? s.y : (i === 0 ? P0.y + v * stub : gates[i - 1].exit + v * stub);
+      const ty = s
+        ? s.y
+        : i === 0
+          ? P0.y + v * stub
+          : gates[i - 1].exit + v * stub;
       const xa = xs[i];
       const xb = xs[i + 1];
       if (isSoftJog(xa, xb)) {
         const y0 = i === 0 ? P0.y : gates[i - 1].exit;
         const y1 = i === xs.length - 2 ? P1.y : gates[i].entry;
-        if (opts.edgeStyle === 'polyline') pts.push({ x: xa, y: y0 }, { x: xb, y: y1 });
+        if (opts.edgeStyle === "polyline")
+          pts.push({ x: xa, y: y0 }, { x: xb, y: y1 });
         else {
           const m = (y0 + y1) / 2;
-          pts.push(...cubic({ x: xa, y: y0 }, { x: xa, y: m }, { x: xb, y: m }, { x: xb, y: y1 }, 10));
+          pts.push(
+            ...cubic(
+              { x: xa, y: y0 },
+              { x: xa, y: m },
+              { x: xb, y: m },
+              { x: xb, y: y1 },
+              10,
+            ),
+          );
         }
         continue;
       }
-      if (opts.edgeStyle === 'octilinear' && Math.abs(xb - xa) > 0.5) {
+      if (opts.edgeStyle === "octilinear" && Math.abs(xb - xa) > 0.5) {
         const c = s ? s.channel : 0;
         const h = Math.max(4, (channelH(c) / 2 - 4) * 0.9);
         const delta = Math.abs(xb - xa);
         const sx = Math.sign(xb - xa);
         if (delta <= 2 * h) {
-          pts.push({ x: xa, y: ty - (v * delta) / 2 }, { x: xb, y: ty + (v * delta) / 2 });
+          pts.push(
+            { x: xa, y: ty - (v * delta) / 2 },
+            { x: xb, y: ty + (v * delta) / 2 },
+          );
         } else {
-          pts.push({ x: xa, y: ty - v * h }, { x: xa + sx * h, y: ty }, { x: xb - sx * h, y: ty }, { x: xb, y: ty + v * h });
+          pts.push(
+            { x: xa, y: ty - v * h },
+            { x: xa + sx * h, y: ty },
+            { x: xb - sx * h, y: ty },
+            { x: xb, y: ty + v * h },
+          );
         }
       } else {
         pts.push({ x: xa, y: ty }, { x: xb, y: ty });
@@ -1434,22 +1872,34 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
 
   function styleRoute(grp: Group, into: Pt): Pt[] {
     const ctrl = grp.ctrl;
-    const isChannel = grp.cls === 'back' && opts.backArcStyle === 'sideChannel';
-    const isCurve = grp.cls === 'back' && opts.backArcStyle === 'curve';
+    const isChannel = grp.cls === "back" && opts.backArcStyle === "sideChannel";
+    const isCurve = grp.cls === "back" && opts.backArcStyle === "curve";
     if (isCurve) return cubic(ctrl[0], ctrl[1], ctrl[2], ctrl[3], 22);
     const style = opts.edgeStyle;
-    if (style === 'straight' || style === 'polyline') return simplify(ctrl);
-    if (style === 'orthogonal') return roundCorners(ctrl, opts.cornerRadius);
-    if (style === 'octilinear') return roundCorners(isChannel || grp.cls === 'flat' ? chamfer(ctrl, Math.max(6, opts.cornerRadius)) : ctrl, opts.cornerRadius * 0.6);
-    if (isChannel || grp.cls === 'flat') return roundCorners(ctrl, Math.max(14, opts.cornerRadius * 2.2), 8);
+    if (style === "straight" || style === "polyline") return simplify(ctrl);
+    if (style === "orthogonal") return roundCorners(ctrl, opts.cornerRadius);
+    if (style === "octilinear")
+      return roundCorners(
+        isChannel || grp.cls === "flat"
+          ? chamfer(ctrl, Math.max(6, opts.cornerRadius))
+          : ctrl,
+        opts.cornerRadius * 0.6,
+      );
+    if (isChannel || grp.cls === "flat")
+      return roundCorners(ctrl, Math.max(14, opts.cornerRadius * 2.2), 8);
     // Columns: turns on their tracks, as soft as the loop channels'.
-    if (grid) return roundCorners(ctrl, Math.max(14, opts.cornerRadius * 2.2), 8);
-    if (style === 'spline') {
+    if (grid)
+      return roundCorners(ctrl, Math.max(14, opts.cornerRadius * 2.2), 8);
+    if (style === "spline") {
       const n0 = grp.srcN;
-      const pts = [ctrl[0], { x: ctrl[0].x + n0.x * stub, y: ctrl[0].y + n0.y * stub }];
+      const pts = [
+        ctrl[0],
+        { x: ctrl[0].x + n0.x * stub, y: ctrl[0].y + n0.y * stub },
+      ];
       const inner = ctrl.slice(1, -1);
       // One point per gate (its middle) keeps the spline calm.
-      for (let i = 0; i + 1 < inner.length; i += 2) pts.push({ x: inner[i].x, y: (inner[i].y + inner[i + 1].y) / 2 });
+      for (let i = 0; i + 1 < inner.length; i += 2)
+        pts.push({ x: inner[i].x, y: (inner[i].y + inner[i + 1].y) / 2 });
       const last = ctrl[ctrl.length - 1];
       pts.push({ x: last.x - into.x * stub, y: last.y - into.y * stub }, last);
       return catmullRom(pts, 10);
@@ -1464,7 +1914,10 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     const d = dist(a, b) || 1;
     const nrm = { x: -(b.y - a.y) / d, y: (b.x - a.x) / d };
     const bulge = 0.18 * d + 10;
-    const c = { x: (a.x + b.x) / 2 + nrm.x * bulge, y: (a.y + b.y) / 2 + nrm.y * bulge };
+    const c = {
+      x: (a.x + b.x) / 2 + nrm.x * bulge,
+      y: (a.y + b.y) / 2 + nrm.y * bulge,
+    };
     const p0 = clipToRect(a, crossSize(grp.s) / 2, flowSize(grp.s) / 2, c);
     const p1 = clipToRect(b, crossSize(grp.t) / 2, flowSize(grp.t) / 2, c);
     return quadratic(p0, c, p1, 16);
@@ -1485,9 +1938,15 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     const sameRow = Math.abs(yt - ys) < 1;
     const port = (id: string, top: boolean): Pt => {
       const half = crossSize(id) / 2;
-      const band = gr.bands(id)?.find((b) => b.type === type) ?? { from: -half, to: half };
+      const band = gr.bands(id)?.find((b) => b.type === type) ?? {
+        from: -half,
+        to: half,
+      };
       const inset = Math.min(10, (band.to - band.from) * 0.25);
-      return { x: itemX(id) + (want > 0 ? band.to - inset : band.from + inset), y: fy(id) + (top ? -1 : 1) * (flowSize(id) / 2) };
+      return {
+        x: itemX(id) + (want > 0 ? band.to - inset : band.from + inset),
+        y: fy(id) + (top ? -1 : 1) * (flowSize(id) / 2),
+      };
     };
     const sTop = sameRow || yt < ys;
     const tTop = sameRow || ys < yt;
@@ -1504,7 +1963,10 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         const hx = it.size / 2 + 4;
         const hy = flowSize(it.key) / 2 + 4;
         const cy = fy(it.key);
-        if (pts.some((p) => Math.abs(p.x - it.x) < hx && Math.abs(p.y - cy) < hy)) n++;
+        if (
+          pts.some((p) => Math.abs(p.x - it.x) < hx && Math.abs(p.y - cy) < hy)
+        )
+          n++;
       }
       return n;
     };
@@ -1521,18 +1983,42 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     };
     if (sameRow) {
       const up = Math.max(14, opts.rankGap * 0.3) + bow * 0.5;
-      return pick([1, 1.6, 2.4, 3.5].map((m) => () => cubic(P, { x: P.x, y: P.y - up * m }, { x: Q.x, y: Q.y - up * m }, Q, 32)));
+      return pick(
+        [1, 1.6, 2.4, 3.5].map(
+          (m) => () =>
+            cubic(
+              P,
+              { x: P.x, y: P.y - up * m },
+              { x: Q.x, y: Q.y - up * m },
+              Q,
+              32,
+            ),
+        ),
+      );
     }
     const dy = Math.abs(Q.y - P.y);
     const k = Math.max(16, dy * 0.45);
     // The bow is for curves running along the column; a curve to another
     // column just bends over, without a swing to the side first. Around a
     // node in the way: bowing further out, first to its side, then the other.
-    const side = want * bow * Math.max(0, Math.min(1, 1 - Math.abs(Q.x - P.x) / (0.6 * dy + 1)));
+    const side =
+      want *
+      bow *
+      Math.max(0, Math.min(1, 1 - Math.abs(Q.x - P.x) / (0.6 * dy + 1)));
     const curve = (off: number) => () =>
-      cubic(P, { x: P.x + off, y: P.y + (sTop ? -k : k) }, { x: Q.x + off, y: Q.y + (tTop ? -k : k) }, Q, 32);
+      cubic(
+        P,
+        { x: P.x + off, y: P.y + (sTop ? -k : k) },
+        { x: Q.x + off, y: Q.y + (tTop ? -k : k) },
+        Q,
+        32,
+      );
     const steps = [1, 1.8, 2.8, 4, 5.5];
-    return pick([curve(side), ...steps.map((m) => curve(want * bow * m)), ...steps.map((m) => curve(-want * bow * m))]);
+    return pick([
+      curve(side),
+      ...steps.map((m) => curve(want * bow * m)),
+      ...steps.map((m) => curve(-want * bow * m)),
+    ]);
   }
 
   // Columns: interleaving arcs a→b and b→a of one type share one line, drawn
@@ -1540,11 +2026,21 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // line, reversed, for its tokens and its tooltip.
   const twoWay = new Map<Group, { partner: Group; drawn: boolean }>();
   if (grid) {
-    const byEnds = new Map(groups.filter((x) => x.cls === 'interleave' && x.members.length === 1).map((x) => [`${x.members[0].type}\u0001${x.s}\u0001${x.t}`, x]));
+    const byEnds = new Map(
+      groups
+        .filter((x) => x.cls === "interleave" && x.members.length === 1)
+        .map((x) => [`${x.members[0].type}\u0001${x.s}\u0001${x.t}`, x]),
+    );
     for (const grp of byEnds.values()) {
-      const other = byEnds.get(`${grp.members[0].type}\u0001${grp.t}\u0001${grp.s}`);
+      const other = byEnds.get(
+        `${grp.members[0].type}\u0001${grp.t}\u0001${grp.s}`,
+      );
       if (!other || twoWay.has(grp)) continue;
-      const drawn = grp.weight > other.weight || (grp.weight === other.weight && grp.members[0].id < other.members[0].id) ? grp : other;
+      const drawn =
+        grp.weight > other.weight ||
+        (grp.weight === other.weight && grp.members[0].id < other.members[0].id)
+          ? grp
+          : other;
       const hidden = drawn === grp ? other : grp;
       hidden.ctrl = [...drawn.ctrl].reverse();
       hidden.center = [...drawn.center].reverse();
@@ -1561,15 +2057,18 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   let mergedIndex = 0;
   for (const grp of groups) {
     const n = grp.members.length;
-    const isMerged = bundling === 'merged' && n > 1;
+    const isMerged = bundling === "merged" && n > 1;
     const pair = twoWay.get(grp);
     const mIdx = isMerged ? mergedIndex++ : -1;
     grp.members.forEach((m, k) => {
       let pts: Pt[];
       if (n === 1 || isMerged) pts = grp.center;
-      else if (bundling === 'fanned') {
+      else if (bundling === "fanned") {
         const off = grp.offsets[k];
-        pts = offsetPolyline(resample(grp.center, 28), (t) => off * Math.sin(Math.PI * t));
+        pts = offsetPolyline(
+          resample(grp.center, 28),
+          (t) => off * Math.sin(Math.PI * t),
+        );
       } else pts = offsetPolyline(grp.center, grp.offsets[k]);
       routed.push({
         id: m.id,
@@ -1578,13 +2077,26 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         type: m.type,
         weight: m.weight,
         cls: grp.cls,
-        width: isMerged ? grp.corridor : pair ? Math.max(grp.widths[k], pair.partner.widths[0]) : grp.widths[k],
+        width: isMerged
+          ? grp.corridor
+          : pair
+            ? Math.max(grp.widths[k], pair.partner.widths[0])
+            : grp.widths[k],
         points: pts,
-        arrow: !mergePoints || grp.cls === 'interleave',
-        mergedGroup: isMerged ? { index: k, size: n, types: grp.members.map((x) => x.type) } : undefined,
+        arrow: !mergePoints || grp.cls === "interleave",
+        mergedGroup: isMerged
+          ? { index: k, size: n, types: grp.members.map((x) => x.type) }
+          : undefined,
         bundleSize: n,
         avgLeadTime: m.avgLeadTime,
-        ...(pair ? { twoWay: { partner: pair.partner.members[0].id, drawn: pair.drawn } } : {}),
+        ...(pair
+          ? {
+              twoWay: {
+                partner: pair.partner.members[0].id,
+                drawn: pair.drawn,
+              },
+            }
+          : {}),
       });
       if (pair && !pair.drawn) return;
       metricArcs.push({
@@ -1603,18 +2115,41 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   if (mergePoints) {
     const byPort = new Map<
       string,
-      { node: string; pt: Pt; j: Pt; type: string; w: number; arcs: string[]; incoming: boolean }
+      {
+        node: string;
+        pt: Pt;
+        j: Pt;
+        type: string;
+        w: number;
+        arcs: string[];
+        incoming: boolean;
+      }
     >();
     for (const grp of groups) {
-      if (grp.cls === 'interleave' || !grp.srcJ || !grp.tgtJ) continue;
+      if (grp.cls === "interleave" || !grp.srcJ || !grp.tgtJ) continue;
       const m = grp.members[0];
-      const add = (node: string, side: Side | null, pt: Pt, j: Pt, incoming: boolean) => {
+      const add = (
+        node: string,
+        side: Side | null,
+        pt: Pt,
+        j: Pt,
+        incoming: boolean,
+      ) => {
         const k = `${node}\u0001${side}\u0001${m.type}\u0001${incoming}`;
         const e = byPort.get(k);
         if (e) {
           e.w += m.weight;
           e.arcs.push(m.id);
-        } else byPort.set(k, { node, pt, j, type: m.type, w: m.weight, arcs: [m.id], incoming });
+        } else
+          byPort.set(k, {
+            node,
+            pt,
+            j,
+            type: m.type,
+            w: m.weight,
+            arcs: [m.id],
+            incoming,
+          });
       };
       add(grp.s, grp.srcSide, grp.srcPt, grp.srcJ, false);
       add(grp.t, grp.tgtSide, grp.tgtPt, grp.tgtJ, true);
@@ -1629,12 +2164,13 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         width,
         arrow: e.incoming,
       });
-      if (e.arcs.length > 1) junctions.push({ ...e.j, type: e.type, node: e.node, arcs: e.arcs });
+      if (e.arcs.length > 1)
+        junctions.push({ ...e.j, type: e.type, node: e.node, arcs: e.arcs });
     }
   }
 
   const selfLoops: SelfLoop[] = [];
-  if (opts.selfLoopStyle !== 'hidden') {
+  if (opts.selfLoopStyle !== "hidden") {
     const byNode = new Map<string, LabArc[]>();
     for (const a of selfArcs) {
       if (!nodeItem.has(a.source)) continue;
@@ -1643,7 +2179,9 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       byNode.set(a.source, list);
     }
     for (const [id, list] of byNode) {
-      list.sort((a, b) => (laneIdx.get(a.type) ?? 0) - (laneIdx.get(b.type) ?? 0));
+      list.sort(
+        (a, b) => (laneIdx.get(a.type) ?? 0) - (laneIdx.get(b.type) ?? 0),
+      );
       const cx = itemX(id);
       const cy = fy(id);
       const hw = crossSize(id) / 2;
@@ -1653,30 +2191,52 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
         let points: Pt[] = [];
         let center: Pt = { x: cx + hw, y: cy - hh };
         let radius = 0;
-        if (opts.selfLoopStyle === 'cornerRing') {
+        if (opts.selfLoopStyle === "cornerRing") {
           radius = 7 + k * (5 + width);
           center = { x: cx + hw - 2, y: cy - hh + 2 };
           for (let i = 0; i <= 28; i++) {
             const th = Math.PI + (i / 28) * Math.PI * 1.5;
-            points.push({ x: center.x + radius * Math.cos(th), y: center.y + radius * Math.sin(th) });
+            points.push({
+              x: center.x + radius * Math.cos(th),
+              y: center.y + radius * Math.sin(th),
+            });
           }
-        } else if (opts.selfLoopStyle === 'sideLoop') {
+        } else if (opts.selfLoopStyle === "sideLoop") {
           const side = selfSide(id, a.type);
-          const sideKey = `${id}\u0001${side > 0 ? 'right' : 'left'}`;
+          const sideKey = `${id}\u0001${side > 0 ? "right" : "left"}`;
           const L = 20 + k * (9 + width);
           // Sharing its side with loop-back ports: in the half towards the incoming flow.
-          const my = selfLoopAt.has(sideKey) && bySide.has(sideKey) ? cy - hh * 0.45 : cy;
+          const my =
+            selfLoopAt.has(sideKey) && bySide.has(sideKey)
+              ? cy - hh * 0.45
+              : cy;
           const h = Math.min(my === cy ? hh * 0.7 : hh * 0.3, 5 + k * 3);
           const x0 = cx + side * hw;
           const p0 = { x: x0, y: my - h };
           const p1 = { x: x0, y: my + h };
-          points = cubic(p0, { x: x0 + side * L * 1.25, y: my - h - L * 0.7 }, { x: x0 + side * L * 1.25, y: my + h + L * 0.7 }, p1, 24);
+          points = cubic(
+            p0,
+            { x: x0 + side * L * 1.25, y: my - h - L * 0.7 },
+            { x: x0 + side * L * 1.25, y: my + h + L * 0.7 },
+            p1,
+            24,
+          );
           center = { x: x0 + side * L * 0.9, y: my };
         } else {
           radius = 8;
           center = { x: cx + hw - 6 - k * 19, y: cy - hh };
         }
-        selfLoops.push({ node: id, type: a.type, weight: a.weight, avgLeadTime: a.avgLeadTime, width, style: opts.selfLoopStyle, points, center, radius });
+        selfLoops.push({
+          node: id,
+          type: a.type,
+          weight: a.weight,
+          avgLeadTime: a.avgLeadTime,
+          width,
+          style: opts.selfLoopStyle,
+          points,
+          center,
+          radius,
+        });
       });
     }
   }
@@ -1686,11 +2246,11 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
   // ------------------------------------------------------------------
   const T = (p: Pt): Pt => {
     switch (opts.direction) {
-      case 'LR':
+      case "LR":
         return { x: p.y, y: p.x };
-      case 'BT':
+      case "BT":
         return { x: p.x, y: -p.y };
-      case 'RL':
+      case "RL":
         return { x: -p.y, y: p.x };
       default:
         return { x: p.x, y: p.y };
@@ -1703,14 +2263,16 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       id: n.id,
       label: n.label,
       kind: n.kind,
-      types: [...n.types].sort((a, b) => (laneIdx.get(a) ?? 0) - (laneIdx.get(b) ?? 0)),
+      types: [...n.types].sort(
+        (a, b) => (laneIdx.get(a) ?? 0) - (laneIdx.get(b) ?? 0),
+      ),
       frequency: n.frequency,
       x: p.x,
       y: p.y,
       width: s.w,
       height: s.h,
-      objectType: n.kind !== 'activity' ? n.types[0] : undefined,
-      ...(grid && n.kind === 'activity' ? { typeBands: grid.bands(n.id) } : {}),
+      objectType: n.kind !== "activity" ? n.types[0] : undefined,
+      ...(grid && n.kind === "activity" ? { typeBands: grid.bands(n.id) } : {}),
     };
   });
   for (const r of routed) r.points = r.points.map(T);
@@ -1736,10 +2298,17 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       ? Math.max(0, ...laneOrder.map(labelWidth)) + 2 * LANE_LABEL_PAD
       : LANE_LABEL_HEIGHT + 2 * LANE_LABEL_PAD;
   const fMin = (bandTop[0] ?? 0) - Math.max(opts.rankGap * 0.5, labelRoom);
-  const fMax = (bandTop[nRanks - 1] ?? 0) + (bandH[nRanks - 1] ?? 0) + opts.rankGap * 0.5;
-  const labelAnchor: 'start' | 'middle' | 'end' =
-    opts.direction === 'LR' ? 'start' : opts.direction === 'RL' ? 'end' : 'middle';
-  const labelFlow = horizontal ? fMin + LANE_LABEL_PAD : fMin + LANE_LABEL_PAD + LANE_LABEL_HEIGHT / 2;
+  const fMax =
+    (bandTop[nRanks - 1] ?? 0) + (bandH[nRanks - 1] ?? 0) + opts.rankGap * 0.5;
+  const labelAnchor: "start" | "middle" | "end" =
+    opts.direction === "LR"
+      ? "start"
+      : opts.direction === "RL"
+        ? "end"
+        : "middle";
+  const labelFlow = horizontal
+    ? fMin + LANE_LABEL_PAD
+    : fMin + LANE_LABEL_PAD + LANE_LABEL_HEIGHT / 2;
   const lanes = laneOrder.map((t, i) => {
     const ext = extents.get(t)!;
     const own = grid?.laneSlots[i];
@@ -1758,7 +2327,13 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
       y: Math.min(a.y, b.y),
       width: Math.abs(b.x - a.x),
       height: Math.abs(b.y - a.y),
-      label: { x: at.x, y: at.y, anchor: labelAnchor, width: labelWidth(t), height: LANE_LABEL_HEIGHT },
+      label: {
+        x: at.x,
+        y: at.y,
+        anchor: labelAnchor,
+        width: labelWidth(t),
+        height: LANE_LABEL_HEIGHT,
+      },
     };
   });
   const allX = ranks.flat().map((i) => i.x);
@@ -1769,7 +2344,12 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     return { a: T({ x: cMin, y: f }), b: T({ x: cMax, y: f }) };
   });
 
-  const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  const bounds = {
+    minX: Infinity,
+    minY: Infinity,
+    maxX: -Infinity,
+    maxY: -Infinity,
+  };
   const grow = (p: Pt, pad = 0) => {
     bounds.minX = Math.min(bounds.minX, p.x - pad);
     bounds.minY = Math.min(bounds.minY, p.y - pad);
@@ -1799,10 +2379,11 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     return {
       type: t,
       lane: laneIdx.get(t)!,
-      blockTree: block ? describeBlock(block) : '—',
+      blockTree: block ? describeBlock(block) : "—",
       activities: typeActivities.get(t)?.size ?? 0,
-      backArcs: tArcs.filter((a) => typedClass.get(a.id) === 'back').length,
-      interleaveArcs: tArcs.filter((a) => typedClass.get(a.id) === 'interleave').length,
+      backArcs: tArcs.filter((a) => typedClass.get(a.id) === "back").length,
+      interleaveArcs: tArcs.filter((a) => typedClass.get(a.id) === "interleave")
+        .length,
     };
   });
 
@@ -1819,7 +2400,7 @@ export function computeLayout(graph: LabGraph, options: LayoutOptions, extras: L
     typeSummaries,
     metrics: {
       ...m,
-      backArcs: routed.filter((r) => r.cls === 'back').length,
+      backArcs: routed.filter((r) => r.cls === "back").length,
       width: Math.round(bounds.maxX - bounds.minX),
       height: Math.round(bounds.maxY - bounds.minY),
       ms: Math.round(now() - started),
@@ -1852,7 +2433,10 @@ function chamfer(points: Pt[], c: number): Pt[] {
     const cc = Math.min(c, dist(a, p) / 2, dist(p, b) / 2);
     const ua = unit({ x: a.x - p.x, y: a.y - p.y });
     const ub = unit({ x: b.x - p.x, y: b.y - p.y });
-    out.push({ x: p.x + ua.x * cc, y: p.y + ua.y * cc }, { x: p.x + ub.x * cc, y: p.y + ub.y * cc });
+    out.push(
+      { x: p.x + ua.x * cc, y: p.y + ua.y * cc },
+      { x: p.x + ub.x * cc, y: p.y + ub.y * cc },
+    );
   }
   out.push(pts[pts.length - 1]);
   return out;
@@ -1864,7 +2448,8 @@ function evenly(list: Attach[], avail: number, trackGap: number): number[] {
   if (n === 1) return [0];
   const widths = list.map((a) => Math.max(2, a.g.corridor));
   const pitch = avail / n;
-  if (pitch >= Math.max(...widths) + trackGap) return list.map((_, i) => -avail / 2 + pitch * (i + 0.5));
+  if (pitch >= Math.max(...widths) + trackGap)
+    return list.map((_, i) => -avail / 2 + pitch * (i + 0.5));
   const total = widths.reduce((s, w) => s + w, 0) + trackGap * (n - 1);
   const scale = total > avail && total > 0 ? avail / total : 1;
   let c = (-total * scale) / 2;
@@ -1880,7 +2465,11 @@ function evenly(list: Attach[], avail: number, trackGap: number): number[] {
  * `key` and get the positions closest (weighted least squares) to their keys
  * without overlapping.
  */
-function pav(items: Item[], key: (it: Item) => number, gap: (a: Item, b: Item) => number) {
+function pav(
+  items: Item[],
+  key: (it: Item) => number,
+  gap: (a: Item, b: Item) => number,
+) {
   if (items.length === 0) return;
   const keyed = items.map((it) => ({ it, k: key(it) }));
   keyed.sort((a, b) => a.k - b.k || a.it.tie - b.it.tie);
@@ -1890,14 +2479,20 @@ function pav(items: Item[], key: (it: Item) => number, gap: (a: Item, b: Item) =
     const b = keyed[i].it;
     offs.push(offs[i - 1] + (a.size + b.size) / 2 + gap(a, b));
   }
-  const blocks: Array<{ sw: number; swy: number; from: number; to: number }> = [];
+  const blocks: Array<{ sw: number; swy: number; from: number; to: number }> =
+    [];
   keyed.forEach(({ it, k }, i) => {
     blocks.push({ sw: it.w, swy: it.w * (k - offs[i]), from: i, to: i });
     while (blocks.length > 1) {
       const b = blocks[blocks.length - 1];
       const a = blocks[blocks.length - 2];
       if (a.swy / a.sw <= b.swy / b.sw) break;
-      blocks.splice(blocks.length - 2, 2, { sw: a.sw + b.sw, swy: a.swy + b.swy, from: a.from, to: b.to });
+      blocks.splice(blocks.length - 2, 2, {
+        sw: a.sw + b.sw,
+        swy: a.swy + b.swy,
+        from: a.from,
+        to: b.to,
+      });
     }
   });
   for (const b of blocks) {
@@ -1917,20 +2512,32 @@ function connections(groups: Group[], nodeItem: Map<string, Item>) {
   };
   for (const grp of groups) {
     const w = 1 + Math.log1p(grp.weight);
-    if (grp.cls === 'forward') {
+    if (grp.cls === "forward") {
       const chain = [nodeItem.get(grp.s)!, ...grp.chain, nodeItem.get(grp.t)!];
-      for (let i = 0; i + 1 < chain.length; i++) link(chain[i], chain[i + 1], w);
-    } else if (grp.cls === 'back' && grp.chain.length) {
-      const chain = [nodeItem.get(grp.t)!, ...[...grp.chain].reverse(), nodeItem.get(grp.s)!];
-      for (let i = 0; i + 1 < chain.length; i++) link(chain[i], chain[i + 1], w * 0.5);
+      for (let i = 0; i + 1 < chain.length; i++)
+        link(chain[i], chain[i + 1], w);
+    } else if (grp.cls === "back" && grp.chain.length) {
+      const chain = [
+        nodeItem.get(grp.t)!,
+        ...[...grp.chain].reverse(),
+        nodeItem.get(grp.s)!,
+      ];
+      for (let i = 0; i + 1 < chain.length; i++)
+        link(chain[i], chain[i + 1], w * 0.5);
     } else if (grp.channelItems.length > 1) {
-      for (let i = 0; i + 1 < grp.channelItems.length; i++) link(grp.channelItems[i], grp.channelItems[i + 1], w);
+      for (let i = 0; i + 1 < grp.channelItems.length; i++)
+        link(grp.channelItems[i], grp.channelItems[i + 1], w);
     }
   }
   return { up, down };
 }
 
-function layer(nodes: LabNode[], order: string[], dag: WArc[], opts: LayoutOptions): Map<string, number> {
+function layer(
+  nodes: LabNode[],
+  order: string[],
+  dag: WArc[],
+  opts: LayoutOptions,
+): Map<string, number> {
   const kind = new Map(nodes.map((n) => [n.id, n.kind]));
   const preds = new Map<string, WArc[]>();
   const succs = new Map<string, WArc[]>();
@@ -1942,7 +2549,7 @@ function layer(nodes: LabNode[], order: string[], dag: WArc[], opts: LayoutOptio
     preds.get(a.t)!.push(a);
     succs.get(a.s)!.push(a);
   });
-  const lb = (n: string) => (kind.get(n) === 'start' ? 0 : 1);
+  const lb = (n: string) => (kind.get(n) === "start" ? 0 : 1);
   const rank = new Map<string, number>();
   const fixUp = () => {
     for (const n of order) {
@@ -1951,7 +2558,7 @@ function layer(nodes: LabNode[], order: string[], dag: WArc[], opts: LayoutOptio
       rank.set(n, r);
     }
   };
-  if (opts.layering === 'longestPathBottom') {
+  if (opts.layering === "longestPathBottom") {
     const h = new Map<string, number>();
     for (const n of [...order].reverse()) {
       let v = 0;
@@ -1964,19 +2571,19 @@ function layer(nodes: LabNode[], order: string[], dag: WArc[], opts: LayoutOptio
   } else {
     fixUp();
   }
-  const laneTop = opts.terminalPlacement === 'laneTop';
-  if (opts.layering === 'compact') {
+  const laneTop = opts.terminalPlacement === "laneTop";
+  if (opts.layering === "compact") {
     for (let pass = 0; pass < 6; pass++) {
       const seq = pass % 2 === 0 ? [...order].reverse() : order;
       for (const n of seq) {
-        if (kind.get(n) !== 'activity') continue;
+        if (kind.get(n) !== "activity") continue;
         let lo = lb(n);
         for (const a of preds.get(n)!) lo = Math.max(lo, rank.get(a.s)! + 1);
         let hi = Infinity;
         const vals: Array<[number, number]> = [];
         for (const a of preds.get(n)!) vals.push([rank.get(a.s)! + 1, a.w]);
         for (const a of succs.get(n)!) {
-          if (laneTop && kind.get(a.t) === 'end') continue;
+          if (laneTop && kind.get(a.t) === "end") continue;
           hi = Math.min(hi, rank.get(a.t)! - 1);
           vals.push([rank.get(a.t)! - 1, a.w]);
         }
@@ -1998,17 +2605,19 @@ function layer(nodes: LabNode[], order: string[], dag: WArc[], opts: LayoutOptio
     fixUp();
   }
   // Terminals.
-  const actRanks = order.filter((n) => kind.get(n) === 'activity').map((n) => rank.get(n)!);
+  const actRanks = order
+    .filter((n) => kind.get(n) === "activity")
+    .map((n) => rank.get(n)!);
   const maxAct = Math.max(1, ...actRanks);
   for (const n of order) {
     const k = kind.get(n);
-    if (k === 'start') {
+    if (k === "start") {
       if (laneTop) rank.set(n, 0);
       else {
         const s = succs.get(n)!.map((a) => rank.get(a.t)!);
         rank.set(n, Math.max(0, (s.length ? Math.min(...s) : 1) - 1));
       }
-    } else if (k === 'end') {
+    } else if (k === "end") {
       if (laneTop) rank.set(n, maxAct + 1);
       else {
         const p = preds.get(n)!.map((a) => rank.get(a.s)!);
@@ -2019,25 +2628,37 @@ function layer(nodes: LabNode[], order: string[], dag: WArc[], opts: LayoutOptio
   return rank;
 }
 
-function nodeScreenSize(n: LabNode, opts: LayoutOptions, horizontal: boolean): { w: number; h: number } {
-  if (n.kind !== 'activity') {
+function nodeScreenSize(
+  n: LabNode,
+  opts: LayoutOptions,
+  horizontal: boolean,
+): { w: number; h: number } {
+  if (n.kind !== "activity") {
     switch (opts.terminalStyle) {
-      case 'dot':
+      case "dot":
         return { w: 12, h: 12 };
-      case 'bar':
+      case "bar":
         return horizontal ? { w: 8, h: 36 } : { w: 36, h: 8 };
-      case 'pill':
-        return { w: Math.min(180, Math.max(60, n.label.length * CHAR_W + 30)), h: 24 };
+      case "pill":
+        return {
+          w: Math.min(180, Math.max(60, n.label.length * CHAR_W + 30)),
+          h: 24,
+        };
       default:
         return { w: 26, h: 26 };
     }
   }
-  if (opts.nodeStyle === 'minimal') {
-    return { w: Math.min(240, n.label.length * CHAR_W + 26), h: opts.showFrequencies ? 34 : 24 };
+  if (opts.nodeStyle === "minimal") {
+    return {
+      w: Math.min(240, n.label.length * CHAR_W + 26),
+      h: opts.showFrequencies ? 34 : 24,
+    };
   }
-  const w = opts.fitNodeWidth ? Math.min(230, Math.max(90, n.label.length * CHAR_W + 32)) : 150;
+  const w = opts.fitNodeWidth
+    ? Math.min(230, Math.max(90, n.label.length * CHAR_W + 32))
+    : 150;
   const h = opts.showFrequencies ? 44 : 34;
-  return { w, h: opts.nodeStyle === 'pill' ? h - 4 : h };
+  return { w, h: opts.nodeStyle === "pill" ? h - 4 : h };
 }
 
 function makeWidthScale(arcs: LabArc[], opts: LayoutOptions) {
@@ -2053,21 +2674,21 @@ function makeWidthScale(arcs: LabArc[], opts: LayoutOptions) {
   }
   sortedType.forEach((l) => l.sort((a, b) => a - b));
   return (w: number, type: string) => {
-    const per = opts.widthNormalization === 'perType';
-    const M = per ? maxType.get(type) ?? maxAll : maxAll;
+    const per = opts.widthNormalization === "perType";
+    const M = per ? (maxType.get(type) ?? maxAll) : maxAll;
     let f: number;
     switch (opts.widthScale) {
-      case 'constant':
+      case "constant":
         f = 1;
         break;
-      case 'linear':
+      case "linear":
         f = w / M;
         break;
-      case 'log':
+      case "log":
         f = Math.log1p(w) / Math.log1p(M);
         break;
-      case 'rank': {
-        const list = per ? sortedType.get(type) ?? sortedAll : sortedAll;
+      case "rank": {
+        const list = per ? (sortedType.get(type) ?? sortedAll) : sortedAll;
         let i = 0;
         while (i < list.length && list[i] < w) i++;
         f = list.length > 1 ? i / (list.length - 1) : 1;
@@ -2077,12 +2698,19 @@ function makeWidthScale(arcs: LabArc[], opts: LayoutOptions) {
         f = Math.sqrt(w) / Math.sqrt(M);
     }
     f = Math.max(0, Math.min(1.5, f));
-    return opts.minWidth + (opts.maxWidth - opts.minWidth) * Math.min(1, f) + Math.max(0, f - 1) * opts.maxWidth * 0.3;
+    return (
+      opts.minWidth +
+      (opts.maxWidth - opts.minWidth) * Math.min(1, f) +
+      Math.max(0, f - 1) * opts.maxWidth * 0.3
+    );
   };
 }
 
 function mergedWidth(widths: number[], opts: LayoutOptions) {
-  return Math.min(opts.maxWidth * 1.6, Math.sqrt(widths.reduce((s, w) => s + w * w, 0)));
+  return Math.min(
+    opts.maxWidth * 1.6,
+    Math.sqrt(widths.reduce((s, w) => s + w * w, 0)),
+  );
 }
 
 function emptyResult(notes: string[], started: number): LayoutResult {
@@ -2097,7 +2725,17 @@ function emptyResult(notes: string[], started: number): LayoutResult {
     bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
     laneOrder: [],
     typeSummaries: [],
-    metrics: { crossings: 0, overlaps: 0, nodeHits: 0, totalLength: 0, bends: 0, backArcs: 0, width: 0, height: 0, ms: Math.round(now() - started) },
+    metrics: {
+      crossings: 0,
+      overlaps: 0,
+      nodeHits: 0,
+      totalLength: 0,
+      bends: 0,
+      backArcs: 0,
+      width: 0,
+      height: 0,
+      ms: Math.round(now() - started),
+    },
     notes,
   };
 }
