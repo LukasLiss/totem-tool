@@ -10,6 +10,7 @@ Each linked page gives a short introduction to the feature with a screenshot.
 
 * OCEL 2.0 File import (SQLite, XML, JSON, CSV)
 * [Case-centric log import (XES, CSV, Excel)](docs/user-guide/case-centric-import.md) through a column-mapping dialog
+* [Filtering](docs/user-guide/filters.md) by time, object types, activities, attribute values, object relations, start/end activity, object lifespan, variants and SQL — globally or per component
 * Analysis
    * [Process Area Discovery](docs/user-guide/process-area-discovery.md)
    * [TOTeM Discovery](docs/user-guide/totem-discovery.md)

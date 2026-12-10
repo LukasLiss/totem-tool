@@ -22,7 +22,7 @@ import axios from 'axios';
 import { API_BASE_URL } from '@/config/api';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
 import { isCancelledError } from '@/store/computationStore';
-import ComputationStatus from '@/components/ComputationStatus';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import { Button } from '@/components/ui/button';
 import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
 import {
@@ -37,6 +37,8 @@ import { ControlPill } from '@/components/canvas/ControlPill';
 import type { PillRegion, PillSpot } from '@/components/canvas/pillSpots';
 import { FIT_GAP, bestFit, pillRect } from '@/components/canvas/canvasFit';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import { createViewGlide, glideDuration } from '@/components/canvas/viewGlide';
+import { fadeInStyle, useFadeIn } from '@/components/canvas/fadeIn';
 import { useFitAvoidRects } from '@/components/canvas/useFitAvoidRects';
 import { textColorForBackground } from '../utils/objectColors';
 import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
@@ -399,6 +401,21 @@ function TotemMinerVisualizer({
   // Pan & zoom
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  // The zoom and fit buttons glide (viewGlide); the wheel, a pinch and
+  // dragging stay immediate and stop a glide still running. A fit glide runs
+  // until fitGlideUntil: the fit effect continues it instead of jumping.
+  const viewRef = useRef({ zoom: 1, x: 0, y: 0 });
+  viewRef.current = { zoom, x: pan.x, y: pan.y };
+  const viewGlide = useMemo(() => createViewGlide(), []);
+  useEffect(() => () => viewGlide.cancel(), [viewGlide]);
+  const fitGlideUntil = useRef(0);
+  // A new model is hidden until fitted, then fades in (fadeIn, as the process areas).
+  const { hidden: awaitingFit, hideFirstFor, reveal: revealModel } = useFadeIn();
+  const applyView = useCallback((view: { zoom: number; x: number; y: number }) => {
+    viewRef.current = view;
+    setZoom(view.zoom);
+    setPan({ x: view.x, y: view.y });
+  }, []);
   const [panLocked, setPanLocked] = useState(true);
   const isPanning = useRef(false);
   const panStart = useRef({ x: 0, y: 0 });
@@ -607,8 +624,10 @@ function TotemMinerVisualizer({
       const initialLayout = computeTotemHubLayout(nodeIds, edges, LAYOUT_SPACE.width, LAYOUT_SPACE.height, nodeWidth);
       setLayoutPositions(initialLayout);
       setFitted(true);
+      // Fades in only the first time per log (fadeIn).
+      hideFirstFor(eventLogId);
     }
-  }, [nodeIds, edges, layoutPositions.size]);
+  }, [nodeIds, edges, layoutPositions.size, hideFirstFor, eventLogId]);
 
   useEffect(() => {
     setLayoutPositions(new Map());
@@ -648,7 +667,7 @@ function TotemMinerVisualizer({
     [avoidRects, pillRegion],
   );
   /** The whole model as large as fits clear of the controls (bestFit), centred while it has room. */
-  const placeFitted = useCallback(() => {
+  const placeFitted = useCallback((duration = 0) => {
     if (layoutNodes.length === 0 || !stableSvgSize) return;
     // What is drawn, measured (in layout units: the box before the view's
     // pan and zoom); without a measurement, the node boxes plus the room for
@@ -672,12 +691,18 @@ function TotemMinerVisualizer({
       FIT_MAX_ZOOM,
     );
     const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fit.scale));
-    setZoom(nz);
-    setPan({ x: fit.x - minX * nz, y: fit.y - minY * nz });
-  }, [layoutNodes, stableSvgSize, fitAvoid]);
+    const target = { zoom: nz, x: fit.x - minX * nz, y: fit.y - minY * nz };
+    if (duration > 0) {
+      viewGlide.start(viewRef.current, target, applyView, duration);
+    } else {
+      viewGlide.cancel();
+      applyView(target);
+    }
+    revealModel();
+  }, [layoutNodes, stableSvgSize, fitAvoid, viewGlide, applyView, revealModel]);
   // In the fit mode, fit whenever the layout, the box or a control changes.
   useEffect(() => {
-    if (fitted) placeFitted();
+    if (fitted) placeFitted(Math.max(0, fitGlideUntil.current - performance.now()));
   }, [fitted, placeFitted]);
 
   /**
@@ -688,12 +713,14 @@ function TotemMinerVisualizer({
    */
   useCanvasGestures(svgRef, !panLocked, {
     onPan: (dx, dy) => {
+      viewGlide.cancel();
       setFitted(false);
       setPan((p) => ({ x: p.x + dx, y: p.y + dy }));
     },
     onZoom: (scale, clientX, clientY) => {
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect) return;
+      viewGlide.cancel();
       setFitted(false);
       const cursorX = clientX - rect.left;
       const cursorY = clientY - rect.top;
@@ -718,30 +745,32 @@ function TotemMinerVisualizer({
     const centerX = rect.width / 2;
     const centerY = rect.height / 2;
 
-    setZoom((z) => {
-      const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * factor));
-      setPan((p) => ({
-        x: centerX - (centerX - p.x) * (newZoom / z),
-        y: centerY - (centerY - p.y) * (newZoom / z),
-      }));
-      return newZoom;
-    });
+    const from = viewRef.current;
+    const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, from.zoom * factor));
+    viewGlide.start(from, {
+      zoom: newZoom,
+      x: centerX - (centerX - from.x) * (newZoom / from.zoom),
+      y: centerY - (centerY - from.y) * (newZoom / from.zoom),
+    }, applyView);
   };
 
   const handleZoomIn = () => zoomToCenter(1.2);
   const handleZoomOut = () => zoomToCenter(1 / 1.2);
   /** Back to the fit mode. */
   const handleFit = () => {
+    const duration = glideDuration();
+    fitGlideUntil.current = performance.now() + duration;
     setFitted(true);
-    placeFitted();
+    placeFitted(duration);
   };
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     if (panLocked || e.button !== 0) return;
+    viewGlide.cancel();
     isPanning.current = true;
     panStart.current = { x: e.clientX, y: e.clientY };
     panOrigin.current = { x: pan.x, y: pan.y };
-  }, [pan, panLocked]);
+  }, [pan, panLocked, viewGlide]);
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     if (!isPanning.current) return;
     setFitted(false);
@@ -1169,18 +1198,14 @@ function TotemMinerVisualizer({
 
       {/* Loading */}
       {(loading || !stableSvgSize) && (
-        <div style={{ position: 'absolute', inset: 0, zIndex: 30, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,255,255,0.65)', backdropFilter: 'blur(4px)' }}>
-          <ComputationStatus
-            fileId={eventLogId}
-            urlIncludes="/discover_totem/"
-            fallback={(
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderRadius: 8, border: '1px solid #e2e8f0', background: 'white', padding: '10px 20px', boxShadow: '0 2px 12px rgba(0,0,0,0.08)' }}>
-                <div style={{ width: 16, height: 16, borderRadius: '50%', border: '2.5px solid #2563eb', borderTopColor: 'transparent', animation: 'totem-spin 0.8s linear infinite' }} />
-                <span style={{ fontSize: 13, fontWeight: 500, color: '#475569' }}>Discovering TOTeM model…</span>
-              </div>
-            )}
-          />
-        </div>
+        <WidgetStatus
+          kind="running"
+          overlay
+          label="Discovering TOTeM model…"
+          fileId={eventLogId}
+          urlIncludes="/discover_totem/"
+          cancellable
+        />
       )}
 
       {/* SVG graph */}
@@ -1188,7 +1213,7 @@ function TotemMinerVisualizer({
         ref={svgRef}
         width={svgSize.width}
         height={svgSize.height}
-        style={{ display: 'block', userSelect: 'none' }}
+        style={{ display: 'block', userSelect: 'none', ...fadeInStyle(awaitingFit) }}
       >
         <defs>
           <style>{`@keyframes totem-spin { to { transform: rotate(360deg); } }`}</style>
@@ -1211,7 +1236,10 @@ function TotemMinerVisualizer({
         </div>
       )}
 
-      {/* The shared control pill, movable: zoom, fit and lock first, then the card's own controls. */}
+      {/* The shared control pill, movable: zoom, fit and lock first, then the
+          card's own controls. Only with a result, or after an error (the τ
+          slider of the analysis page is in it): before that there is nothing to zoom. */}
+      {(rawData || error) && (
       <ControlPill spots={TOTEM_PILL_SPOTS} storageKey={embedded ? 'totemminer:embedded' : 'totemminer'} onRegionChange={setPillRegion}>
         <Button type="button" variant="outline" size="icon" onClick={handleZoomIn} className="rounded-full h-9 w-9" title="Zoom in">
           <Plus className="h-4 w-4" />
@@ -1244,6 +1272,7 @@ function TotemMinerVisualizer({
         </Button>
         {pillExtras}
       </ControlPill>
+      )}
 
       {/* Legend — bottom right */}
     </div>

@@ -4,6 +4,49 @@ Pure functions shared by the event-log endpoints; the only state is the
 ``db`` handle passed in.
 """
 
+import json
+import logging
+
+from totem_lib.ocel import FilterRuleError, normalize_rule
+
+logger = logging.getLogger(__name__)
+
+# Every key `_parse_filter_params` may produce. `rules` holds the advanced
+# filter rules (attribute, relation, lifespan, variant, SQL, …) as a list of
+# normalized `{"type", "params"}` dicts; see totem_lib.ocel.filter_rules.
+FILTER_KEYS = ("after", "before", "activities", "object_types", "rules")
+
+
+def _has_filter(fp) -> bool:
+    """Whether the parsed filter params restrict the log at all."""
+    return any(k in fp for k in FILTER_KEYS)
+
+
+def _parse_filter_rules(raw):
+    """The advanced rules of a ``?filter_rules=`` JSON list, normalized.
+
+    The frontend only sends rules its dialogs validated, so a malformed one
+    means version skew or tampering. It is dropped (and logged) rather than
+    failing every endpoint that honours the filter; ``apply_filters`` is the
+    place that reports bad rules to the user.
+    """
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        logger.warning("Ignoring unparsable filter_rules parameter")
+        return []
+    if not isinstance(data, list):
+        return []
+    rules = []
+    for item in data:
+        if isinstance(item, dict) and item.get("enabled") is False:
+            continue
+        try:
+            rules.append(normalize_rule(item))
+        except FilterRuleError as exc:
+            logger.warning("Ignoring invalid filter rule: %s", exc)
+    return rules
+
 
 def _should_use_cache(request) -> bool:
     """Check if the request should use cache (default: True).
@@ -59,6 +102,11 @@ def _parse_filter_params(request):
             result["before"] = int(raw_before)
         except (ValueError, TypeError):
             pass
+    raw_rules = request.query_params.get("filter_rules")
+    if raw_rules:
+        rules = _parse_filter_rules(raw_rules)
+        if rules:
+            result["rules"] = rules
     return result
 
 

@@ -74,12 +74,17 @@ function EndMarker({ x, y, dir, kind }: Marker) {
   );
 }
 
+// Without the level captions the draft ends just right of the rightmost area.
+const WIDTH_WITHOUT_LEVELS = 276;
+
 const ProcessAreaSketch: React.FC<{
   /** Sizing of the SVG; defaults to the full width, at most `max-w-sm`. */
   className?: string;
-}> = ({ className }) => (
+  /** The level captions on the right; off, the draft is cropped to the areas. */
+  showLevels?: boolean;
+}> = ({ className, showLevels = true }) => (
   <svg
-    viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+    viewBox={`0 0 ${showLevels ? WIDTH : WIDTH_WITHOUT_LEVELS} ${HEIGHT}`}
     className={cn("mx-auto block", className ?? "w-full max-w-sm")}
     role="img"
     aria-label="Layout sketch of the process area"
@@ -122,7 +127,7 @@ const ProcessAreaSketch: React.FC<{
     {LINKS.flatMap(({ ends }, i) => ends.map((end, j) => <EndMarker key={`${i}-${j}`} {...end} />))}
 
     {/* Level captions on the right; the number of object types is a placeholder. */}
-    {LEVEL_Y.map((y, row) => (
+    {showLevels && LEVEL_Y.map((y, row) => (
       <g key={row}>
         <text x={280} y={y - 3} dominantBaseline="central" fontSize={5.5} fontWeight={700} letterSpacing={0.4} fill="var(--foreground)">
           LEVEL {LEVEL_Y.length - 1 - row}

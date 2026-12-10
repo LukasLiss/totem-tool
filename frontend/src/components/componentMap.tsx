@@ -3,23 +3,13 @@ import { Button } from '@/components/ui/button'; // ShadCN Button
 import {
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import { GridStackNode } from 'gridstack';
 import type { SelectedFile } from '@/contexts/SelectedFileContext';
 import { processFile } from '@/api/fileApi';
-import { Input } from '@/components/ui/input';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import { API_BASE_URL } from '@/config/api';
-import {
-  IMAGE_ASSET_ACCEPT,
-  extractImageAssetApiError,
-  imageAssetSrc,
-  listImageAssets,
-  uploadImageAsset,
-  type ImageAsset as ImageAssetInfo,
-} from '@/api/imageAssetsApi';
+import { imageAssetSrc } from '@/api/imageAssetsApi';
 import VariantsExplorer from '@/react_component/VariantsExplorer';
 import {
   DEFAULT_PROCESS_AREA_COLUMNS,
@@ -44,13 +34,17 @@ import { axisOptionLabel } from '@/react_component/dottedChart/dottedChartAxisOp
 import { useDottedChartOptions } from '@/react_component/dottedChart/useDottedChartOptions';
 import DottedChartSketch from './DottedChartSketch';
 import DottedChartSettingsBody from './DottedChartSettingsDialog';
+import ImageSettingsBody, { type ImageSettings } from './ImageSettingsDialog';
+import { ImageTile } from './tiles/tile-previews';
 import ProcessAreaSketch from './ProcessAreaSketch';
 import TotemModelSketch from './TotemModelSketch';
+import TotemMinerSettingsBody from './TotemMinerSettingsDialog';
 import { GRAPH_SKETCH_MAX_WIDTH } from './sketchScale';
 import OcdfgSketch from './OcdfgSketch';
 import OcdfgSettingsBody, { type OcdfgSettings } from './OcdfgSettingsDialog';
 import OcpnSketch from './OcpnSketch';
 import OcpnSettingsBody from './OcpnSettingsDialog';
+import OcpnReplaySettingsBody from './OcpnReplaySettingsDialog';
 import OccnSketch from './OccnSketch';
 import OccnSettingsBody from './OccnSettingsDialog';
 import VariantsSketch from './VariantsSketch';
@@ -68,7 +62,6 @@ import NewOCDFGVisualizer from '@/react_component/NewOCDFGVisualizer';
 import NewOCDFGVariantsVisualizer from '@/react_component/NewOCDFGVariantsVisualizer';
 import OCPNVisualizer from '@/react_component/OCPNVisualizer';
 import OcpnFlattenedReplay from '@/components/ocpn-flattened-replay/OcpnFlattenedReplay';
-import { listAssets, type ProjectAsset } from '@/api/assetsApi';
 import { toast } from "sonner";
 import { saveOcdfgWidgetLayout } from "@/api/dashboardApi";
 import type { SaveLayout } from "@/react_component/ocdfg-layout/useLayoutOptions";
@@ -83,18 +76,6 @@ import WidgetDraftTile from './WidgetDraftTile';
 import SqlTableSketch from './SqlTableSketch';
 import { discoveryKey, useColumnDiscovery } from './sql-widgets/sqlWidgetUtils';
 import SqlTableSettingsDialog, { type SqlTableSettings } from './SqlTableSettingsDialog';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { ChevronDown } from 'lucide-react';
 import SqlQueryEditor, {
   SQL_QUERY_DEFAULT,
   type LinkedQuery,
@@ -199,6 +180,8 @@ export interface ComponentProps {
     // OCCNComponent properties
     relative_occurrence_threshold?: number;
     object_types?: string;
+    // TotemMinerComponent properties: the τ the canvas opens with
+    tau?: number;
     // ProcessAreaComponent properties
     algorithm?: ProcessAreaAlgorithm;
     w_temporal?: number;
@@ -501,7 +484,7 @@ export const NumberOfEventsComponent: React.FC<ComponentProps> = ({ selectedFile
   const effectiveFilterVersion = filterEnabled ? filterVersion : 0;
 
   const [, setIsLoading] = useState(false);
-  const [, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const handleProcessFile = async () => {
@@ -532,7 +515,15 @@ export const NumberOfEventsComponent: React.FC<ComponentProps> = ({ selectedFile
       <Card className="w-full h-full rounded-none flex flex-col gap-0 pt-0">
         <WidgetHeader label="Number of Events" filterEnabled={filterEnabled} onToggleFilter={() => setFilterEnabled(p => !p)} fileId={selectedFile?.id} onLocalFilterChange={handleLocalFilterChange} localFilterParams={localFilterParams} />
         <CardContent className="flex-1 flex items-center justify-center">
-          <p className="text-2xl font-bold">{processedResult || 'Loading...'}</p>
+          {!selectedFile?.id ? (
+            <WidgetStatus kind="empty" message="Select an event log to count its events." />
+          ) : error ? (
+            <WidgetStatus kind="error" message={error} />
+          ) : processedResult == null ? (
+            <WidgetStatus kind="running" label="Counting events…" fileId={selectedFile.id} urlIncludes="/NoE/" />
+          ) : (
+            <p className="text-2xl font-bold">{processedResult}</p>
+          )}
         </CardContent>
       </Card>
     </div>
@@ -540,31 +531,12 @@ export const NumberOfEventsComponent: React.FC<ComponentProps> = ({ selectedFile
 };
 
 
-// ImageComponent: shows an image from the project asset store. In edit mode
-// the user picks a stored image (or uploads a new one, which lands in the
-// asset store) and chooses standard positioning options; in view mode the
-// image is rendered with the chosen object-fit/object-position on a white
-// background.
-const IMAGE_FIT_OPTIONS: Array<{ value: string; label: string; hint: string }> = [
-  { value: 'contain', label: 'Scale to fit', hint: 'Whole image visible, aspect ratio kept' },
-  { value: 'cover', label: 'Fill (crop)', hint: 'Fills the box, aspect ratio kept, edges cropped' },
-  { value: 'fill', label: 'Stretch', hint: 'Fills the box, aspect ratio NOT kept' },
-  { value: 'none', label: 'Original size', hint: 'No scaling, may be cropped' },
-  { value: 'scale-down', label: 'Scale down only', hint: 'Like "Scale to fit", but never enlarges' },
-];
-
-const IMAGE_ALIGNMENT_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'center', label: 'Center' },
-  { value: 'top', label: 'Top' },
-  { value: 'bottom', label: 'Bottom' },
-  { value: 'left', label: 'Left' },
-  { value: 'right', label: 'Right' },
-  { value: 'top left', label: 'Top left' },
-  { value: 'top right', label: 'Top right' },
-  { value: 'bottom left', label: 'Bottom left' },
-  { value: 'bottom right', label: 'Bottom right' },
-];
-
+// ImageComponent: shows an image from the project asset store with the
+// chosen object-fit/object-position on a white background. In edit mode the
+// tile shows the image exactly as on the dashboard (or a placeholder) with a
+// draft label, like the text box; a double-click opens the settings popup,
+// which gets the tile's size so its preview has the tile's proportions (see
+// ImageSettingsDialog).
 export const ImageComponent: React.FC<ComponentProps> = ({
   node,
   onUpdate,
@@ -572,10 +544,6 @@ export const ImageComponent: React.FC<ComponentProps> = ({
   selectedFile,
 }) => {
   const projectId = selectedFile?.project as number | undefined;
-  const [assets, setAssets] = useState<ImageAssetInfo[]>([]);
-  const [loadingAssets, setLoadingAssets] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [assetId, setAssetId] = useState<number | null>(node.image_asset ?? null);
   const [assetUrl, setAssetUrl] = useState<string | null>(node.image_asset_url ?? null);
   const [fit, setFit] = useState<string>(node.image_fit ?? 'contain');
@@ -588,70 +556,19 @@ export const ImageComponent: React.FC<ComponentProps> = ({
     setAlignment(node.image_alignment ?? 'center');
   }, [node.image_asset, node.image_asset_url, node.image_fit, node.image_alignment]);
 
-  // Load the project's image assets while editing so the user can pick one.
-  useEffect(() => {
-    if (!isEditMode || !projectId) return;
-    let cancelled = false;
-    setLoadingAssets(true);
-    listImageAssets(projectId)
-      .then((data) => {
-        if (!cancelled) setAssets(data);
-      })
-      .catch(() => toast.error('Image assets could not be loaded'))
-      .finally(() => {
-        if (!cancelled) setLoadingAssets(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isEditMode, projectId]);
-
-  const selectAsset = (asset: ImageAssetInfo | null) => {
-    setAssetId(asset?.id ?? null);
-    setAssetUrl(asset?.url ?? null);
+  // The popup's settings, applied to the tile and pushed onto the GridStack
+  // node (the same fields the edit form used to write one by one).
+  const applySettings = (next: ImageSettings) => {
+    setAssetId(next.assetId);
+    setAssetUrl(next.assetUrl);
+    setFit(next.fit);
+    setAlignment(next.alignment);
     onUpdate?.({
-      image_asset: asset?.id ?? null,
-      image_asset_url: asset?.url ?? null,
+      image_asset: next.assetId,
+      image_asset_url: next.assetUrl,
+      image_fit: next.fit,
+      image_alignment: next.alignment,
     });
-  };
-
-  const handleFitChange = (value: string) => {
-    setFit(value);
-    onUpdate?.({ image_fit: value });
-  };
-
-  const handleAlignmentChange = (value: string) => {
-    setAlignment(value);
-    onUpdate?.({ image_alignment: value });
-  };
-
-  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file || !projectId) return;
-
-    setUploading(true);
-    setUploadError(null);
-    const baseName = file.name.replace(/\.[^.]+$/, '') || 'Image';
-    try {
-      let created: ImageAssetInfo;
-      try {
-        created = await uploadImageAsset({ projectId, name: baseName, file });
-      } catch {
-        // Most likely a duplicate name — retry once with a unique suffix.
-        created = await uploadImageAsset({
-          projectId,
-          name: `${baseName} (${new Date().toISOString().slice(0, 19).replace('T', ' ')})`,
-          file,
-        });
-      }
-      setAssets((current) => [...current, created]);
-      selectAsset(created);
-    } catch (error) {
-      setUploadError(extractImageAssetApiError(error).message);
-    } finally {
-      setUploading(false);
-    }
   };
 
   // Resolve what to render: asset-store image first, legacy upload second.
@@ -661,177 +578,86 @@ export const ImageComponent: React.FC<ComponentProps> = ({
       : `${API_BASE_URL}${node.image.startsWith('/') ? '' : '/'}${node.image}`
     : null;
   const src = imageAssetSrc(assetUrl) ?? legacySrc;
-  const selectedAsset = assets.find((asset) => asset.id === assetId) ?? null;
 
-  if (isEditMode) {
-    const fitOption = IMAGE_FIT_OPTIONS.find((o) => o.value === fit);
-    return (
-      <Card className="w-full h-full rounded-none overflow-auto">
-        <CardHeader>
-          <CardTitle>Image Settings</CardTitle>
-          <CardDescription>
-            Pick an image from the project's asset store or upload a new one.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label>Image</Label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  className="w-full justify-between font-normal"
-                  disabled={!projectId}
-                >
-                  <span className="truncate">
-                    {selectedAsset?.name ??
-                      (assetId != null ? `Image #${assetId}` : 'Select an image')}
-                  </span>
-                  <ChevronDown className="h-4 w-4 opacity-50" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="max-h-72 w-[280px] overflow-y-auto">
-                <DropdownMenuLabel>Project images</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup
-                  value={assetId != null ? String(assetId) : ''}
-                  onValueChange={(value) =>
-                    selectAsset(assets.find((asset) => String(asset.id) === value) ?? null)
-                  }
-                >
-                  <DropdownMenuRadioItem value="">None</DropdownMenuRadioItem>
-                  {assets.map((asset) => (
-                    <DropdownMenuRadioItem key={asset.id} value={String(asset.id)}>
-                      <span className="truncate">{asset.name}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {loadingAssets && (
-              <p className="text-xs text-muted-foreground">Loading images…</p>
-            )}
-            {!projectId && (
-              <p className="text-xs text-muted-foreground">
-                Select an event log to see the project's images.
-              </p>
-            )}
-            {projectId && !loadingAssets && assets.length === 0 && (
-              <p className="text-xs text-muted-foreground">
-                No images in this project yet — upload one below or in
-                Project Assets &gt; Images.
-              </p>
-            )}
-          </div>
+  // Edit mode: the popup, opened with the tile's size (layout size, unaffected
+  // by any zoom transform), so the preview fits the image as the tile does.
+  const tileRef = React.useRef<HTMLDivElement>(null);
+  const [editFrame, setEditFrame] = useState<{ width: number; height: number } | null>(null);
+  const openSettings = () => {
+    const tile = tileRef.current;
+    if (tile) setEditFrame({ width: Math.max(1, tile.offsetWidth), height: Math.max(1, tile.offsetHeight) });
+  };
 
-          <div className="space-y-2">
-            <Label htmlFor={`image-upload-${node.component_id}`}>
-              Upload new image to the asset store
-            </Label>
-            <Input
-              id={`image-upload-${node.component_id}`}
-              type="file"
-              accept={IMAGE_ASSET_ACCEPT}
-              onChange={handleFileUpload}
-              disabled={uploading || !projectId}
-            />
-            {uploading && <p className="text-xs text-muted-foreground">Uploading…</p>}
-            {uploadError && <p className="text-xs text-destructive">{uploadError}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label>Positioning</Label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="w-full justify-between font-normal">
-                  <span className="truncate">{fitOption?.label ?? fit}</span>
-                  <ChevronDown className="h-4 w-4 opacity-50" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-[280px]">
-                <DropdownMenuLabel>Positioning</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup value={fit} onValueChange={handleFitChange}>
-                  {IMAGE_FIT_OPTIONS.map((option) => (
-                    <DropdownMenuRadioItem
-                      key={option.value}
-                      value={option.value}
-                      className="items-start py-2"
-                    >
-                      <div className="flex flex-col">
-                        <span className="text-sm">{option.label}</span>
-                        <span className="text-xs text-muted-foreground">{option.hint}</span>
-                      </div>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {fitOption && (
-              <p className="text-xs text-muted-foreground">{fitOption.hint}</p>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <Label>Alignment</Label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="w-full justify-between font-normal">
-                  <span className="truncate">
-                    {IMAGE_ALIGNMENT_OPTIONS.find((o) => o.value === alignment)?.label ??
-                      alignment}
-                  </span>
-                  <ChevronDown className="h-4 w-4 opacity-50" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-[200px]">
-                <DropdownMenuRadioGroup
-                  value={alignment}
-                  onValueChange={handleAlignmentChange}
-                >
-                  {IMAGE_ALIGNMENT_OPTIONS.map((option) => (
-                    <DropdownMenuRadioItem key={option.value} value={option.value}>
-                      {option.label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          {src && (
-            <div className="space-y-2">
-              <Label>Preview</Label>
-              <div className="h-32 w-full overflow-hidden rounded-md border bg-white">
-                <img
-                  src={src}
-                  alt="Preview"
-                  className="h-full w-full"
-                  style={{ objectFit: fit as React.CSSProperties['objectFit'], objectPosition: alignment }}
-                />
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    );
-  }
-
-  // VIEW MODE
-  return (
+  const image = (
     <div className="h-full w-full overflow-hidden bg-white">
       {src ? (
         <img
           src={src}
-          alt={selectedAsset?.name ?? 'Dashboard image'}
+          alt="Dashboard image"
           className="h-full w-full"
           style={{ objectFit: fit as React.CSSProperties['objectFit'], objectPosition: alignment }}
         />
+      ) : isEditMode ? (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-xs text-muted-foreground">
+          <ImageTile />
+          No image selected yet
+        </div>
       ) : (
         <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
           No image selected
         </div>
       )}
+    </div>
+  );
+
+  if (!isEditMode) return image;
+
+  return (
+    // The real image, like the text box: a label in the corner, double-click
+    // (or Enter / Space) opens the settings popup.
+    <div
+      ref={tileRef}
+      className="group relative h-full w-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      role="button"
+      tabIndex={0}
+      aria-label="Edit image"
+      onDoubleClick={openSettings}
+      onKeyDown={(e) => {
+        // Only keys on the tile itself; the popup's events bubble up here through React.
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          openSettings();
+        }
+      }}
+    >
+      {image}
+      <span className="pointer-events-none absolute left-2 top-1.5 rounded bg-background/80 px-1.5 text-xs font-medium text-muted-foreground">
+        Image
+      </span>
+      <span className="pointer-events-none absolute inset-x-0 bottom-1.5 text-center text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+        <span className="rounded bg-background/80 px-1.5">Double-click to edit</span>
+      </span>
+      <ChartSettingsDialog
+        open={editFrame !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditFrame(null);
+        }}
+      >
+        {editFrame && (
+          <ImageSettingsBody
+            id={`image-${node.component_id}`}
+            projectId={projectId}
+            initial={{ assetId, assetUrl, fit, alignment }}
+            frame={editFrame}
+            legacySrc={legacySrc}
+            onApply={(next) => {
+              applySettings(next);
+              setEditFrame(null);
+            }}
+            onCancel={() => setEditFrame(null)}
+          />
+        )}
+      </ChartSettingsDialog>
     </div>
   );
 };
@@ -1042,55 +868,56 @@ export const VariantsComponent: React.FC<ComponentProps> = ({
   // VIEW MODE: Render VariantsExplorer with stored settings
   const areaColumns = { executionColumn: areaExecutionColumn, variantColumn: areaVariantColumn };
   return (
-    <div className="w-full h-full flex flex-col">
-      <WidgetHeader label="Variants Explorer" filterEnabled={filterEnabled} onToggleFilter={() => setFilterEnabled(p => !p)} fileId={selectedFile?.id} onLocalFilterChange={handleLocalFilterChange} localFilterParams={localFilterParams} />
-      <Card className="w-full flex-1 rounded-none overflow-auto">
-        <CardContent className="p-0 h-full">
-          <VariantsExplorer
-            fileId={selectedFile?.id}
-            embedded={true}
-            automaticLoading={automaticLoading}
-            defaultLeadingType={leadingType || undefined}
-            defaultMode={variantsMode}
-            defaultProcessAreaColumns={areaColumns}
-            defaultProcessAreaAssetId={areaAssetId}
-            defaultExtraction={extraction}
-            defaultIso={iso}
-            defaultTimeoutS={timeoutS}
-            defaultBusinessObjectTypes={businessObjectTypes}
-            defaultBusinessActivities={businessActivities}
-            filterEnabled={filterEnabled}
-            localFilterParams={Object.keys(localFilterParams).length > 0 ? localFilterParams : undefined}
-            onAdvancedChange={(s) => {
-              // Mirror the explorer's choices into our local state so this
-              // wrapper stays in sync with what the user sees inside.
-              setExtraction(s.extraction);
-              setIso(s.iso);
-              setTimeoutS(s.timeout_s);
-              setLeadingType(s.leading_type);
-              setBusinessObjectTypes(s.business_object_types);
-              setBusinessActivities(s.business_activities);
-              setVariantsMode(s.mode);
-              setAreaExecutionColumn(s.area_execution_column);
-              setAreaVariantColumn(s.area_variant_column);
-              setAreaAssetId(s.process_area_asset);
-              onUpdate?.({
-                process_area_asset: s.process_area_asset,
-                variants_mode: s.mode,
-                area_execution_column: s.area_execution_column,
-                area_variant_column: s.area_variant_column,
-                extraction: s.extraction,
-                iso: s.iso,
-                timeout_s: s.timeout_s,
-                leading_object_type: s.leading_type,
-                business_object_types: s.business_object_types,
-                business_activities: s.business_activities,
-              });
-            }}
-          />
-        </CardContent>
-      </Card>
-    </div>
+    <VariantsExplorer
+      fileId={selectedFile?.id}
+      embedded={true}
+      variant="dashboard"
+      widgetTitle={{
+        fileId: selectedFile?.id,
+        filterEnabled,
+        onToggleFilter: () => setFilterEnabled(p => !p),
+        onLocalFilterChange: handleLocalFilterChange,
+        localFilterParams,
+      }}
+      automaticLoading={automaticLoading}
+      defaultLeadingType={leadingType || undefined}
+      defaultMode={variantsMode}
+      defaultProcessAreaColumns={areaColumns}
+      defaultProcessAreaAssetId={areaAssetId}
+      defaultExtraction={extraction}
+      defaultIso={iso}
+      defaultTimeoutS={timeoutS}
+      defaultBusinessObjectTypes={businessObjectTypes}
+      defaultBusinessActivities={businessActivities}
+      filterEnabled={filterEnabled}
+      localFilterParams={Object.keys(localFilterParams).length > 0 ? localFilterParams : undefined}
+      onAdvancedChange={(s) => {
+        // Mirror the explorer's choices into our local state so this
+        // wrapper stays in sync with what the user sees inside.
+        setExtraction(s.extraction);
+        setIso(s.iso);
+        setTimeoutS(s.timeout_s);
+        setLeadingType(s.leading_type);
+        setBusinessObjectTypes(s.business_object_types);
+        setBusinessActivities(s.business_activities);
+        setVariantsMode(s.mode);
+        setAreaExecutionColumn(s.area_execution_column);
+        setAreaVariantColumn(s.area_variant_column);
+        setAreaAssetId(s.process_area_asset);
+        onUpdate?.({
+          process_area_asset: s.process_area_asset,
+          variants_mode: s.mode,
+          area_execution_column: s.area_execution_column,
+          area_variant_column: s.area_variant_column,
+          extraction: s.extraction,
+          iso: s.iso,
+          timeout_s: s.timeout_s,
+          leading_object_type: s.leading_type,
+          business_object_types: s.business_object_types,
+          business_activities: s.business_activities,
+        });
+      }}
+    />
   );
 };
 
@@ -1222,12 +1049,20 @@ export const ProcessAreaComponent: React.FC<ComponentProps> = ({
       onLocalFilterChange={handleLocalFilterChange}
       initialCompositionAssetId={compositionAssetId}
       onCompositionAssetChange={handleCompositionAssetChange}
+      // Title, filters and the diagram only: the widget's settings choose
+      // the areas, algorithm and parameters.
+      variant="dashboard"
     />
   );
 };
 
 
 // TotemMinerComponent: Wrapper for TOTeM Miner Visualizer
+// The τ a new widget opens with, as the miner always started.
+const TOTEM_DEFAULT_TAU = 0.8;
+const TOTEM_SKETCH_HINT =
+  "Layout preview: object types as colored boxes and the relations between them, with their labels and cardinalities. The model itself is discovered from the log; all labels are placeholders.";
+
 export const TotemMinerComponent: React.FC<ComponentProps> = ({
   node,
   onUpdate,
@@ -1239,16 +1074,32 @@ export const TotemMinerComponent: React.FC<ComponentProps> = ({
   const [, handleLocalFilterChange] = useDashboardLocalFilter(
     node, dashboardId, onUpdate,
   );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const tau = node.tau ?? TOTEM_DEFAULT_TAU;
 
   if (isEditMode) {
-    // EDIT MODE: a draft of the model; the miner has no settings to open.
+    // EDIT MODE: the tile shows a draft of the model; the settings open in a popup.
     return (
       <WidgetDraftTile
         typeLabel="TOTeM Miner"
         sketchMaxWidth={GRAPH_SKETCH_MAX_WIDTH}
-        hint="Layout preview: object types as colored boxes and the relations between them, with their labels and cardinalities. The model itself is discovered from the log; all labels are placeholders."
+        hint={TOTEM_SKETCH_HINT}
+        onConfigure={() => setSettingsOpen(true)}
         sketch={<TotemModelSketch className="h-full w-full" />}
-      />
+      >
+        <ChartSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+          <TotemMinerSettingsBody
+            id={`totem-${node.component_id}`}
+            initialTau={tau}
+            sketchHint={TOTEM_SKETCH_HINT}
+            onApply={(next) => {
+              onUpdate?.({ tau: next });
+              setSettingsOpen(false);
+            }}
+            onCancel={() => setSettingsOpen(false)}
+          />
+        </ChartSettingsDialog>
+      </WidgetDraftTile>
     );
   }
 
@@ -1262,6 +1113,7 @@ export const TotemMinerComponent: React.FC<ComponentProps> = ({
       onToggleFilter={() => setFilterEnabled(p => !p)}
       initialLocalFilterParams={node.local_filter_params ?? undefined}
       onLocalFilterChange={handleLocalFilterChange}
+      initialTau={tau}
     />
   );
 };
@@ -1935,30 +1787,30 @@ export const OCPNComponent: React.FC<ComponentProps> = ({
     );
   }
 
-  // VIEW MODE: Render the OCPN visualizer with stored settings
+  // VIEW MODE: Render the OCPN visualizer with stored settings; like the
+  // other graph canvases, its title (with the filters) sits on the canvas.
   return (
-    <div className="w-full h-full flex flex-col bg-white">
-      <WidgetHeader label="OC Petri Net" filterEnabled={filterEnabled} onToggleFilter={() => setFilterEnabled(p => !p)} fileId={selectedFile?.id} onLocalFilterChange={handleLocalFilterChange} localFilterParams={localFilterParams} />
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <OCPNVisualizer
-          height="100%"
-          fileId={selectedFile?.id}
-          autoStart={automaticLoading}
-          defaultTimeoutS={timeoutS}
-          showControls={true}
-          filterEnabled={filterEnabled}
-          localFilterParams={localFilterParams}
-          onTimeoutSChange={(t) => {
-            setTimeoutS(t);
-            onUpdate?.({ timeout_s: t } as Partial<typeof node>);
-          }}
-        />
-      </div>
+    <div className="w-full h-full bg-white">
+      <OCPNVisualizer
+        height="100%"
+        fileId={selectedFile?.id}
+        autoStart={automaticLoading}
+        defaultTimeoutS={timeoutS}
+        showControls={true}
+        showTitle
+        filterEnabled={filterEnabled}
+        onToggleFilter={() => setFilterEnabled(p => !p)}
+        localFilterParams={localFilterParams}
+        onLocalFilterChange={handleLocalFilterChange}
+      />
     </div>
   );
 };
 
 
+
+const OCPN_REPLAY_SKETCH_HINT =
+  "Layout preview: the stored OC Petri net, with a red halo around places where the replay found missing or remaining tokens. The net is the chosen model; names are placeholders.";
 
 // OCPNFlattenedReplayComponent: Dashboard wrapper for the OCPN flattened
 // replay. Settings: the stored OCPN model and automatic loading.
@@ -1972,7 +1824,7 @@ export const OCPNFlattenedReplayComponent: React.FC<ComponentProps> = ({
   const [automaticLoading, setAutomaticLoading] = useState(node.automatic_loading ?? false);
   const [filterEnabled, setFilterEnabled] = useState(true);
   const [localFilterParams, setLocalFilterParams] = useState<Record<string, string>>({});
-  const [assets, setAssets] = useState<ProjectAsset[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const projectId = selectedFile?.project;
 
   useEffect(() => {
@@ -1980,101 +1832,57 @@ export const OCPNFlattenedReplayComponent: React.FC<ComponentProps> = ({
     setAutomaticLoading(node.automatic_loading ?? false);
   }, [node.ocpn_asset_id, node.automatic_loading]);
 
-  // The settings form lists the project's OCPN models.
-  useEffect(() => {
-    if (!isEditMode || !projectId) return;
-    let cancelled = false;
-    listAssets({ projectId, assetType: 'OCPN' })
-      .then((list) => {
-        if (!cancelled) setAssets(Array.isArray(list) ? list : []);
-      })
-      .catch(() => {
-        if (!cancelled) setAssets([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isEditMode, projectId]);
-
   const changeAsset = (id: number | null) => {
     setAssetId(id);
     onUpdate?.({ ocpn_asset_id: id } as Partial<typeof node>);
   };
 
   if (isEditMode) {
+    // EDIT MODE: the tile shows a draft of the replay; the settings open in a popup.
     return (
-      <Card className="w-full h-full rounded-none overflow-auto">
-        <CardHeader>
-          <CardTitle>OCPN Flattened Replay Settings</CardTitle>
-          <CardDescription>
-            Replays every object type of a stored OC Petri net on the selected event log.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label>OCPN model</Label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="w-full justify-between">
-                  <span className="truncate">
-                    {assets.find((a) => a.id === assetId)?.name ??
-                      (assets.length === 0 ? 'No OCPN models in this project' : 'Select a stored OCPN model')}
-                  </span>
-                  <ChevronDown className="h-4 w-4 opacity-60" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-64">
-                <DropdownMenuLabel>OCPN models</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup
-                  value={assetId === null ? '' : String(assetId)}
-                  onValueChange={(value) => changeAsset(value ? Number(value) : null)}
-                >
-                  {assets.map((asset) => (
-                    <DropdownMenuRadioItem key={asset.id} value={String(asset.id)}>
-                      {asset.name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-          <div className="flex items-center justify-between">
-            <div className="space-y-0.5">
-              <Label htmlFor={`ocpn-replay-auto-${node.id}`}>Run replay automatically</Label>
-              <p className="text-xs text-muted-foreground">
-                Start the replay as soon as the dashboard loads.
-              </p>
-            </div>
-            <Switch
-              id={`ocpn-replay-auto-${node.id}`}
-              checked={automaticLoading}
-              onCheckedChange={(checked) => {
-                setAutomaticLoading(checked);
-                onUpdate?.({ automatic_loading: checked });
-              }}
-            />
-          </div>
-        </CardContent>
-      </Card>
+      <WidgetDraftTile
+        typeLabel="OCPN Flattened Replay"
+        sketchMaxWidth={GRAPH_SKETCH_MAX_WIDTH}
+        hint={OCPN_REPLAY_SKETCH_HINT}
+        notice={assetId === null ? "No OCPN model selected yet." : undefined}
+        onConfigure={() => setSettingsOpen(true)}
+        sketch={<OcpnSketch deviation className="h-full w-full" />}
+      >
+        <ChartSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+          <OcpnReplaySettingsBody
+            id={`ocpn-replay-${node.component_id}`}
+            projectId={projectId}
+            initial={{ assetId, automaticLoading }}
+            sketchHint={OCPN_REPLAY_SKETCH_HINT}
+            onApply={(next) => {
+              changeAsset(next.assetId);
+              setAutomaticLoading(next.automaticLoading);
+              onUpdate?.({ automatic_loading: next.automaticLoading });
+              setSettingsOpen(false);
+            }}
+            onCancel={() => setSettingsOpen(false)}
+          />
+        </ChartSettingsDialog>
+      </WidgetDraftTile>
     );
   }
 
+  // VIEW MODE: like the OC Petri net widget, the title (with the filters) sits on the canvas.
   return (
-    <div className="w-full h-full flex flex-col bg-white">
-      <WidgetHeader label="OCPN Flattened Replay" filterEnabled={filterEnabled} onToggleFilter={() => setFilterEnabled(p => !p)} fileId={selectedFile?.id} onLocalFilterChange={setLocalFilterParams} />
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <OcpnFlattenedReplay
-          height="100%"
-          fileId={selectedFile?.id}
-          projectId={projectId}
-          initialAssetId={assetId}
-          onAssetChange={changeAsset}
-          autoStart={automaticLoading}
-          filterEnabled={filterEnabled}
-          localFilterParams={localFilterParams}
-        />
-      </div>
+    <div className="w-full h-full bg-white">
+      <OcpnFlattenedReplay
+        height="100%"
+        fileId={selectedFile?.id}
+        projectId={projectId}
+        initialAssetId={assetId}
+        onAssetChange={changeAsset}
+        autoStart={automaticLoading}
+        filterEnabled={filterEnabled}
+        localFilterParams={localFilterParams}
+        showTitle
+        onToggleFilter={() => setFilterEnabled(p => !p)}
+        onLocalFilterChange={setLocalFilterParams}
+      />
     </div>
   );
 };

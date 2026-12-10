@@ -12,17 +12,10 @@ import {
 } from "../api/fileApi";
 import { FlatLogMappingDialog } from "./FlatLogMappingDialog";
 import { skippedRowsSummary } from "./flatLogMapping";
-import { Loader2, CheckCircle2, XCircle } from "lucide-react";
+import { Loader2, CheckCircle2, XCircle, Upload } from "lucide-react";
 import {useDropzone} from 'react-dropzone';
 import { Button } from "@/components/ui/button";
 import { SelectedFileContext } from "../contexts/SelectedFileContext";
-import {
-  Card,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-  CardContent,
-} from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -355,53 +348,51 @@ export function FileUploadValidator() {
 
 
   return (
-  <div className="w-full max-w-sm p-4 md:p-6">
-    <Card className="w-full">
-      <CardHeader>
-        <CardTitle>
-          Upload a new file
-        </CardTitle>
-      </CardHeader>
-        <CardContent>
-          <form className="flex flex-col" onSubmit={handleSubmit}>
-            <div {...getRootProps({ className:
-              "dropzone font-sans border flex flex-col items-center justify-center rounded-md px-6 pt-10 pb-12 md:px-10 md:pt-15 md:pb-20 text-center cursor-pointer transition hover:shadow-lg" })}>
-              <input
-                type="file"
-                name="my-file"
-                ref={hiddenInputRef}
-                style={{ opacity: 0 }}
-              />
-              <input  {...getInputProps()} />
-              <p className="text-lg text-primary">Click or drag and drop an OCEL file, a case-centric log (.xes, .csv, .xlsx) or a TOTeM project (.totem) here to start a new project</p>
-            </div>
-
-        <CardFooter className="flex-col gap-6 text-sm w-full mt-6 p-0">
-          <div className="flex flex-col justify-center w-full">
-            <div className="flex border rounded-md justify-center pr-2 pl-2 text-primary gap-2 w-full h-9 px-4 py-2 has-[>svg]:px-3">
-                <span className="min-w-0 truncate">{file?.name ?? "No file chosen"}</span>
-            </div>
-              <Button 
-                className="w-full flex mt-2 md:flex-row cursor-pointer transition hover:shadow-lg gap-2" 
-                type="submit"
-                disabled={isConverting || preparingPreview || validationStatus === 'loading'}
-              >
-                {(isConverting || preparingPreview || validationStatus === 'loading') && <Loader2 className="h-4 w-4 animate-spin" />}
-                {validationStatus === 'success' && <CheckCircle2 className="h-4 w-4 text-green-500" />}
-                {validationStatus === 'error' && <XCircle className="h-4 w-4 text-red-500" />}
-                {isConverting
-                  ? uploadStage || 'Converting & Validating...'
-                  : preparingPreview
-                  ? 'Reading columns...'
-                  : validationStatus === 'loading'
-                  ? uploadStage || 'Validating...'
-                  : 'Validate & Upload'}
-              </Button>
-          </div>
-        </CardFooter>
-      </form>
-    </CardContent>
-  </Card>
+  <div className="flex flex-col gap-4 p-6">
+    <div className="space-y-1">
+      <h2 className="text-lg font-semibold tracking-tight">New project</h2>
+      <p className="text-muted-foreground text-sm">
+        Upload an event log or a <span className="whitespace-nowrap">TOTeM project</span>.
+      </p>
+    </div>
+    <form className="flex flex-col gap-3" onSubmit={handleSubmit}>
+      <div {...getRootProps({ className:
+        "dropzone flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed bg-card px-6 py-10 text-center transition-colors hover:border-foreground/30 hover:bg-muted/40" })}>
+        {/* Holds the dropped file for the form; not shown. */}
+        <input
+          type="file"
+          name="my-file"
+          ref={hiddenInputRef}
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+        />
+        <input  {...getInputProps()} />
+        <Upload className="text-muted-foreground size-6" />
+        <p className="min-w-0 max-w-full truncate text-sm font-medium">
+          {file?.name ?? "Drop a file here, or click to browse"}
+        </p>
+        <p className="text-muted-foreground text-xs">
+          OCEL (json, xml, sqlite, csv or duckdb), a case-centric log (xes, csv, xlsx) or a <span className="whitespace-nowrap">.totem project</span>
+        </p>
+      </div>
+      <Button
+        className="w-full gap-2"
+        type="submit"
+        disabled={isConverting || preparingPreview || validationStatus === 'loading'}
+      >
+        {(isConverting || preparingPreview || validationStatus === 'loading') && <Loader2 className="h-4 w-4 animate-spin" />}
+        {validationStatus === 'success' && <CheckCircle2 className="h-4 w-4 text-green-500" />}
+        {validationStatus === 'error' && <XCircle className="h-4 w-4 text-red-500" />}
+        {isConverting
+          ? uploadStage || 'Converting & Validating...'
+          : preparingPreview
+          ? 'Reading columns...'
+          : validationStatus === 'loading'
+          ? uploadStage || 'Validating...'
+          : 'Validate & Upload'}
+      </Button>
+    </form>
 
   <FlatLogMappingDialog
     open={showMappingDialog}
