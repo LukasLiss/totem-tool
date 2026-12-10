@@ -33,6 +33,8 @@ separate module on purpose -- ``views.py`` is large enough.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 
 from rest_framework import status
@@ -78,13 +80,48 @@ from .views import (
 )
 
 
+logger = logging.getLogger(__name__)
+
 STORED_KIND_CUSTOM = "custom"
 STORED_KIND_PROCESS_AREAS = "process_areas"
 
 
+def _canonical_json(value):
+    return json.dumps(value, sort_keys=True, default=str)
+
+
 def _filter_key(fp):
-    """The global filter in a canonical, JSON-friendly shape for comparison."""
-    return {k: sorted(v) if isinstance(v, list) else v for k, v in sorted(fp.items())}
+    """
+    The global filter in a canonical, JSON-friendly shape for comparison.
+
+    Every list is order-independent (object types, activities, and the
+    advanced ``rules`` -- a list of dicts, which the rule engine combines
+    regardless of their order), so lists are sorted by the canonical JSON of
+    their items. The result is round-tripped through JSON exactly like the
+    stored metadata, so a stored filter compares equal to a freshly parsed one.
+    """
+    canonical = {
+        key: sorted(value, key=_canonical_json) if isinstance(value, (list, tuple)) else value
+        for key, value in fp.items()
+    }
+    return json.loads(_canonical_json(canonical))
+
+
+def _store_variants_result(db_path, **kwargs):
+    """
+    Store the variants shown with freshly written columns, without failing.
+
+    The columns are the result the user asked for and are already written;
+    the stored variants are only a shortcut for showing them again. A failure
+    here is logged and leaves at most an older entry behind, which the stored
+    column fingerprint then reports as stale.
+    """
+    try:
+        write_stored_variants_to_file(db_path, **kwargs)
+    except Exception:
+        logger.exception(
+            "Storing the variants of column %r failed", kwargs.get("variant_column")
+        )
 
 
 def _user_event_log(request, pk):
@@ -205,6 +242,7 @@ def process_executions(request, pk):
         return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     fp = _parse_filter_params(request)
+    filter_key = _filter_key(fp)
     try:
         with job_scope(request, "Process executions") as job, _with_ocel_db(user_file, job) as db:
             job.report(None, "Applying filters")
@@ -275,7 +313,7 @@ def process_executions(request, pk):
                 written = write_event_columns_to_file(db_path, columns)
                 # Only a stored variant column lets the variants be shown again.
                 if settings["variant_column"] is not None and serialized_variants is not None:
-                    write_stored_variants_to_file(
+                    _store_variants_result(
                         db_path,
                         execution_column=settings["execution_column"],
                         variant_column=settings["variant_column"],
@@ -284,7 +322,7 @@ def process_executions(request, pk):
                         metadata={
                             **resolved.cache_params(),
                             "iso": settings["iso"],
-                            "filter": _filter_key(fp),
+                            "filter": filter_key,
                         },
                     )
                 return written
@@ -438,6 +476,7 @@ def process_area_variants(request, pk):
         )
 
     fp = _parse_filter_params(request)
+    filter_key = _filter_key(fp)
     area_results = []
     all_case_events = {}
     case_variant = {}
@@ -524,7 +563,7 @@ def process_area_variants(request, pk):
 
                 def store(db_path):
                     written = write_event_columns_to_file(db_path, columns)
-                    write_stored_variants_to_file(
+                    _store_variants_result(
                         db_path,
                         execution_column=settings["execution_column"],
                         variant_column=settings["variant_column"],
@@ -532,11 +571,15 @@ def process_area_variants(request, pk):
                         payload=result,
                         metadata={
                             "areas": [
-                                {"label": a["label"], "object_types": a["object_types"]}
+                                {
+                                    "label": a["label"],
+                                    "object_types": a["object_types"],
+                                    "activities": a["activities"],
+                                }
                                 for a in settings["areas"]
                             ],
                             "iso": settings["iso"],
-                            "filter": _filter_key(fp),
+                            "filter": filter_key,
                         },
                     )
                     return written

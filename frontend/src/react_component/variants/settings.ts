@@ -183,7 +183,9 @@ export function toAdvancedSettings(
  * the explorer shows now, so they can be displayed instead of recomputed.
  *
  * Process-area mode: same grouping and, when the areas are known
- * (``areas`` not null), the same object types per area. Custom mode: same
+ * (``areas`` not null), the same object types and activities per area (as
+ * sets). Results stored before the activities were recorded never match, so
+ * the explorer offers them instead of showing them as current. Custom mode: same
  * extraction parameters and grouping. The filter is checked by the backend
  * (``filter_matches``) and the column contents by ``valid``.
  */
@@ -199,11 +201,12 @@ export function storedMatchesSettings(
   if (mode === "process_areas") {
     if (stored.kind !== "process_areas") return false;
     if (areas === null) return true;
-    const key = (types: string[]) => [...types].sort().join("\u0000");
-    return sameSet(
-      (meta.areas ?? []).map((a) => key(a.object_types)),
-      areas.map((a) => key(a.object_types)),
-    );
+    const storedAreas = meta.areas ?? [];
+    if (storedAreas.some((a) => !Array.isArray(a.activities))) return false;
+    const setKey = (values: string[]) => JSON.stringify([...new Set(values)].sort());
+    const key = (a: { object_types: string[]; activities?: string[] }) =>
+      JSON.stringify([setKey(a.object_types), setKey(a.activities ?? [])]);
+    return sameSet(storedAreas.map(key), areas.map(key));
   }
   if (stored.kind !== "custom" || meta.extraction !== execution.extraction) return false;
   if (isLeadingExtraction(execution.extraction)) {

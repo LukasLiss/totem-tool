@@ -205,7 +205,8 @@ export type StoredVariantsSummary = {
     leading_type?: string;
     business_object_types?: string[];
     business_activities?: string[] | null;
-    areas?: Array<{ label: string; object_types: string[] }>;
+    /** ``activities`` is missing in results stored by older versions. */
+    areas?: Array<{ label: string; object_types: string[]; activities?: string[] }>;
   };
   /** The columns still hold exactly the values stored with the variants. */
   valid: boolean;

@@ -143,14 +143,14 @@ describe("storedMatchesSettings", () => {
     metadata: {
       iso: "wl+vf2" as const,
       areas: [
-        { label: "order", object_types: ["order", "item"] },
-        { label: "worker", object_types: ["worker"] },
+        { label: "order", object_types: ["order", "item"], activities: ["place order", "pick item"] },
+        { label: "worker", object_types: ["worker"], activities: [] },
       ],
     },
   };
   const areaRequests = [
     { label: "worker", object_types: ["worker"], activities: [] },
-    { label: "Orders", object_types: ["item", "order"], activities: ["place order"] },
+    { label: "Orders", object_types: ["item", "order"], activities: ["pick item", "place order"] },
   ];
 
   it("accepts process-area results with the same grouping and areas", () => {
@@ -165,6 +165,34 @@ describe("storedMatchesSettings", () => {
       storedMatchesSettings(areaStored, "process_areas", leading, "wl+vf2", areaRequests.slice(1)),
     ).toBe(false);
     expect(storedMatchesSettings(areaStored, "custom", leading, "wl+vf2")).toBe(false);
+  });
+
+  it("compares the activities of every process area as a set", () => {
+    const otherActivities = [
+      areaRequests[0],
+      { ...areaRequests[1], activities: ["place order"] },
+    ];
+    expect(storedMatchesSettings(areaStored, "process_areas", leading, "wl+vf2", otherActivities)).toBe(false);
+    // Activities moved from one area to the other: same object types, other areas.
+    const moved = [
+      { ...areaRequests[0], activities: ["pick item"] },
+      { ...areaRequests[1], activities: ["place order"] },
+    ];
+    expect(storedMatchesSettings(areaStored, "process_areas", leading, "wl+vf2", moved)).toBe(false);
+  });
+
+  it("does not show results stored without activities as current", () => {
+    const legacy = {
+      kind: "process_areas" as const,
+      metadata: {
+        iso: "wl+vf2" as const,
+        areas: [
+          { label: "order", object_types: ["order", "item"] },
+          { label: "worker", object_types: ["worker"] },
+        ],
+      },
+    };
+    expect(storedMatchesSettings(legacy, "process_areas", leading, "wl+vf2", areaRequests)).toBe(false);
   });
 
   it("compares the extraction parameters in custom mode", () => {

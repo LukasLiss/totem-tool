@@ -7,9 +7,12 @@ All tests run on the tiny orders log from ``totem_lib/test_data/small`` (see
 worker touching everything, ``o3``/``o4`` sharing a package.
 """
 
+import json
 import os
 import tempfile
 from pathlib import Path
+from unittest import mock
+from urllib.parse import urlencode
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
@@ -610,6 +613,74 @@ class StoredVariantsTests(APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._stored().json(), [])
+
+    # Two advanced rules that keep the whole orders log (every lifespan is
+    # >= 0 s, and the relation rule is scoped to a type the log lacks).
+    RULES = [
+        {"type": "object_lifespan", "params": {"min_seconds": 0}},
+        {"type": "object_relation", "params": {"object_type": "no-such-type", "mode": "with"}},
+    ]
+
+    def _rules_query(self, rules):
+        return "?" + urlencode({"filter_rules": json.dumps(rules)})
+
+    def test_process_areas_with_several_filter_rules_are_stored(self):
+        query = self._rules_query(self.RULES)
+        response = self._areas(query=query)
+        self.assertEqual(response.status_code, 200, response.data)
+        (summary,) = self._stored(query).json()
+        self.assertTrue(summary["valid"])
+        self.assertTrue(summary["filter_matches"])
+        self.assertEqual(len(summary["metadata"]["filter"]["rules"]), 2)
+        # The rules combine regardless of their order, and so does the match.
+        (summary,) = self._stored(self._rules_query(self.RULES[::-1])).json()
+        self.assertTrue(summary["filter_matches"])
+        (summary,) = self._stored(self._rules_query(self.RULES[:1])).json()
+        self.assertFalse(summary["filter_matches"])
+        (summary,) = self._stored().json()
+        self.assertFalse(summary["filter_matches"])
+        stored = self._stored(f"{query}&variant_column=variant-cc-process-areas")
+        self.assertEqual(stored.status_code, 200, stored.data)
+        self.assertTrue(stored.json()["filter_matches"])
+        self.assertEqual(stored.json()["payload"], response.json())
+
+    def test_custom_store_with_several_filter_rules_is_stored(self):
+        query = self._rules_query(self.RULES)
+        response = self.client.post(
+            f"/api/files/{self.log.pk}/process_executions/{query}",
+            {"extraction": "connected", "execution_column": "process execution",
+             "compute_variants": True, "variant_column": "variant"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        stored = self._stored(f"{query}&variant_column=variant")
+        self.assertEqual(stored.status_code, 200, stored.data)
+        self.assertTrue(stored.json()["filter_matches"])
+        self.assertEqual(stored.json()["payload"], response.json())
+
+    def test_process_area_activities_are_stored(self):
+        self.assertEqual(self._areas().status_code, 200)
+        (summary,) = self._stored().json()
+        self.assertEqual(
+            summary["metadata"]["areas"],
+            [{"label": a["label"], "object_types": a["object_types"],
+              "activities": a["activities"]} for a in self.AREAS],
+        )
+
+    def test_failing_to_store_the_variants_keeps_the_columns(self):
+        with mock.patch(
+            "api.views_process_executions.write_stored_variants_to_file",
+            side_effect=RuntimeError("disk full"),
+        ), self.assertLogs("api.views_process_executions", "ERROR"):
+            response = self._areas()
+        self.assertEqual(response.status_code, 200, response.data)
+        db = OcelDuckDB.load(f"{_MEDIA_ROOT}/{self.filename}", read_only=True)
+        try:
+            columns = [r[0] for r in db.conn.execute("DESCRIBE events").fetchall()]
+        finally:
+            db.close()
+        self.assertIn("variant-cc-process-areas", columns)
         self.assertEqual(self._stored().json(), [])
 
     def test_other_users_cannot_read(self):
