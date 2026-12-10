@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
+import { clearFilterRulesKeys } from "@/lib/filterRuleRefs";
+
 /**
  * Landing page for the backend's OAuth callback redirect.
  *
@@ -26,6 +28,8 @@ export const OAuthCallback = () => {
     }
 
     localStorage.clear();
+    // Filter keys registered by whoever was signed in before are not ours.
+    clearFilterRulesKeys();
     localStorage.setItem("access_token", access);
     localStorage.setItem("refresh_token", refresh);
     axios.defaults.headers.common["Authorization"] = `Bearer ${access}`;

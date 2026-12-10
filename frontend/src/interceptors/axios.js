@@ -1,5 +1,6 @@
 import axios from "axios";
 import { useFilterStore, buildFilterParams } from "@/store/filterStore";
+import { retryWithFreshFilterRules, shortenFilterRules } from "@/lib/filterRuleRefs";
 import {
   computationFileId,
   computationLabel,
@@ -242,6 +243,17 @@ function finishTrackedJob(config) {
   if (id) useComputationStore.getState().finish(id);
 }
 
+/**
+ * Large filters by reference
+ * --------------------------
+ * A long `filter_rules` parameter (a filter selecting hundreds of variants or
+ * values) is swapped for `filter_rules_ref`, the key of the rules registered
+ * with the backend, so the request line stays short (see
+ * `lib/filterRuleRefs.ts`). Registered before the filter injection below and
+ * therefore run after it: axios runs request interceptors in reverse order.
+ */
+axios.interceptors.request.use((config) => shortenFilterRules(config));
+
 axios.interceptors.request.use((config) => {
   if (config._skipGlobalFilter) return config;
   const { appliedRules, isApplied } = useFilterStore.getState();
@@ -269,6 +281,12 @@ axios.interceptors.response.use(
     return resp;
   },
   async (error) => {
+    // A `filter_rules_ref` the backend does not know (registered by the user
+    // signed in before, or deleted with the user's data): register the rules
+    // again and resend once. The tracked job stays open for the resend.
+    const resent = retryWithFreshFilterRules(error, (config) => axios(config));
+    if (resent) return resent;
+
     const cfg = error.config || {};
     const url = String(cfg.url ?? "");
     // A tracked request that will not be retried below is over for the

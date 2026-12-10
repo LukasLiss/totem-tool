@@ -147,8 +147,9 @@ def OCCNViewSet(request):
             status=status.HTTP_404_NOT_FOUND,
         )
 
+    # Outside the catch-all below so an unknown filter_rules_ref stays a 400.
+    fp = _parse_filter_params(request)
     try:
-        fp = _parse_filter_params(request)
         # Advanced rules and object conditions count as an event filter here:
         # the shared base-net cache below is keyed by file and object types only.
         has_event_filter = any(

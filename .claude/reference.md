@@ -119,6 +119,7 @@ Subclasses (each adds component-specific config fields):
 | `GET /api/files/<pk>/suggested_time_window/?max_events=` | `EventLogViewSet.suggested_time_window` | `IsAuthenticated` — time range of the first N events (large-log auto filter) |
 | `GET /api/files/<pk>/filter_options/?kind=` | `EventLogViewSet` action (mixin in `views/filter_options.py`) | `IsAuthenticated` — choices for the advanced filter dialogs (attributes, values, relations, lifespans, first/last activities) |
 | `POST /api/files/<pk>/filter_rule_preview/` | `EventLogViewSet` action (mixin in `views/filter_options.py`) | `IsAuthenticated` — what one advanced filter rule keeps; 400 when it cannot be applied |
+| `POST /api/filter-rule-sets/` | `filter_rule_sets` (`views/filter_rule_sets.py`) | `IsAuthenticated` — register a large advanced-filter rule list; data requests then send `filter_rules_ref=<key>` |
 
 ---
 

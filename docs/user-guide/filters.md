@@ -25,6 +25,9 @@ Changes are marked with an amber dot and take effect when you click **Apply**. T
 is saved with the project, so it comes back when you reopen the project and travels with an
 exported project.
 
+When the bar does not fit — a narrow window, or many filters — it shows only the summary with the
+number of filters; click it to reach the chips and **Apply**.
+
 ## Advanced filters
 
 | Filter | Keeps |
@@ -71,6 +74,10 @@ of its process execution and of its variant. In the filter, choose:
 
 The dialog tells you how many variants that is and how many executions they cover. Ties are broken
 by the variant id, and any percentage above zero keeps at least one variant.
+
+A filter can hold thousands of chosen variants or values. If a selection is too large to store,
+the dialog says so ("Too many variants selected") and suggests keeping the most or least frequent
+variants instead.
 
 ### SQL
 

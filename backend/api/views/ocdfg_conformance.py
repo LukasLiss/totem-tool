@@ -91,10 +91,11 @@ class OCDFGConformanceActionsMixin:
         if error is not None:
             return error
 
+        # Conformance runs against the same view of the log the rest of the
+        # tool shows: honor an active global filter. Parsed outside the
+        # catch-all below so an unknown filter_rules_ref stays a 400.
+        fp = _parse_filter_params(request)
         try:
-            # Conformance runs against the same view of the log the rest of
-            # the tool shows: honor an active global filter.
-            fp = _parse_filter_params(request)
             with job_scope(request, "OC-DFG conformance") as job:
                 # Read the log under the per-file lock and the global filter...
                 with _with_ocel_db(user_file, job) as db:

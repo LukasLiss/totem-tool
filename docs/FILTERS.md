@@ -48,11 +48,33 @@ axios interceptor adds the global one; `getEffectiveFilterConfig` merges a local
 - `filter_rules` — a JSON list of the enabled advanced rules, `[{"type": …, "params": …}]`
   (`frontend/src/lib/filterRules.ts`). Merging a global and a local filter concatenates the two
   lists.
+- `filter_rules_ref` — the key of a rule list registered with `POST /api/filter-rule-sets/`. A
+  selection of hundreds of variants or values makes `filter_rules` tens of kilobytes long, more
+  than a request line holds (gunicorn, used by the Docker image, refuses lines over 4 KiB; Django's
+  dev server, used by the desktop app, over 64 KiB). The axios interceptor in
+  `frontend/src/lib/filterRuleRefs.ts` therefore swaps any `filter_rules` longer than 1,500
+  characters — in `params` or in a hand-built URL — for the key of the registered rules. The key is
+  the SHA-256 of the normalized rules (`FilterRuleSet`, one row per user and filter), so the same
+  filter is stored once and the backend resolves it in `_parse_filter_params`.
 
 A local filter is stored as the same flat params (`local_filter_params`), so advanced rules are
 saved with dashboard widgets, per-project component filters and dashboard exports without any
 schema change. The global filter is stored as its rule list in the project's view settings
 (`global-filter`), which also travels with an exported project.
+
+### Size limits
+
+| What | Limit | Where |
+| --- | --- | --- |
+| The saved global filter (all rules) | 1 MiB of JSON (~40,000 process-area variant ids) | `MAX_FILTER_BYTES`, `view_preferences.py`; other view settings keep 16 KiB |
+| A registered rule list | 1 MiB | `filter_rule_sets.py` |
+| One rule in a dialog | 256 KiB of params | `MAX_RULE_BYTES`, `filterRules.ts` |
+| Entries of one list param | 100,000 | `MAX_LIST_LENGTH`, `filter_rules.py` |
+
+Over the per-rule budget the dialog says "Too many variants (values, …) selected (N)" and keeps
+**Done** disabled. A save refused as too large comes back with `code: "too_large"`, and the bar's
+toast names the largest selection. A project bundle's view settings are checked entry by entry
+against the same budgets: an oversized entry is dropped alone.
 
 ## Backend
 
