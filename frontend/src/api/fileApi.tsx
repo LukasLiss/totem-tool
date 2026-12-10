@@ -147,6 +147,7 @@ export interface FlatLogImportReport {
   /** End times the timestamp format did not read; those events have no end. */
   end_unparsed?: number;
   end_unparsed_example?: string | null;
+  end_before_start?: number;
   /** start/complete pairs made into one event each. */
   lifecycle_merged?: number;
   /** Starts no completion followed (the event has no end). */

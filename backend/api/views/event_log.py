@@ -687,12 +687,15 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if fmt == "xlsx":
-            data = upload.read(self.PREVIEW_MAX_XLSX_BYTES + 1)
-            if len(data) > self.PREVIEW_MAX_XLSX_BYTES:
+            if upload.size > self.PREVIEW_MAX_XLSX_BYTES:
                 return Response(
                     {"error": "This Excel file is too large to preview. Save the sheet as CSV and import that."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            # The zip is read in place (from disk once Django spilled it to a
+            # temporary file), not copied into memory.
+            upload.seek(0)
+            data = upload
             truncated = False
         else:
             data = upload.read(self.PREVIEW_MAX_BYTES + 1)

@@ -87,8 +87,9 @@ export function skippedRowsSummary(
   const openStarts = report.lifecycle_open_starts ?? 0;
   const otherTransitions = report.lifecycle_other ?? 0;
   const endUnparsed = report.end_unparsed ?? 0;
+  const endBeforeStart = report.end_before_start ?? 0;
   const endName = report.end_attribute ?? "end_timestamp";
-  const notes = merged + openStarts + otherTransitions + endUnparsed;
+  const notes = merged + openStarts + otherTransitions + endUnparsed + endBeforeStart;
   if (skipped === 0 && renamed.length === 0 && unlisted.length === 0 && notes === 0) return null;
   const lines: string[] = [];
   if (report.skipped_bad_timestamp > 0) {
@@ -115,6 +116,9 @@ export function skippedRowsSummary(
   if (endUnparsed > 0) {
     const example = report.end_unparsed_example ? ` (e.g. “${report.end_unparsed_example}”)` : "";
     lines.push(`${plural(endUnparsed, "end time")} did not match the timestamp format${example}; those events have no end time`);
+  }
+  if (endBeforeStart > 0) {
+    lines.push(`${plural(endBeforeStart, "event")} with an end time before the start; kept as in the file`);
   }
   // Names the database cannot hold twice (it ignores case) were renamed.
   for (const [column, stored] of renamed) {

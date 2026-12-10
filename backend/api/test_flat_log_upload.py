@@ -282,6 +282,24 @@ class FlatLogImportTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("Nope", response.data["error"])
 
+    def test_preview_of_an_excel_zip_bomb_is_rejected(self):
+        import zipfile
+
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(self._xlsx(self.XLSX_SHEETS))) as src, \
+                zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as dst:
+            for info in src.infolist():
+                if info.filename != "xl/sharedStrings.xml":
+                    dst.writestr(info, src.read(info))
+            dst.writestr("xl/sharedStrings.xml", b"\0" * (4 * 1024 * 1024))
+        response = self.client.post(
+            "/api/files/preview/",
+            {"file": SimpleUploadedFile("blob", out.getvalue()), "filename": "log.xlsx"},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("expands far beyond its size", response.data["error"])
+
     def test_excel_upload_keeps_the_end_time_as_an_attribute(self):
         mapping = {
             "sheet": "Log",

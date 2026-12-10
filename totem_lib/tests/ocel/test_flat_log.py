@@ -775,6 +775,40 @@ def test_a_broken_xlsx_is_reported():
         preview_flat_log(b"not a zip archive", "log.xlsx")
 
 
+def _bomb_xlsx(tmp_path, member="xl/sharedStrings.xml", size=4 * 1024 * 1024):
+    """A real workbook with one member swapped for ``size`` bytes of zeros:
+    a few KB on disk claiming a 1000:1 expansion."""
+    import zipfile
+    path = Path(_xlsx(tmp_path, {"Log": [["Case ID", "Activity", "Timestamp"], ["c1", "A", "2024-03-01"]]}))
+    with zipfile.ZipFile(path) as src:
+        members = [(i, src.read(i)) for i in src.infolist() if i.filename != member]
+    bomb = tmp_path / "bomb.xlsx"
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as dst:
+        for info, data in members:
+            dst.writestr(info, data)
+        dst.writestr(member, b"\0" * size)
+    assert bomb.stat().st_size < 64 * 1024
+    return bomb
+
+
+def test_an_xlsx_zip_bomb_is_refused_before_it_is_read(tmp_path):
+    bomb = _bomb_xlsx(tmp_path)
+    with pytest.raises(FlatLogMappingError, match="expands far beyond its size"):
+        preview_flat_log(bomb.read_bytes(), "log.xlsx")
+    with open(bomb, "rb") as handle:  # an upload, read in place
+        with pytest.raises(FlatLogMappingError, match="expands far beyond its size"):
+            preview_flat_log(handle, "log.xlsx")
+    with pytest.raises(FlatLogMappingError, match="expands far beyond its size"):
+        import_ocel_db(str(bomb))
+
+
+def test_an_xlsx_file_object_is_previewed_in_place(tmp_path):
+    path = _xlsx(tmp_path, {"Log": [["Case ID", "Activity", "Timestamp"], ["c1", "A", "2024-03-01 09:00"]]})
+    with open(path, "rb") as handle:
+        preview = preview_flat_log(handle, "log.xlsx")
+    assert [c["name"] for c in preview["columns"]] == ["Case ID", "Activity", "Timestamp"]
+
+
 # ---------------------------------------------------------------------------
 # Start and end times
 # ---------------------------------------------------------------------------
@@ -797,6 +831,40 @@ def test_begin_and_end_columns_are_suggested(tmp_path):
     roles = {c["name"]: c["suggestion"]["role"]
              for c in preview_flat_log(open(path, "rb").read(), "log.csv")["columns"]}
     assert roles["Beginn"] == "timestamp" and roles["Ende"] == "end_timestamp"
+
+
+def _suggested_roles(tmp_path, text):
+    path = _csv(tmp_path, text)
+    return {c["name"]: c["suggestion"]["role"]
+            for c in preview_flat_log(open(path, "rb").read(), "log.csv")["columns"]}
+
+
+def test_a_start_column_without_an_end_does_not_beat_the_timestamp(tmp_path):
+    roles = _suggested_roles(tmp_path, (
+        "Case ID,Activity,Timestamp,Case Start Date\n"
+        "c1,A,2024-03-01 09:30:00,2024-03-01\n"
+    ))
+    assert roles["Timestamp"] == "timestamp"
+    assert roles["Case Start Date"] == "event_attribute"
+
+
+def test_end_is_matched_as_a_whole_word(tmp_path):
+    # "Calendar", "Vendor", "Pending", "Weekend" hold no "end".
+    roles = _suggested_roles(tmp_path, (
+        "case,activity,Start Time,Calendar Time,Weekend Date\n"
+        "c1,A,2024-03-01 09:00:00,2024-03-01 10:00:00,2024-03-02\n"
+    ))
+    assert roles["Start Time"] == "timestamp"
+    assert roles["Calendar Time"] == "event_attribute"
+    assert roles["Weekend Date"] == "event_attribute"
+
+
+def test_camel_case_start_and_end_columns_are_suggested(tmp_path):
+    roles = _suggested_roles(tmp_path, (
+        "caseId,activityName,endTime,startTime\n"
+        "c1,A,2024-03-01 09:30:00,2024-03-01 09:00:00\n"
+    ))
+    assert roles["startTime"] == "timestamp" and roles["endTime"] == "end_timestamp"
 
 
 def test_a_single_time_column_is_the_timestamp_whatever_its_name(tmp_path):
@@ -832,6 +900,28 @@ def test_end_timestamp_is_stored_as_an_attribute(tmp_path):
         assert report["renamed_attributes"] == {"end_timestamp": "end_timestamp_2"}
         assert report["end_attribute"] == "end_timestamp"
         assert report["end_unparsed"] == 1 and report["end_unparsed_example"] == "soon"
+        assert report["end_before_start"] == 0
+    finally:
+        db.close()
+
+
+def test_end_before_start_is_counted(tmp_path):
+    path = _csv(tmp_path, (
+        "case,act,start,end\n"
+        "c1,A,2024-03-01 09:00,2024-03-01 08:00\n"
+        "c1,B,2024-03-01 10:00,2024-03-01 11:00\n"
+    ))
+    mapping = FlatLogMapping.from_dict({"columns": [
+        {"column": "case", "role": "object_id"},
+        {"column": "act", "role": "activity"},
+        {"column": "start", "role": "timestamp", "format": "yyyy-MM-dd HH:mm"},
+        {"column": "end", "role": "end_timestamp"},
+    ]})
+    report = {}
+    db = import_ocel_db(path, mapping=mapping, import_report=report)
+    try:
+        assert _rows(db, "SELECT COUNT(*) FROM events") == [(2,)]  # kept
+        assert report["end_before_start"] == 1
     finally:
         db.close()
 

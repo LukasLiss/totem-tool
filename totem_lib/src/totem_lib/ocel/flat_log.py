@@ -53,6 +53,7 @@ import io
 import itertools
 import re
 import xml.etree.ElementTree as ET
+import zipfile
 import zlib
 from dataclasses import dataclass, field
 from collections import deque
@@ -117,6 +118,20 @@ if csv.field_size_limit() < _CSV_FIELD_LIMIT:
 # The preview never inflates a compressed sample beyond this: a 2 MB gzip
 # can otherwise expand to about 2 GB in memory (deflate reaches ~1000:1).
 PREVIEW_MAX_DECOMPRESSED = 32 * 1024 * 1024
+
+# An Excel file is a zip archive, and openpyxl reads its shared strings
+# (every distinct text cell) into memory whole, even in read-only mode: a
+# small upload can claim to expand to many GB. Archives whose members expand
+# far beyond their compressed size are refused before openpyxl opens them;
+# real worksheets compress about 5-30x, deflate tops out near 1000x. The
+# same ratio as the project bundle import, checked per member (so padding
+# the archive with incompressible data does not hide a bomb).
+XLSX_MAX_COMPRESSION_RATIO = 200
+_XLSX_RATIO_MIN_COMPRESSED = 4096
+# Absolute ceilings: all members together, and the shared strings (held in
+# memory) on their own.
+XLSX_MAX_UNCOMPRESSED = 8 * 1024 * 1024 * 1024
+XLSX_MAX_SHARED_STRINGS = 512 * 1024 * 1024
 
 # Event ids are zero-padded so that sorting them as text (every analysis
 # breaks timestamp ties with ORDER BY timestamp_unix, event_id) keeps file
@@ -582,6 +597,34 @@ def _row_is_empty(values) -> bool:
     return all(v is None or (isinstance(v, str) and not v.strip()) for v in values)
 
 
+def _check_xlsx_archive(source) -> None:
+    """Refuse an Excel file (path or binary file object) that would expand
+    far beyond its size (a zip bomb). A file object is rewound."""
+    bomb = FlatLogMappingError(
+        "The Excel file expands far beyond its size and was not read. "
+        "Save the sheet as CSV and import that."
+    )
+    start = source.tell() if hasattr(source, "seek") else None
+    try:
+        with zipfile.ZipFile(source) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, OSError, ValueError) as e:
+        raise FlatLogMappingError(f"The Excel file could not be read: {e}") from e
+    finally:
+        if start is not None:
+            source.seek(start)
+    total = 0
+    for info in members:
+        total += info.file_size
+        # A tiny member may expand to 200 x 4 KB before its ratio counts.
+        if info.file_size > max(info.compress_size, _XLSX_RATIO_MIN_COMPRESSED) * XLSX_MAX_COMPRESSION_RATIO:
+            raise bomb
+        if info.filename.lower().endswith("sharedstrings.xml") and info.file_size > XLSX_MAX_SHARED_STRINGS:
+            raise bomb
+    if total > XLSX_MAX_UNCOMPRESSED:
+        raise bomb
+
+
 class _Workbook:
     """A read-only Excel workbook; close it (or use ``with``) when done."""
 
@@ -590,6 +633,7 @@ class _Workbook:
             import openpyxl
         except ImportError as e:  # pragma: no cover - a declared dependency
             raise FlatLogMappingError("Reading Excel files needs the 'openpyxl' package.") from e
+        _check_xlsx_archive(source)
         try:
             # data_only: the values Excel computed, not the formulas.
             self.book = openpyxl.load_workbook(source, read_only=True, data_only=True)
@@ -680,6 +724,29 @@ def _norm(name: str) -> str:
     return _NAME_NORM.sub("", name.lower())
 
 
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])")
+_START_WORDS = frozenset({"start", "started", "starting", "begin", "beginn", "beginning", "anfang"})
+_END_WORDS = frozenset({
+    "end", "ende", "ended", "finish", "finished", "complete", "completed", "completion", "stop", "stopped",
+})
+# "EndTime" splits into words, "endtime" does not: a start/end word may
+# carry one of these glued on.
+_TIME_SUFFIXES = ("", "time", "date", "timestamp", "ts", "zeit", "datum")
+
+
+def _name_words(name: str) -> list[str]:
+    """The words of a column name, lower case: split at anything but
+    letters and digits and at camelCase (``"EndTime"`` → end, time)."""
+    return [w for w in re.split(r"[^a-z0-9]+", _CAMEL_BOUNDARY.sub(" ", name).lower()) if w]
+
+
+def _has_word(name: str, words: frozenset) -> bool:
+    """Whether a word of ``name`` is one of ``words`` (whole words only:
+    "Calendar" or "Weekend" hold no "end")."""
+    return any(w[: len(w) - len(sfx)] in words
+               for w in _name_words(name) for sfx in _TIME_SUFFIXES if w.endswith(sfx))
+
+
 def _object_type_from_column(name: str) -> str:
     base = re.sub(r"[\s_:\-]*(id|identifier|key|nr|no|number)$", "", name.strip(), flags=re.I)
     base = base.strip()
@@ -749,9 +816,10 @@ def _suggest_roles(columns: list[str], rows: list[dict], fmt: str) -> dict[str, 
             ):
                 out[col] = {"role": ROLE_ACTIVITY}
                 have_activity = True
-            elif any(k in n for k in ("timestamp", "time", "date", "completed", "start", "begin", "end", "finish")) and (
-                suggestion := suggest_timestamp_format(samples[col][:50])
-            ):
+            elif (
+                any(k in n for k in ("timestamp", "time", "date"))
+                or _has_word(col, _START_WORDS) or _has_word(col, _END_WORDS)
+            ) and (suggestion := suggest_timestamp_format(samples[col][:50])):
                 ts_candidates.append((col, suggestion))
             elif n in ("resource", "orgresource", "user", "performer", "employee", "agent", "originator"):
                 object_role(col, ROLE_RESOURCE, DEFAULT_RESOURCE_TYPE)
@@ -759,20 +827,22 @@ def _suggest_roles(columns: list[str], rows: list[dict], fmt: str) -> dict[str, 
                 out[col] = {"role": ROLE_LIFECYCLE}
         if ts_candidates:
             # A start and an end column: the event happens at the start, the
-            # end is kept as an attribute. One time column is the timestamp
-            # whatever its name.
-            def named(*words):
-                return next((c for c in ts_candidates if any(w in _norm(c[0]) for w in words)), None)
-
-            start = named("start", "begin")
-            ts = start or ts_candidates[0]
-            out[ts[0]] = {"role": ROLE_TIMESTAMP, "format": ts[1]}
-            have_ts = True
+            # end is kept as an attribute. Otherwise one time column is the
+            # timestamp: one named just "timestamp", else the first.
+            start = next((c for c in ts_candidates if _has_word(c[0], _START_WORDS)), None)
             end = next(
-                (c for c in ts_candidates
-                 if c is not ts and any(w in _norm(c[0]) for w in ("end", "complete", "finish", "stop"))),
+                (c for c in ts_candidates if c is not start and _has_word(c[0], _END_WORDS)
+                 and not _has_word(c[0], _START_WORDS)),
                 None,
             )
+            if start is not None and end is not None:
+                ts = start
+            else:
+                end = None
+                ts = next((c for c in ts_candidates if _norm(c[0]) in ("timestamp", "timetimestamp")),
+                          ts_candidates[0])
+            out[ts[0]] = {"role": ROLE_TIMESTAMP, "format": ts[1]}
+            have_ts = True
             if end is not None:
                 out[end[0]] = {"role": ROLE_END_TIMESTAMP}
 
@@ -814,7 +884,8 @@ def preview_flat_log(
     ``data`` may be only the first part of the file (``truncated=True``):
     the last, possibly cut-off CSV line is dropped and an XML parse error at
     the end of an XES sample is tolerated. An Excel file is a zip archive,
-    which cannot be read in part: ``data`` must be all of it.
+    which cannot be read in part: ``data`` must be all of it, as bytes or
+    as a seekable binary file object (an upload need not be copied).
 
     ``encoding`` overrides the detected text encoding of a CSV; ``sheet``
     chooses the worksheet of an Excel file.
@@ -837,7 +908,8 @@ def preview_flat_log(
     if fmt == "xlsx":
         if truncated:
             raise FlatLogMappingError("Only part of the Excel file arrived; it has to be read whole.")
-        return _preview_xlsx(io.BytesIO(data), max_rows, sheet)
+        source = io.BytesIO(data) if isinstance(data, (bytes, bytearray, memoryview)) else data
+        return _preview_xlsx(source, max_rows, sheet)
 
     if fmt == "xes":
         if _is_gz(file_name):
@@ -1172,14 +1244,15 @@ def stage_flat_log(file_path: str, mapping: FlatLogMapping, buffers, tick=None, 
     "skipped_no_activity", "skipped_no_object", "skipped_bad_timestamp",
     "bad_timestamp_example", "timestamp_format", "timezone",
     "renamed_attributes", "unlisted_attributes", "end_attribute",
-    "end_unparsed", "end_unparsed_example", "lifecycle_merged",
+    "end_unparsed", "end_unparsed_example", "end_before_start", "lifecycle_merged",
     "lifecycle_open_starts", "lifecycle_other"}``. ``renamed_attributes``
     and ``unlisted_attributes`` map a column to the name it is stored under:
     renamed because its own was taken, or an XES key the mapping did not
     list, kept as an attribute. ``end_attribute`` is the event attribute end
     times went to (None without an end or lifecycle column);
     ``end_unparsed`` counts end times the timestamp format did not read
-    (the event is kept, without an end). ``lifecycle_merged`` counts
+    (the event is kept, without an end), ``end_before_start`` end times
+    earlier than their start (kept as they are). ``lifecycle_merged`` counts
     start/complete pairs made into one event, ``lifecycle_open_starts``
     starts no completion followed, ``lifecycle_other`` rows with another
     transition, kept as events of their own.
@@ -1225,7 +1298,7 @@ def stage_flat_log(file_path: str, mapping: FlatLogMapping, buffers, tick=None, 
         _claim_attribute_name(END_TIMESTAMP_ATTRIBUTE, fixed_event, taken_event)
         if end_col or lifecycle_col else None
     )
-    stored_event =[_claim_attribute_name(w, fixed_event, taken_event) for w in wanted_event]
+    stored_event = [_claim_attribute_name(w, fixed_event, taken_event) for w in wanted_event]
     stored_object = [_claim_attribute_name(w, fixed_object, taken_object) for w in wanted_object]
 
     event_attrs = [(c.column, name) for c, name in zip(event_attr_cols, stored_event)]
@@ -1348,6 +1421,7 @@ def stage_flat_log(file_path: str, mapping: FlatLogMapping, buffers, tick=None, 
     open_starts: dict[tuple, deque] = {}
     lifecycle_counts = {"lifecycle_merged": 0, "lifecycle_other": 0}
     end_unparsed = 0
+    end_before_start = 0
     first_bad_end: Optional[str] = None
 
     n = 0
@@ -1429,6 +1503,8 @@ def stage_flat_log(file_path: str, mapping: FlatLogMapping, buffers, tick=None, 
                 end_value = parse_timestamp(raw_end, ts_fmt, ts_zone)
                 if end_value is not None:
                     buffers.add_event_attr(event_id, end_name, end_value)
+                    if _sort_key(end_value) < _sort_key(ts_value):
+                        end_before_start += 1
                 else:
                     end_unparsed += 1
                     if first_bad_end is None:
@@ -1464,6 +1540,7 @@ def stage_flat_log(file_path: str, mapping: FlatLogMapping, buffers, tick=None, 
     counts["end_attribute"] = end_name
     counts["end_unparsed"] = end_unparsed
     counts["end_unparsed_example"] = first_bad_end
+    counts["end_before_start"] = end_before_start
     counts.update(lifecycle_counts)
     counts["lifecycle_open_starts"] = sum(len(q) for q in open_starts.values())
     counts["bad_timestamp_example"] = first_bad_ts

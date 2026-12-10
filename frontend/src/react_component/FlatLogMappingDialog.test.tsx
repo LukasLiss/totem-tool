@@ -305,6 +305,8 @@ describe("Excel and start/end times", () => {
     expect(ends?.lines).toEqual([
       "3 end times did not match the timestamp format (e.g. “soon”); those events have no end time",
     ]);
+    const backwards = skippedRowsSummary({ ...base, end_before_start: 2 });
+    expect(backwards?.lines).toEqual(["2 events with an end time before the start; kept as in the file"]);
   });
 
   const EXCEL: FlatLogPreview = {
