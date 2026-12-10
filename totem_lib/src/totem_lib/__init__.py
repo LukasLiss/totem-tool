@@ -54,6 +54,11 @@ from .occn import (
     serialize_occn,
 )
 from .dfg import OCDFG, CCDFG
+from .dfg.conformance import (
+    OCDFGConformanceResult,
+    OCDFGModelError,
+    conformance_of_ocdfg,
+)
 from .orgamining import (
     discover_handover,
     discover_resource_profiles,
@@ -111,6 +116,9 @@ __all__ = [
     "calculate_layout",
     "canonicalize_execution",
     "CCDFG",
+    "OCDFGConformanceResult",
+    "OCDFGModelError",
+    "conformance_of_ocdfg",
     "CONNECTED_COMPONENTS_REPLAY_STRATEGY",
     "conformance_of_totem",
     "create_occn_engine",

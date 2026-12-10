@@ -26,6 +26,7 @@ Each linked page gives a short introduction to the feature with a screenshot.
 * Conformance Checking
    * [TOTeM Conformance](docs/user-guide/totem-conformance.md)
    * [OCCN Conformance](docs/user-guide/occn-conformance.md)
+   * [OC-DFG Conformance](docs/user-guide/ocdfg-conformance.md)
    * [OCPN Flattened Replay](docs/user-guide/ocpn-flattened-replay.md)
    * [Object-Centric Alignments](docs/user-guide/oc-alignments.md)
 * [Dashboard Creation for customized overviews](docs/user-guide/dashboards.md)

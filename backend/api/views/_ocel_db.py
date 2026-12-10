@@ -20,6 +20,7 @@ from totem_lib.ocel import (
 from totem_lib.ocel.validation import OCELValidationException, validate_ocel
 
 from ..jobs import watch_connection
+from ._filters import _excluded_objects_sql, _has_filter
 from ._sql_filter import sql_rule_resolver
 
 
@@ -345,12 +346,12 @@ def _filter_shadow(db, fp):
     variant, SQL). They are evaluated on the unshadowed log, so they look at
     whole object histories regardless of the other filters.
     """
-    has_filter = any(k in fp for k in ("after", "before", "activities", "object_types", "rules"))
-    if not has_filter:
+    if not _has_filter(fp):
         yield
         return
 
     conn = db.conn
+    object_rules = fp.get("object_rules")
     rule_tables: list[str] = []
 
     # Event-level predicates (time window / activity set). These decide which
@@ -389,6 +390,25 @@ def _filter_shadow(db, fp):
             event_conditions.append(event_rule_sql)
             event_params.extend(event_rule_params)
 
+        # Object conditions (lifecycle duration, event count, contained
+        # activities, ...) reject whole objects of their type, judged on the
+        # complete log. A rejected object goes, and so does every event it
+        # takes part in, so no fragment of a rejected case survives through
+        # another object that shares its events.
+        if object_rules:
+            excluded_sql, excluded_params = _excluded_objects_sql(object_rules)
+            conn.execute(
+                f"CREATE OR REPLACE TEMP TABLE _shadow_excluded AS {excluded_sql}",
+                excluded_params,
+            )
+            relation_exclusion = (
+                "AND eo.event_id NOT IN ("
+                "SELECT x.event_id FROM main.event_object x "
+                "WHERE x.obj_id IN (SELECT obj_id FROM _shadow_excluded))"
+            )
+        else:
+            relation_exclusion = ""
+
         object_conditions, object_params = [], []
         if "object_types" in fp:
             placeholders = ",".join("?" for _ in fp["object_types"])
@@ -397,6 +417,8 @@ def _filter_shadow(db, fp):
         if object_rule_sql:
             object_conditions.append(object_rule_sql)
             object_params.extend(object_rule_params)
+        if object_rules:
+            object_conditions.append("o.obj_id NOT IN (SELECT obj_id FROM _shadow_excluded)")
         object_where = f"WHERE {' AND '.join(object_conditions)}" if object_conditions else ""
         conn.execute(
             f"CREATE OR REPLACE TEMP TABLE objects AS SELECT o.* FROM main.objects o {object_where}",
@@ -421,6 +443,7 @@ def _filter_shadow(db, fp):
             CREATE OR REPLACE TEMP TABLE event_object AS
             SELECT eo.* FROM main.event_object eo
             WHERE eo.obj_id IN (SELECT obj_id FROM objects) {event_restriction}
+            {relation_exclusion}
         """)
 
         # An event survives if it passes the event-level predicates *and* still has
@@ -433,6 +456,9 @@ def _filter_shadow(db, fp):
         """)
         if event_conditions:
             conn.execute("DROP TABLE IF EXISTS _shadow_events_pre")
+        if object_rules:
+            conn.execute("DROP TABLE IF EXISTS _shadow_excluded")
+        if event_conditions or object_rules:
             # Objects may be left with no relation at all once events are gone.
             conn.execute("""
                 CREATE OR REPLACE TEMP TABLE objects AS
@@ -489,7 +515,7 @@ def _shadow_log_statistics(db, fp) -> dict:
     }
 
 
-_SHADOW_TABLES = ("objects", "event_object", "events", "_shadow_events_pre")
+_SHADOW_TABLES = ("objects", "event_object", "events", "_shadow_events_pre", "_shadow_excluded")
 # A cancelled job keeps interrupting its connection until the view has unwound
 # (see `api.jobs`), and an interrupt can hit a DROP here. A retry right after
 # it goes through; the bound only keeps a broken connection from looping.
