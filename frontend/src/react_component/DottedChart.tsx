@@ -13,8 +13,8 @@ import { ChartContainer } from "@/components/ui/chart";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { Skeleton } from "@/components/ui/skeleton";
 import { VisualizerEmptyState } from "@/components/ui/VisualizerEmptyState";
+import { WidgetStatus } from "@/components/ui/WidgetStatus";
 import { WidgetTitle, type WidgetTitleProps } from "@/components/ui/WidgetTitle";
 import { cn } from "@/lib/utils";
 import { Crop, Map as MapIcon, Scan, Settings2, Shuffle, X } from "lucide-react";
@@ -22,6 +22,7 @@ import { useFilterVersion } from "@/store/filterStore";
 import { CanvasPanel } from "@/components/canvas/CanvasPanel";
 import { ControlPill } from "@/components/canvas/ControlPill";
 import { ObjectTypePanel, type ObjectTypePanelSection } from "@/components/canvas/ObjectTypePanel";
+import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { PillToggle } from "@/components/canvas/PillToggle";
 import { CANVAS_PANEL_SHELL } from "@/components/canvas/panelHeader";
 import { panelAtPill, roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
@@ -208,7 +209,8 @@ export default function DottedChart({
   // Canvas chrome: the panel open from the pill, where the pill sits, the legend and the minimap.
   const [openPanel, setOpenPanel] = useState<DottedChartPanel | null>(null);
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
-  const [legendCollapsed, setLegendCollapsed] = useState(true);
+  // Collapsed at first, unless the page's setting says otherwise (a dashboard's, see legendStart).
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(true);
   const [minimapShown, setMinimapShown] = useState(true);
   const togglePanel = useCallback(
     (panel: DottedChartPanel) => setOpenPanel((current) => (current === panel ? null : panel)),
@@ -679,15 +681,14 @@ export default function DottedChart({
 
   if (loading && !data) {
     return withTitle(
-      <div className={cn("flex h-[420px] flex-col gap-3 p-4", className)}>
-        <Skeleton className="h-5 w-48" />
-        <Skeleton className="min-h-0 flex-1" />
+      <div className={cn("h-[420px]", className)}>
+        <WidgetStatus kind="running" label="Loading dotted chart…" fileId={fileId} urlIncludes="/oc_dotted_chart/" />
       </div>
     );
   }
 
   if (error) {
-    return withTitle(<DottedChartState className={className} message={error} />);
+    return withTitle(<DottedChartState className={className} message={error} tone="error" />);
   }
 
   if (!points.length) {
@@ -1949,10 +1950,22 @@ function formatColumnLabel(name: string): string {
   return name;
 }
 
-function DottedChartState({ className, message }: { className?: string; message: string }) {
+function DottedChartState({
+  className,
+  message,
+  tone = "muted",
+}: {
+  className?: string;
+  message: string;
+  tone?: "muted" | "error";
+}) {
   return (
-    <div className={cn("flex h-[320px] items-center justify-center rounded-md border bg-background p-4", className)}>
-      <p className="text-sm text-muted-foreground">{message}</p>
+    <div className={cn("h-[320px]", className)}>
+      {tone === "error" ? (
+        <WidgetStatus kind="error" message={message} />
+      ) : (
+        <WidgetStatus kind="empty" message={message} />
+      )}
     </div>
   );
 }
