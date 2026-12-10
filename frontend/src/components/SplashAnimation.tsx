@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { CanvasDots } from "@/components/BrandedPage";
 
 /**
  * TOTeM launch splash animation.
@@ -11,6 +12,14 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * The animation matches the design handoff in
  * `design_handoff_splash_animation/README.md`. Per-letter positions are
  * measured at runtime; do not hard-code letter offsets.
+ *
+ * It plays on the same canvas as the login and project pages: light grey,
+ * with their faint dot grid fading in only while the logo flies into place. The final logo is the real logo drawing (TotemLogo /
+ * favicon.svg), not two font T's, so its two T's keep their gap at any size;
+ * the T's of the text fade into it during the lock-up. Then the logo flies to
+ * where the page shows it (an element marked `data-splash-target`: the
+ * logo top left on the login / project pages, the sidebar's inside the tool)
+ * and the splash fades out over it.
  */
 
 interface SplashAnimationProps {
@@ -30,7 +39,9 @@ const MORPH_DUR = 1100;
 const HOLD_TOTEM = 600;
 const FADE_OTHER_DUR = 450;
 const LOGO_DUR = 1300;
-const HOLD_LOGO = 1400;
+// Shorter than the handoff's 1400 ms: the flight to the page's logo follows.
+const HOLD_LOGO = 600;
+const FLIGHT_DUR = 750;
 
 const BASE_FONT_SIZE = 56;
 const BASE_LETTER_SPACING = "-0.015em";
@@ -51,6 +62,83 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
       { once: true },
     );
   });
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+/** One T of the logo, in its own 800 × 1000 box (TotemLogo / favicon.svg). */
+const LOGO_T_PATH = "M 0 0 H 800 V 160 H 500 V 1000 H 300 V 160 H 0 Z";
+/** Where the two T's sit in the logo's 1024 × 1024 box, as shares of its size. */
+const LOGO_T_W = (800 * 0.5557) / 1024;
+const LOGO_T_H = (1000 * 0.5557) / 1024;
+const LOGO_T1 = { x: 123 / 1024, y: 123 / 1024 };
+const LOGO_T2 = { x: 456 / 1024, y: 345 / 1024 };
+
+interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** A T of the logo drawing, absolutely placed in `stage`, invisible at first. */
+function makeLogoT(stage: HTMLElement): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 800 1000");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.style.cssText = "position: absolute; overflow: visible; fill: currentColor; opacity: 0;";
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", LOGO_T_PATH);
+  svg.appendChild(path);
+  stage.appendChild(svg);
+  return svg;
+}
+
+function setBox(el: SVGSVGElement, box: Box) {
+  el.style.left = box.left + "px";
+  el.style.top = box.top + "px";
+  el.style.width = box.width + "px";
+  el.style.height = box.height + "px";
+}
+
+/** Both T's at the logo's geometry, for a logo box of `size` px at (left, top). */
+function placeLogo(t1: SVGSVGElement, t2: SVGSVGElement, left: number, top: number, size: number) {
+  const w = LOGO_T_W * size;
+  const h = LOGO_T_H * size;
+  setBox(t1, { left: left + LOGO_T1.x * size, top: top + LOGO_T1.y * size, width: w, height: h });
+  setBox(t2, { left: left + LOGO_T2.x * size, top: top + LOGO_T2.y * size, width: w, height: h });
+}
+
+/**
+ * The ink box of a text T (one of the splash's letters), in stage px: where a
+ * logo T starts, so the letter fades into it in place. From the canvas'
+ * glyph metrics; the letters have line-height 1.
+ */
+function glyphInkBox(el: HTMLElement): Box {
+  const style = getComputedStyle(el);
+  const fontSize = parseFloat(style.fontSize);
+  const left = parseFloat(el.style.left) || 0;
+  const top = parseFloat(el.style.top) || 0;
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return { left, top, width: fontSize * 0.6, height: fontSize * 0.73 };
+  ctx.font = `${style.fontWeight} ${fontSize}px Inter, system-ui, sans-serif`;
+  const m = ctx.measureText("T");
+  const contentH = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent;
+  const baseline = top + (fontSize - contentH) / 2 + m.fontBoundingBoxAscent;
+  return {
+    left: left - m.actualBoundingBoxLeft,
+    top: baseline - m.actualBoundingBoxAscent,
+    width: m.actualBoundingBoxLeft + m.actualBoundingBoxRight,
+    height: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent,
+  };
+}
+
+/** Where the page shows the logo (`data-splash-target`, the first one visible), or null. */
+function findLandingTarget(): DOMRect | null {
+  for (const el of document.querySelectorAll("[data-splash-target]")) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0) return rect;
+  }
+  return null;
 }
 
 interface MeasuredChar {
@@ -103,6 +191,8 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const hintRef = useRef<HTMLDivElement | null>(null);
+  // The canvas' dot grid: hidden while the text plays, faded in during the flight.
+  const dotsRef = useRef<HTMLDivElement | null>(null);
   const completeRef = useRef(onComplete);
   completeRef.current = onComplete;
 
@@ -126,7 +216,7 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
 
     // Hard safety: even if something in the timeline silently fails, ensure
     // the splash always tears down within a bounded time.
-    const safety = window.setTimeout(done, reducedMotion ? 1500 : 6500);
+    const safety = window.setTimeout(done, reducedMotion ? 1500 : 8000);
 
     const cleanup = () => {
       ctrl.abort();
@@ -223,40 +313,24 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
           });
 
           const LOGO_SIZE = Math.min(stageW * 0.28, stageH * 0.55, 280);
-          const fontSize = Math.round(LOGO_SIZE);
-          const tMeasure = measureLine("T", fontSize, 700, "-0.04em");
-          const tW = tMeasure.positions[0].w;
-          const tH = fontSize;
-          const offX = tW * 0.62;
-          const offY = tH * 0.4;
-          const lockupW = tW + offX;
-          const lockupH = tH + offY;
-          const lockupX = centerX - lockupW / 2;
-          const lockupY = centerY - lockupH / 2 - tH * 0.05;
 
-          const T1 = line1Chars[0];
-          const T2 = line2Chars[0];
-          // Hide OTeM since we don't have the choreography to fade them.
+          // The letters stay hidden; the logo drawing fades in where the
+          // lock-up would be.
+          line1Chars[0].style.display = "none";
+          line2Chars[0].style.display = "none";
           KEEP_IDX.slice(1).forEach(
             (i) => (line1Chars[i].style.display = "none"),
           );
-
-          [T1, T2].forEach((c) => {
-            c.style.transition = "opacity 300ms ease";
-            c.style.fontSize = fontSize + "px";
-            c.style.fontWeight = "700";
-            c.style.letterSpacing = "-0.04em";
-            c.style.transform = "none";
-          });
-          T1.style.left = lockupX + "px";
-          T1.style.top = lockupY + "px";
-          T2.style.left = lockupX + offX + "px";
-          T2.style.top = lockupY + offY + "px";
+          const size = Math.round(LOGO_SIZE * 1.3);
+          const logoT1 = makeLogoT(stage);
+          const logoT2 = makeLogoT(stage);
+          placeLogo(logoT1, logoT2, centerX - size / 2, centerY - size / 2, size);
+          [logoT1, logoT2].forEach((t) => (t.style.transition = "opacity 300ms ease"));
 
           // Trigger fade-in.
           requestAnimationFrame(() => {
-            T1.style.opacity = "1";
-            T2.style.opacity = "1";
+            logoT1.style.opacity = "1";
+            logoT2.style.opacity = "1";
           });
 
           await sleep(300 + 800, signal);
@@ -344,47 +418,61 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
         await sleep(FADE_OTHER_DUR + 80, signal);
 
         // ---- PHASE 4 — logo lock-up -----------------------------------
+        // The text's two T's fade into the logo drawing (exact geometry, so
+        // the T's keep their gap at this size), which moves into place.
         const LOGO_SIZE = Math.min(stageW * 0.28, stageH * 0.55, 280);
-        const fontSize = Math.round(LOGO_SIZE);
-        const tMeasure = measureLine("T", fontSize, 700, "-0.04em");
-        const tW = tMeasure.positions[0].w;
-        const tH = fontSize;
+        // The logo's box: its T's about as tall as the former lock-up's letters.
+        const logoSize = Math.round(LOGO_SIZE * 1.3);
+        const logoT1 = makeLogoT(stage);
+        const logoT2 = makeLogoT(stage);
+        setBox(logoT1, glyphInkBox(T1));
+        setBox(logoT2, glyphInkBox(T2));
+        logoT1.getBoundingClientRect(); // start from the letters' places
 
-        const offX = tW * 0.62;
-        const offY = tH * 0.4;
-        const lockupW = tW + offX;
-        const lockupH = tH + offY;
-        const lockupX = centerX - lockupW / 2;
-        const lockupY = centerY - lockupH / 2 - tH * 0.05;
-
-        // Custom "settle" easing on the lock-up transition.
-        [T1, T2].forEach((c) => {
-          c.style.transition =
-            `left ${LOGO_DUR}ms cubic-bezier(0.5, 0, 0.15, 1),` +
-            `top ${LOGO_DUR}ms cubic-bezier(0.5, 0, 0.15, 1),` +
-            `font-size ${LOGO_DUR}ms cubic-bezier(0.5, 0, 0.15, 1),` +
-            `font-weight 600ms ease,` +
-            `letter-spacing ${LOGO_DUR}ms ease,` +
-            `opacity 400ms ease,` +
-            `transform ${LOGO_DUR}ms cubic-bezier(0.5, 0, 0.15, 1),` +
-            `color 400ms ease`;
+        const settle = "cubic-bezier(0.5, 0, 0.15, 1)";
+        [logoT1, logoT2].forEach((t) => {
+          t.style.transition =
+            `left ${LOGO_DUR}ms ${settle}, top ${LOGO_DUR}ms ${settle}, ` +
+            `width ${LOGO_DUR}ms ${settle}, height ${LOGO_DUR}ms ${settle}, opacity 260ms ease`;
+          t.style.opacity = "1";
         });
-
-        T1.style.fontSize = fontSize + "px";
-        T1.style.fontWeight = "700";
-        T1.style.letterSpacing = "-0.04em";
-        T1.style.left = lockupX + "px";
-        T1.style.top = lockupY + "px";
-
-        T2.style.fontSize = fontSize + "px";
-        T2.style.fontWeight = "700";
-        T2.style.letterSpacing = "-0.04em";
-        T2.style.left = lockupX + offX + "px";
-        T2.style.top = lockupY + offY + "px";
+        [T1, T2].forEach((c) => {
+          c.style.transition = "opacity 260ms ease";
+          c.style.opacity = "0";
+        });
+        placeLogo(logoT1, logoT2, centerX - logoSize / 2, centerY - logoSize / 2, logoSize);
 
         await sleep(LOGO_DUR + HOLD_LOGO, signal);
 
-        // ---- PHASE 5 — fade overlay out and complete ------------------
+        // ---- PHASE 5 — fly to the page's logo, fade out ----------------
+        const target = findLandingTarget();
+        if (target) {
+          const stageRect = stage.getBoundingClientRect();
+          const fly = "cubic-bezier(0.65, 0, 0.35, 1)";
+          [logoT1, logoT2].forEach((t) => {
+            t.style.transition =
+              `left ${FLIGHT_DUR}ms ${fly}, top ${FLIGHT_DUR}ms ${fly}, ` +
+              `width ${FLIGHT_DUR}ms ${fly}, height ${FLIGHT_DUR}ms ${fly}`;
+          });
+          const hint = hintRef.current;
+          if (hint) hint.style.opacity = "0";
+          // The dots come in as the logo lands: the splash turns into the page.
+          const dots = dotsRef.current;
+          if (dots) {
+            dots.style.transition = `opacity ${FLIGHT_DUR}ms ease`;
+            dots.style.opacity = "1";
+          }
+          placeLogo(
+            logoT1,
+            logoT2,
+            target.left - stageRect.left,
+            target.top - stageRect.top,
+            target.width,
+          );
+          await sleep(FLIGHT_DUR + 40, signal);
+        }
+
+        // The splash fades out; the page's own logo is right where it landed.
         const overlayEl = overlayRef.current;
         if (overlayEl) {
           overlayEl.style.transition = "opacity 320ms ease";
@@ -436,7 +524,8 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
         position: "fixed",
         inset: 0,
         zIndex: 9999,
-        background: "var(--background)",
+        // The login / project pages' canvas: light grey with the dot grid.
+        background: "var(--muted)",
         color: "var(--foreground)",
         display: "flex",
         alignItems: "center",
@@ -474,6 +563,10 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
             color 400ms ease;
         }
       `}</style>
+      {/* Hidden at first: the text plays on the plain grey; the dots fade in during the flight. */}
+      <div ref={dotsRef} style={{ position: "absolute", inset: 0, opacity: 0 }}>
+        <CanvasDots />
+      </div>
       <div
         ref={stageRef}
         style={{
@@ -486,20 +579,20 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
         ref={hintRef}
         style={{
           position: "absolute",
+          // Like the pages' footer link: small, muted, the app's font, 32 px from the bottom.
           bottom: 32,
           left: "50%",
           transform: "translateX(-50%)",
-          fontFamily: '"JetBrains Mono", monospace',
-          fontSize: 16,
+          fontFamily: "Inter, system-ui, sans-serif",
+          fontSize: 12,
           color: "var(--muted-foreground)",
-          letterSpacing: "0.04em",
           whiteSpace: "nowrap",
           opacity: 0,
           transition: "opacity 600ms ease",
           pointerEvents: "none",
         }}
       >
-        click anywhere or press Esc to skip
+        Click anywhere or press Esc to skip
       </div>
     </div>
   );

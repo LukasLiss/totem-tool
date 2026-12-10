@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
-import ComputationStatus from '@/components/ComputationStatus';
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import { isCancelledError } from '@/store/computationStore';
 
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import {
   CardAction,
 } from '@/components/ui/card';
 import { VisualizerEmptyState } from '@/components/ui/VisualizerEmptyState';
-import { RefreshCcw } from 'lucide-react';
+import { RefreshCcw, RefreshCw } from 'lucide-react';
 
 import { textColorForBackground } from '../utils/objectColors';
 import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
@@ -22,6 +22,7 @@ import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 const NO_TYPES: string[] = [];
 import OCDFGDetailVisualizer from './OCDFGDetailVisualizer';
 import type { OcdfgGraph, TraceVariantsMap } from './NewOCDFGVisualizer';
+import type { OcdfgBoxSize } from './ocdfg-layout/OcdfgView';
 import { HoverTooltip, type TooltipRow } from './MetricTooltip';
 import { useProcessAreaStore } from '../store/processAreaStore';
 import { ProcessAreaFilterAction } from './process-area/ProcessAreaFilterAction';
@@ -31,6 +32,8 @@ import { ControlPill, type PillSpot } from '@/components/canvas/ControlPill';
 /** Free places for the control pill: the relation legend holds the bottom-left corner. */
 // No top-right corner (too little room there, and it reads oddly); the sides come with TOTeM's redesign.
 const TOTEM_PILL_SPOTS: readonly PillSpot[] = ['bottom-right'];
+/** Distance of the top-left overlay (title, filters) from the canvas corner, as on the other canvases. */
+const OVERLAY_INSET = 16;
 import { RelationStatsCard } from './process-area/RelationStatsCard';
 import { indexRelationStats, type RelationStats } from './process-area/relationStats';
 
@@ -84,6 +87,8 @@ import {
 import { useGridLayout } from './process-area/useGridLayout';
 import { detailActivityRestriction } from './process-area/detailActivities';
 import { useTouchMouseBridge } from '@/hooks/use-touch-mouse-bridge';
+import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import { prefersReducedMotion } from '@/components/canvas/viewGlide';
 
 /** Every committed slider change is a backend round-trip; don't fire per pixel. */
 const PROCESS_AREA_PARAM_DEBOUNCE_MS = 350;
@@ -122,6 +127,16 @@ type TotemVisualizerProps = {
   topInset?: number;
   /** When true, renders only the canvas (no surrounding card/controls). Mirrors VariantsExplorer embedded prop. */
   embedded?: boolean;
+  /**
+   * Drawn on the canvas, 16 px from its top-left corner, as on the other graph
+   * canvases: the title with the filters (and, in the Analysis view, what is
+   * shown). Fit keeps the diagram clear of it.
+   */
+  overlay?: ReactNode;
+  /** The host's own buttons, appended to the control pill. */
+  pillExtras?: ReactNode;
+  /** The relations legend as just its "i" (dashboards); the glyphs open from it. */
+  compactLegend?: boolean;
   onControlsReady?: (controls: TotemVisualizerControls) => void;
   filterEnabled?: boolean;
   localFilterParams?: Record<string, string>;
@@ -306,6 +321,26 @@ const MAX_PROCESS_AREA_SCALE = 1.2;
 const PROCESS_AREA_SCALE_STEP = 0.02;
 const ZOOM_IN_DURATION_MS = 260;
 const ZOOM_OUT_DURATION_MS = 160;
+// After the data loaded, the auto re-fits of this long jump to the fit
+// instead of gliding (the boxes' first measurements settle in this time).
+const SETTLE_AUTO_FIT_MS = 1000;
+// The overview's first fade-in (once per log) is slower than the other
+// canvases' (fadeIn): over this long, after a short pause, so it doesn't
+// start while the page is still settling.
+const DIAGRAM_FADE_IN = 'opacity 320ms ease-out 150ms';
+
+/**
+ * A drill-down box's size on screen: its graph's size scaled with the detail
+ * zoom (a node's size until the graph reports one); a size the graph gives in
+ * screen pixels (a held graph's card, OcdfgBoxSize) as is.
+ */
+function detailBoxSize(size: OcdfgBoxSize | undefined, detailScale: number): { width: number; height: number } {
+  if (size?.screen) return { width: size.width, height: size.height };
+  return {
+    width: (size?.width ?? BASE_OBJECT_NODE_WIDTH) * detailScale,
+    height: (size?.height ?? BASE_OBJECT_NODE_MIN_HEIGHT) * detailScale,
+  };
+}
 const DETAIL_SCALE_PIVOT = 0.85;
 const DETAIL_SCALE_BELOW_EXPONENT = 0.45;
 const DETAIL_SCALE_ABOVE_EXPONENT = 1.4;
@@ -4308,6 +4343,9 @@ function TotemVisualizer({
   title,
   topInset = 0,
   embedded = false,
+  overlay,
+  pillExtras,
+  compactLegend = false,
   onControlsReady,
   filterEnabled = true,
   localFilterParams,
@@ -4372,6 +4410,7 @@ function TotemVisualizer({
   const latestTotemRequestRef = useRef(0);
   const totemAbortRef = useRef<AbortController | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const nodeRefs = useRef<Record<string, HTMLElement | null>>({});
   const legendRefs = useRef<Record<number, HTMLElement | null>>({});
@@ -4397,7 +4436,7 @@ function TotemVisualizer({
     }
   }, []);
   const [expandedAreas, setExpandedAreas] = useState<Record<string, boolean>>({});
-  const [detailSizes, setDetailSizes] = useState<Record<string, { width: number; height: number }>>({});
+  const [detailSizes, setDetailSizes] = useState<Record<string, OcdfgBoxSize>>({});
   const [detailLayout, setDetailLayout] = useState<DetailLayoutState>({});
   const [detailCache, setDetailCache] = useState<Record<string, OcdfgGraph>>({});
   const [detailLoading, setDetailLoading] = useState<Record<string, boolean>>({});
@@ -4422,6 +4461,9 @@ function TotemVisualizer({
   const [, setViewportWidth] = useState(0);
   const [, setViewportHeight] = useState(0);
   const [autoZoomTrigger, setAutoZoomTrigger] = useState(0);
+  // Until when (performance.now()) an auto re-fit jumps instead of gliding:
+  // the moment right after the data loaded (see the auto-zoom effect).
+  const settleAutoFitUntilRef = useRef(0);
   const layoutBoundsRef = useRef<{ left: number; right: number; width: number } | null>(null);
   const viewportWidthRef = useRef(0);
   const viewportHeightRef = useRef(0);
@@ -4435,12 +4477,9 @@ function TotemVisualizer({
   const [panY, setPanY] = useState(0);
   const [viewZoom, setViewZoom] = useState(1);
   const [panLocked, setPanLocked] = useState(true);
-  // Finger drags and pinches drive the mouse pan / wheel zoom below.
-  useTouchMouseBridge(scrollContainerRef, !panLocked);
-  const panLockedRef = useRef(panLocked);
-  useEffect(() => {
-    panLockedRef.current = panLocked;
-  }, [panLocked]);
+  // A one-finger drag on a touch screen drives the mouse pan below; two
+  // fingers (move and pinch) go through the shared canvas gestures.
+  useTouchMouseBridge(scrollContainerRef, !panLocked, { pinch: false });
 
   // Layout refs to feed fitToView without re-triggering dependency updates
   const contentPaddingLeftRef = useRef(0);
@@ -4636,41 +4675,53 @@ function TotemVisualizer({
     measureRef.current?.();
   }, []);
 
-  // Wheel to zoom or scroll/pan
-  const handleWheel = useCallback(
-    (e: WheelEvent) => {
-      if (panLockedRef.current) {
-        // Let the default scroll behavior happen (scrolls the overall web page)
-        return;
-      }
+  /**
+   * A gesture step from the shared canvas gestures: stop a running zoom
+   * animation, and measure once the gesture has settled (measuring is held
+   * back while it runs, see isZoomingRef).
+   */
+  const beginGestureStep = useCallback(() => {
+    isZoomingRef.current = true;
+    hasManuallyInteractedRef.current = true;
+    if (zoomTimeoutRef.current) {
+      window.clearTimeout(zoomTimeoutRef.current);
+    }
+    zoomTimeoutRef.current = window.setTimeout(() => {
+      isZoomingRef.current = false;
+      measureRef.current?.();
+    }, 150);
+    if (zoomAnimationRef.current?.frameId) {
+      cancelAnimationFrame(zoomAnimationRef.current.frameId);
+      zoomAnimationRef.current = null;
+    }
+  }, []);
 
-      e.preventDefault();
+  /**
+   * Trackpad, pinch and touch, as on the other graph canvases (the shared
+   * hook): two fingers move the view, a pinch or the mouse wheel zooms at the
+   * pointer, two fingers on a touch screen do both. Dragging the background
+   * stays as it is. Locked, none of it is on and the wheel scrolls the page.
+   */
+  useCanvasGestures(scrollContainerRef, !panLocked, {
+    onPan: (dx, dy) => {
+      beginGestureStep();
+      const nextPanX = panXRef.current + dx;
+      const nextPanY = panYRef.current + dy;
+      panXRef.current = nextPanX;
+      panYRef.current = nextPanY;
+      setPanX(nextPanX);
+      setPanY(nextPanY);
+    },
+    onZoom: (scale, clientX, clientY) => {
       const container = scrollContainerRef.current;
       if (!container) return;
-
-      isZoomingRef.current = true;
-      hasManuallyInteractedRef.current = true;
-      if (zoomTimeoutRef.current) {
-        window.clearTimeout(zoomTimeoutRef.current);
-      }
-      zoomTimeoutRef.current = window.setTimeout(() => {
-        isZoomingRef.current = false;
-        measureRef.current?.();
-      }, 150);
-
-      if (zoomAnimationRef.current?.frameId) {
-        cancelAnimationFrame(zoomAnimationRef.current.frameId);
-        zoomAnimationRef.current = null;
-      }
-
-      // Zoom centered on cursor
+      beginGestureStep();
+      // Zoom centered on the pointer, within the same range as before.
       const rect = container.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-      const delta = -e.deltaY * (e.deltaMode === 1 ? 20 : 1);
-      const zoomFactor = delta > 0 ? 1.08 : 1 / 1.08;
+      const mouseX = clientX - rect.left;
+      const mouseY = clientY - rect.top;
       const prevZoom = viewZoomRef.current;
-      const nextZoom = Math.min(4, Math.max(0.1, prevZoom * zoomFactor));
+      const nextZoom = Math.min(4, Math.max(0.1, prevZoom * scale));
 
       const nextPanX = mouseX - (mouseX - panXRef.current) * (nextZoom / prevZoom);
       const nextPanY = mouseY - (mouseY - panYRef.current) * (nextZoom / prevZoom);
@@ -4682,16 +4733,13 @@ function TotemVisualizer({
       setPanX(nextPanX);
       setPanY(nextPanY);
     },
-    [],
-  );
-
-  // Attach wheel listener (non-passive so we can preventDefault)
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    container.addEventListener('wheel', handleWheel, { passive: false });
-    return () => container.removeEventListener('wheel', handleWheel);
-  }, [handleWheel]);
+    // A second finger: a one-finger drag going on stops.
+    onMultiTouchStart: () => {
+      setIsPanning(false);
+      isPanningRef.current = false;
+      panStartRef.current = null;
+    },
+  });
 
   const fitToView = useCallback((animate = false) => {
     const container = scrollContainerRef.current;
@@ -4723,10 +4771,15 @@ function TotemVisualizer({
 
     if (unscaledW <= 0 || unscaledH <= 0) return;
 
-    // Scale to fit viewport with standard padding
+    // Scale to fit viewport with standard padding; at the top, at least
+    // below the overlay (title, filters), so it never covers the diagram.
     const padding = 40;
+    const overlayEl = overlayRef.current;
+    const padTop = overlayEl
+      ? Math.max(padding, OVERLAY_INSET + overlayEl.offsetHeight + 12)
+      : padding;
     const scaleX = (vpW - padding * 2) / unscaledW;
-    const scaleY = (vpH - padding * 2) / unscaledH;
+    const scaleY = (vpH - padTop - padding) / unscaledH;
     
     // Snug fit capped at 1.5 to avoid over-zooming on small diagrams
     const nextZoom = Math.min(1.5, Math.max(0.25, Math.min(scaleX, scaleY)));
@@ -4737,7 +4790,7 @@ function TotemVisualizer({
     const centerY = diagramTop + unscaledH / 2;
 
     const nextPanX = vpW / 2 - centerX * nextZoom;
-    const nextPanY = vpH / 2 - centerY * nextZoom;
+    const nextPanY = padTop + (vpH - padTop - padding) / 2 - centerY * nextZoom;
 
     if (animate) {
       animateTo(nextZoom, nextPanX, nextPanY, 400);
@@ -4981,8 +5034,7 @@ function TotemVisualizer({
 
         if (side !== 'left') return;
         if (!expandedAreas[area.id] || !detailCache[area.id] || detailLoading[area.id]) return;
-        const baseDetailWidth = detailSizes[area.id]?.width ?? BASE_OBJECT_NODE_WIDTH;
-        const detailWidth = baseDetailWidth * detailScale;
+        const detailWidth = detailBoxSize(detailSizes[area.id], detailScale).width;
         const startColumn = areaPlacements[area.id]?.startColumn ?? 0;
         const neededPadding = detailOffset + detailWidth - startColumn * columnWidth;
         if (neededPadding > requiredPadding) {
@@ -5126,6 +5178,8 @@ function TotemVisualizer({
   const fetchDetailOcdfg = useCallback(
     async (area: ProcessAreaDefinition) => {
       const areaId = area.id;
+      const signature = detailSignature(area, detailedOcdfgView);
+      const isCurrent = () => detailSignatureRef.current[areaId] === signature;
 
       if (!eventLogId) {
         setDetailError((prev) => ({
@@ -5143,13 +5197,17 @@ function TotemVisualizer({
       setDetailError((prev) => ({ ...prev, [areaId]: undefined }));
 
       try {
+        // The request this area currently waits for. A newer one (the other
+        // view, a changed area) replaces it, and this one's answer is dropped
+        // below — otherwise a slow older answer could land last and show the
+        // wrong activities.
+        detailSignatureRef.current[areaId] = signature;
         const detailFilterConfig = getEffectiveFilterConfig(localFilterParamsRef.current, filterEnabled);
         if (detailFilterConfig._noResults) {
           setDetailCache((p) => ({ ...p, [areaId]: { nodes: [], links: [] } }));
           setDetailLoading((p) => ({ ...p, [areaId]: false }));
           return;
         }
-        detailSignatureRef.current[areaId] = detailSignature(area, detailedOcdfgView);
         const detailParams = new URLSearchParams({ file_id: String(eventLogId), object_types: area.objectTypes.join(',') });
         if (detailFilterConfig.params) {
           Object.entries(detailFilterConfig.params).forEach(([k, v]) => detailParams.set(k, v));
@@ -5173,6 +5231,7 @@ function TotemVisualizer({
           `${backendBaseUrl}/api/new-ocdfg/?${detailParams.toString()}`,
           { _skipGlobalFilter: detailFilterConfig._skipGlobalFilter },
         );
+        if (!isCurrent()) return;
         if (payload?.error) {
           throw new Error(payload.error);
         }
@@ -5214,16 +5273,20 @@ function TotemVisualizer({
           [areaId]: enrichedGraph,
         }));
       } catch (err) {
+        if (!isCurrent()) return;
         setDetailError((prev) => ({
           ...prev,
           [areaId]: err instanceof Error ? err.message : 'Failed to load OCDFG',
         }));
       } finally {
-        setDetailLoading((prev) => {
-          const rest = { ...prev };
-          delete rest[areaId];
-          return rest;
-        });
+        // An outdated request leaves the loading state to the current one.
+        if (isCurrent()) {
+          setDetailLoading((prev) => {
+            const rest = { ...prev };
+            delete rest[areaId];
+            return rest;
+          });
+        }
       }
     },
     [backendBaseUrl, eventLogId, filterEnabled, effectiveFilterVersion, localFilterParams, detailedOcdfgView],
@@ -5267,6 +5330,21 @@ function TotemVisualizer({
     // Only when the areas themselves change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers]);
+
+  // Switching between the level-based and the detailed view (eye button):
+  // the open drill-downs stay open and load again in the new view.
+  const lastDetailedViewRef = useRef(detailedOcdfgView);
+  useEffect(() => {
+    if (lastDetailedViewRef.current === detailedOcdfgView) return;
+    lastDetailedViewRef.current = detailedOcdfgView;
+    layers.forEach((layer) =>
+      layer.areas.forEach((area) => {
+        if (expandedAreas[area.id]) fetchDetailOcdfg(area);
+      }),
+    );
+    // Only when the view is switched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailedOcdfgView]);
 
   useEffect(() => {
     fetchTotem();
@@ -5322,16 +5400,37 @@ function TotemVisualizer({
     const frame = window.requestAnimationFrame(() => {
       fitToView();
       setPendingCenter(0);
+      // The re-fits of the next moments (the first measurements of the boxes
+      // settling the bounds) jump instead of gliding; see below.
+      settleAutoFitUntilRef.current = performance.now() + SETTLE_AUTO_FIT_MS;
     });
     return () => cancelAnimationFrame(frame);
   }, [pendingCenter, hasLayers, contentSize.width, contentSize.height, fitToView]);
+
+  // The diagram is there but not yet fitted into view (the effect above does
+  // that on the next frame): it stays hidden meanwhile. The first time per
+  // log it then fades in (fadeIn, as the other graph canvases); later
+  // results of the same log (filters, settings) appear at once.
+  const diagramAwaitingFit = pendingCenter > 0 && hasLayers;
+  const fadedForLogRef = useRef<unknown>(undefined);
+  const [fadeDiagramIn, setFadeDiagramIn] = useState(false);
+  useEffect(() => {
+    if (!diagramAwaitingFit) return;
+    const first = fadedForLogRef.current !== eventLogId;
+    fadedForLogRef.current = eventLogId;
+    setFadeDiagramIn(first);
+  }, [diagramAwaitingFit, eventLogId]);
 
   // Re-fit when content size changes (auto-zoom mode)
   useEffect(() => {
     if (!autoZoomEnabled) return;
     if (autoZoomTrigger === 0) return;
     if (hasManuallyInteractedRef.current) return;
-    fitToView(true);
+    // Right after the data loaded, the view jumps to the fit instead of
+    // gliding there: animated, every frame re-renders the whole visualizer,
+    // which made the opening stutter. Same zoom and position either way;
+    // later re-fits (an area unfolded, a resize) still glide.
+    fitToView(performance.now() >= settleAutoFitUntilRef.current);
     lastAppliedAutoZoomRef.current = autoZoomTrigger;
   }, [autoZoomEnabled, autoZoomTrigger, fitToView]);
 
@@ -5397,14 +5496,7 @@ function TotemVisualizer({
             if (!expandedAreas[area.id] || !anchorPosition) return;
             // Only include in simulation & bounds once it has actually finished loading
             if (!detailCache[area.id] || detailLoading[area.id]) return;
-            const baseSize = detailSizes[area.id] ?? {
-              width: BASE_OBJECT_NODE_WIDTH,
-              height: BASE_OBJECT_NODE_MIN_HEIGHT,
-            };
-            const size = {
-              width: baseSize.width * detailScale,
-              height: baseSize.height * detailScale,
-            };
+            const size = detailBoxSize(detailSizes[area.id], detailScale);
             const areaColumns = area.objectTypes
               .map((t) => nodeColumns[t])
               .filter((c) => Number.isFinite(c));
@@ -5597,11 +5689,32 @@ function TotemVisualizer({
           userSelect: 'none',
         }}
       >
+        {/* Top left: the host's title, filters and selection. Clicks there
+            start no pan (data-totem-control). */}
+        {overlay && (
+          <div
+            ref={overlayRef}
+            data-totem-control
+            style={{
+              position: 'absolute',
+              top: OVERLAY_INSET,
+              left: OVERLAY_INSET,
+              right: OVERLAY_INSET,
+              zIndex: 50,
+              pointerEvents: 'none',
+            }}
+          >
+            <div style={{ pointerEvents: 'auto', width: 'fit-content', maxWidth: '100%' }}>{overlay}</div>
+          </div>
+        )}
+
         {/* Bottom-left legend of the relation arcs */}
-        {eventLogId && <RelationLegend />}
+        {eventLogId && <RelationLegend compact={compactLegend} />}
 
         {/* Floating HUD Controls: the shared control pill. The relation legend
-            holds the bottom-left corner; the zoom label keeps it horizontal. */}
+            holds the bottom-left corner. Only with process areas: before
+            them there is nothing to zoom. */}
+        {hasLayers && (
         <ControlPill
           spots={TOTEM_PILL_SPOTS}
           storageKey="totem"
@@ -5609,11 +5722,6 @@ function TotemVisualizer({
           zIndex={50}
           rootProps={{ 'data-totem-control': '' }}
         >
-          {/* Zoom % label */}
-          <span style={{ fontSize: 12, fontWeight: 600, color: '#475569', minWidth: 42, textAlign: 'center', fontVariantNumeric: 'tabular-nums', marginRight: 4 }}>
-            {Math.round(viewZoom * 100)}%
-          </span>
-
           {/* Zoom in */}
           <button
             data-totem-control
@@ -5718,14 +5826,17 @@ function TotemVisualizer({
             onClick={(e) => { 
               e.stopPropagation(); 
               setDetailedOcdfgView(prev => !prev); 
-              setExpandedAreas({});
+              // Open areas stay open; their graphs load again in the new view
+              // (see the effect on detailedOcdfgView).
               setDetailSizes({});
               setDetailLayout({});
               setDetailCache({});
               setDetailLoading({});
               setDetailError({});
             }}
-            title={detailedOcdfgView ? 'Show level-based view (default)' : 'Show detailed view (all activities)'}
+            title={detailedOcdfgView
+              ? 'Opened areas: show only their own activities (default)'
+              : 'Opened areas: show all activities of their object types'}
             style={{
               width: 36, height: 36, borderRadius: '50%', border: '1px solid #e2e8f0',
               background: detailedOcdfgView ? '#f1f5f9' : '#fff',
@@ -5750,7 +5861,9 @@ function TotemVisualizer({
               </svg>
             )}
           </button>
+          {pillExtras}
         </ControlPill>
+        )}
 
         {/* Transform viewport wrapper: visually positions & scales the diagram without affecting layout measurements */}
         <div
@@ -5761,6 +5874,12 @@ function TotemVisualizer({
             transformOrigin: '0 0',
             transform: `translate(${panX}px, ${panY}px) scale(${viewZoom})`,
             willChange: 'transform',
+            // Loaded but not yet fitted into view: hidden, then (once fitted)
+            // shown, the first time per log fading in. Opacity only, which the
+            // browser animates by itself without re-rendering, and which
+            // leaves every measurement as is.
+            opacity: diagramAwaitingFit ? 0 : 1,
+            transition: diagramAwaitingFit || !fadeDiagramIn || prefersReducedMotion() ? 'none' : DIAGRAM_FADE_IN,
           }}
         >
           {/* Content div: measured for layout (no transform here) */}
@@ -6003,7 +6122,8 @@ function TotemVisualizer({
               and no relation could be hovered; the pieces that want events
               take them back individually. */}
           <div style={{ position: 'relative', zIndex: 2, pointerEvents: 'none' }}>
-            {error && (
+            {/* Over a result still shown; without one the error is the status below. */}
+            {error && hasLayers && (
               <div
                 style={{
                   marginBottom: 24,
@@ -6080,11 +6200,10 @@ function TotemVisualizer({
                             minContrast: 4,
                             gradientSamples: [],
                           });
-                          const detailSize = detailSizes[area.id];
-                          const baseDetailWidth = detailSize?.width ?? BASE_OBJECT_NODE_WIDTH;
-                          const baseDetailHeight = detailSize?.height ?? BASE_OBJECT_NODE_MIN_HEIGHT;
-                          const ocdfgWidth = baseDetailWidth * detailScale;
-                          const ocdfgHeight = baseDetailHeight * detailScale;
+                          const { width: ocdfgWidth, height: ocdfgHeight } = detailBoxSize(
+                            detailSizes[area.id],
+                            detailScale,
+                          );
                           const loadingDetail = Boolean(detailLoading[area.id]);
                           const errorDetail = detailError[area.id];
                           const detailData = filteredDetailCache[area.id] ?? null;
@@ -6382,7 +6501,8 @@ function TotemVisualizer({
                                             if (
                                               existing &&
                                               existing.width === size.width &&
-                                              existing.height === size.height
+                                              existing.height === size.height &&
+                                              existing.screen === size.screen
                                             ) {
                                               return prev;
                                             }
@@ -6391,6 +6511,7 @@ function TotemVisualizer({
                                               [area.id]: {
                                                 width: size.width,
                                                 height: size.height,
+                                                screen: size.screen,
                                               },
                                             };
                                           });
@@ -6445,23 +6566,19 @@ function TotemVisualizer({
               </div>
             ) : (
               !loading && (
-                <div
-                  style={{
-                    marginTop: 48,
-                    borderRadius: 16,
-                    border: '1px dashed #CBD5F5',
-                    background: '#FFFFFF',
-                    padding: '40px 48px',
-                    textAlign: 'center',
-                    color: '#475569',
-                  }}
-                >
-                  <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>
-                    No process areas discovered yet
-                  </div>
-                  <p style={{ fontSize: 14, lineHeight: 1.6 }}>
-                    Run Totem discovery for the selected event log to populate process layers and object types.
-                  </p>
+                <div style={{ marginTop: 48, pointerEvents: 'auto' }}>
+                  {error ? (
+                    <WidgetStatus
+                      kind="error"
+                      message={error}
+                      action={{ label: 'Try again', icon: RefreshCw, onClick: fetchTotem, disabled: loading }}
+                    />
+                  ) : (
+                    <WidgetStatus
+                      kind="empty"
+                      message="No process areas discovered yet. Run Totem discovery for the selected event log to populate process layers and object types."
+                    />
+                  )}
                 </div>
               )
             )}
@@ -6473,20 +6590,14 @@ function TotemVisualizer({
       {/* Also while a new response's hierarchy is laid out. A layout for
           expanded or collapsed areas only (same layers) runs unnoticed. */}
       {(loading || (gridLayout.pending && layers !== latestLayers)) && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-white/60 backdrop-blur-sm">
-          <ComputationStatus
-            fileId={eventLogId}
-            urlIncludes={['/discover_process_areas/', '/discover_mlpa/']}
-            fallback={(
-              <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-5 py-3 shadow-lg">
-                <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-                <span className="text-sm font-medium text-slate-700">
-                  {loading ? 'Discovering Totem model…' : 'Laying out process areas…'}
-                </span>
-              </div>
-            )}
-          />
-        </div>
+        <WidgetStatus
+          kind="running"
+          overlay
+          label={loading ? 'Discovering Totem model…' : 'Laying out process areas…'}
+          fileId={eventLogId}
+          urlIncludes={['/discover_process_areas/', '/discover_mlpa/']}
+          cancellable
+        />
       )}
       {tooltipState && <HoverTooltip {...tooltipState} />}
       {arcCard && (
