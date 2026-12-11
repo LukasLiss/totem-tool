@@ -58,6 +58,7 @@ from evaluation import style  # noqa: E402  (sets the Agg backend first)
 from evaluation.algorithms import ALGORITHMS, CHAPTERS, DEFAULT_TAU  # noqa: E402
 
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import FuncFormatter  # noqa: E402
 import numpy as np  # noqa: E402
 
 # A power law needs this many logs, spread over at least this factor, to be fitted.
@@ -278,15 +279,28 @@ def runtime_panels(points: Sequence[Point], folder: Path, name: str, *,
             line = fit_linear([p.get(key) for p in usable], [y(p) for p in usable])
             if line is not None:
                 xs = np.linspace(0, max(p.get(key) or 0 for p in usable), 50)
+                short = label.removeprefix("Number of ").lower()
                 ax.plot(xs, line.slope * xs + line.intercept, color="#d62728",
-                        linewidth=1.2, label=f"Linear fit (r = {line.r:.2f})", zorder=0)
+                        linewidth=1.2, label=f"Linear fit over {short} (r = {line.r:.2f})",
+                        zorder=0)
         style.finish_axes(ax, label, log_x=panel_log_x, log_y=log_y)
+        if not panel_log_x:  # 100000 and 150000 run into each other: write 100k, 150k
+            ax.xaxis.set_major_formatter(FuncFormatter(_thousands))
     style.finish_axes(axes[0], ylabel=ylabel)
     if not usable:
         _no_data(axes[0])
     fig.tight_layout()
     style.legend_right(fig, axes)
     return _save(fig, folder, name)
+
+
+def _thousands(value: float, _position=None) -> str:
+    """Tick labels for counts: 0, 500, 50k, 1.5M."""
+    if abs(value) >= 1_000_000:
+        return f"{value / 1_000_000:g}M"
+    if abs(value) >= 1_000:
+        return f"{value / 1_000:g}k"
+    return f"{value:g}"
 
 
 def _error_bars(ax, log: str, points: Sequence[Point], key: str, *, log_y: bool) -> None:

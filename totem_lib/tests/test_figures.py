@@ -228,6 +228,12 @@ def test_runtime_points_with_repeats_get_confidence_bars(tmp_path):
     plt.close("all")
 
 
+def test_count_ticks_are_written_short():
+    from evaluation.figures import _thousands
+    assert [_thousands(v) for v in (0, 500, 50_000, 150_000, 1_500_000)] == \
+        ["0", "500", "50k", "150k", "1.5M"]
+
+
 def test_memory_is_reported_before_and_at_the_peak(tmp_path):
     draw_all(_run(tmp_path), tmp_path / "figures")
     rows = list(csv.DictReader(open(tmp_path / "figures/totem-discovery/discovery.csv")))
