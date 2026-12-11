@@ -80,10 +80,14 @@ at either end.
 The two self-loop cases are checked **in that order** — the paper checks `a` first, and when
 `a == b` the choice is visible.
 
-A model move becomes a double-line arc from the previous anchor to the next, recording the
+A model move becomes a solid arc from the previous anchor to the next, recording the
 nodes it bypassed. The paper gives no rule for a *chain* of model moves; here every model move
 between the same pair of anchors collapses into **one** arc listing every skipped node, because
 drawing one arc per skipped node would multiply a single deviation into several.
+
+Hovering a deviation names the activity behind it — `skipped_nodes` for a model move,
+`activities` for a log move — because the arc is anchored between the moves that *matched* and
+so never points at the offending node itself.
 
 Each arc carries both an **object** count and an **event** count. The paper labels event
 counts in Fig. 5(g) and object counts in its case study; the UI shows objects on the arc and
@@ -124,8 +128,15 @@ Conformance), `OcdfgAssetSelector`, `useOcdfgConformanceWorkflow`, `visualizatio
 The canvas is the **existing** OC-DFG renderer (`react_component/ocdfg-layout/`), which is
 bespoke SVG, not React Flow. `assetToLabGraph` builds a `LabGraph` from the stored model and
 appends the deviations as arcs carrying `ArcDeviation`; `LabCanvas`'s `ArcShape` draws a log
-move dotted and a model move as a wide stroke with a background-coloured core (the double-line
-trick the OCPN editor uses for variable arcs), both in the object type's colour.
+move **dotted** and a model move **solid**, both in a brightened (`vivid`) version of the
+object type's colour and at full opacity, so they carry against the model.
+
+`deviationEmphasis` controls how far the model is pushed back. The conformance view always
+asks for `greyscale`, which renders every model arc and node in grey so only the deviations
+carry colour; `none` is the ordinary per-type colouring and stays the default, so the OC-DFG
+discovery views are unaffected.
+Deviations are rendered in a sibling SVG group **outside** the one the token animation fades,
+so pressing play dims the model and leaves the deviations at full strength.
 
 Deviation arcs are **exempt from the coverage and weight sliders** (`filterGraph`): a deviation
 is usually rare by definition, so the sliders would hide exactly what the view exists to show.

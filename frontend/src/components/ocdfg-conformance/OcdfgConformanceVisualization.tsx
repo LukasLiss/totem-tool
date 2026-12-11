@@ -27,8 +27,9 @@ export interface OcdfgConformanceVisualizationProps {
 
 /**
  * The stored model drawn by the ordinary OC-DFG canvas, with the deviations
- * laid on top: dotted arcs for log moves, double lines for model moves, each
- * in its object type's colour.
+ * laid on top: dotted arcs for log moves, solid arcs for model moves, each in
+ * a brightened version of its object type's colour. The model is drawn in
+ * grey by default so the deviations carry; "Full colour" turns that off.
  *
  * Remounted per (log, model) so no pan, zoom or layout tweak survives a
  * switch to a different result — the same `key` trick the TOTeM conformance
@@ -38,7 +39,7 @@ export function OcdfgConformanceVisualization({
   asset,
   result,
   eventLogId,
-  height = "clamp(460px, 62vh, 680px)",
+  height = "clamp(575px, 78vh, 850px)",
 }: OcdfgConformanceVisualizationProps) {
   return (
     <OcdfgConformanceContent
@@ -81,6 +82,7 @@ function OcdfgConformanceContent({
         showControls
         layoutDefaults={CONFORMANCE_LAYOUT}
         canSaveAsset={false}
+        deviationEmphasis="greyscale"
         title={<DeviationLegend />}
       />
     </div>
@@ -108,8 +110,7 @@ export function DeviationLegend() {
 
       <span className="flex items-center gap-2" title={DEVIATION_DESCRIPTIONS.modelMove}>
         <svg width="34" height="10" aria-hidden="true">
-          <path d="M1 5 H33" stroke="currentColor" strokeWidth="5" fill="none" />
-          <path d="M1 5 H33" stroke="var(--background, #fff)" strokeWidth="1.8" fill="none" />
+          <path d="M1 5 H33" stroke="currentColor" strokeWidth="2.6" fill="none" />
         </svg>
         {DEVIATION_LABELS.modelMove}
       </span>
@@ -117,6 +118,7 @@ export function DeviationLegend() {
       <span className="opacity-80">
         The number on a deviation counts the objects it affects.
       </span>
+
     </div>
   );
 }

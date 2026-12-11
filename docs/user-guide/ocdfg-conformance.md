@@ -26,18 +26,27 @@ happen between picking and packing that the model does not allow?"
 
 ## Reading the result
 
-Each object type is checked on its own layer of the graph and keeps its colour from the
-ordinary OC-DFG, so you can always tell *whose* deviation you are looking at. Two line styles
-are added on top of the model:
+The model itself is drawn in **grey**, so the only colour on the canvas belongs to the
+deviations — each in a bright version of its object type's colour, so you can always tell
+*whose* deviation you are looking at. Two line styles mark the two kinds:
 
 | Style | Meaning |
 | --- | --- |
 | **Dotted** arc | A **log move** — events the log recorded that the model does not allow at that point. A dotted loop on an activity means that activity repeated. |
-| **Double** line | A **model move** — activities the model requires that the log skipped. The line goes around the nodes that were bypassed. |
+| **Solid** bright line | A **model move** — activities the model requires that the log skipped. The line goes around the nodes that were bypassed. |
 
 **The number on a deviation counts the objects it affects**, not the events — "12" on a dotted
-arc means twelve items went that way. Hover the arc for the event count, the object type, and,
-for a model move, which activities were skipped.
+arc means twelve items went that way.
+
+**Hover a deviation to see which activity caused it.** The arc is anchored between the two
+activities that *did* match, so it spans the gap rather than pointing at the culprit — and for
+a log move that activity is often not drawn on this layer at all, because the model does not
+know it there. The tooltip names it either way:
+
+- a **model move** shows *Model required* — the activity the model demanded — and how many
+  objects skipped it;
+- a **log move** shows *Log recorded* — the activities the log contained that the model does
+  not allow here — plus the object and event counts.
 
 Deviations are never hidden by the **variant coverage** or **arc weight** sliders. A deviation
 is usually rare by definition, and hiding it would defeat the point of the view. Hiding its

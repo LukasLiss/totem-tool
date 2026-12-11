@@ -11,7 +11,7 @@ import { bestFit, type FitRect } from './fitMargins';
 import { createViewGlide } from '@/components/canvas/viewGlide';
 import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
-import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
+import type { ArcDeviation, LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
 export interface LabCanvasHandle {
   fit: () => void;
@@ -50,6 +50,17 @@ interface LabCanvasProps {
    */
   onFittedChange?: (fitted: boolean) => void;
   highlightType?: string | null;
+  /**
+   * How hard the conformance deviations are pushed forward.
+   *
+   * - `none` — every arc in its object type's colour (the discovery views).
+   * - `greyscale` — the model in grey, deviations in bright colour.
+   *
+   * Under `greyscale` the deviations also sit outside the layer the token
+   * animation fades, so pressing play dims the model and leaves them at full
+   * strength.
+   */
+  deviationEmphasis?: 'none' | 'greyscale';
   /** The host's fade-in (fadeIn): hidden while true, fading in after; unset, no fade. */
   fadeHidden?: boolean;
   /** Called once the box is measured and the view fitted to it. */
@@ -76,6 +87,65 @@ function zoomedView(v: ViewBox, factor: number, cx?: number, cy?: number): ViewB
 }
 /** Pointer movement (px) from which pressing and moving counts as panning. */
 const DRAG_THRESHOLD = 3;
+/** `#rrggbb` -> [r, g, b]; anything unparseable falls back to slate. */
+function parseHex(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return [100, 116, 139];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+const toHex = (r: number, g: number, b: number) =>
+  '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+
+/** Perceptual grey of a colour, so the model reads as "pushed back". */
+function toGrey(hex: string): string {
+  const [r, g, b] = parseHex(hex);
+  // Rec. 601 luma, then lifted towards white so greys stay light enough to
+  // sit under the deviations rather than compete with them.
+  const y = 0.299 * r + 0.587 * g + 0.114 * b;
+  const lifted = y + (255 - y) * 0.45;
+  return toHex(lifted, lifted, lifted);
+}
+
+/**
+ * A punchier version of a palette colour, for the deviations. The plain
+ * palette is tuned to sit calmly among many arcs; against a grey model it
+ * reads as dim, so saturation is pushed up and the lightness pulled into a
+ * narrow, vivid band.
+ */
+function vivid(hex: string): string {
+  const [r, g, b] = parseHex(hex).map((v) => v / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  let h = 0;
+  let sat = 0;
+  if (d !== 0) {
+    sat = d / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  const s2 = Math.min(1, sat * 1.25 + 0.08);
+  const l2 = Math.min(0.55, Math.max(0.42, l));
+
+  const c = (1 - Math.abs(2 * l2 - 1)) * s2;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l2 - c / 2;
+  const [rr, gg, bb] =
+    h < 60 ? [c, x, 0]
+    : h < 120 ? [x, c, 0]
+    : h < 180 ? [0, c, x]
+    : h < 240 ? [0, x, c]
+    : h < 300 ? [x, 0, c]
+    : [c, 0, x];
+  return toHex((rr + m) * 255, (gg + m) * 255, (bb + m) * 255);
+}
+
 /** Opacity of the arcs while the token animation runs (`dimArcs`). */
 const DIMMED_ARC_OPACITY = 0.3;
 const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -89,6 +159,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     panZoom = interactive,
     tokenLayerRef,
     dimArcs = false,
+    deviationEmphasis = 'none',
     fitPadding,
     fitAvoid,
     maxFitScale = 1.6,
@@ -294,8 +365,23 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     return !a || dimArc(a);
   });
 
-  const color = (t: string) => colors[t] ?? '#64748b';
+  const baseColor = (t: string) => colors[t] ?? '#64748b';
+  /** Colour of the model itself, pushed back in the emphasis modes. */
+  const color =
+    deviationEmphasis === 'greyscale' ? (t: string) => toGrey(baseColor(t)) : baseColor;
+  /** Deviations keep the object-type colour, brightened so they carry. */
+  const deviationColor =
+    deviationEmphasis === 'none' ? baseColor : (t: string) => vivid(baseColor(t));
+  const emphasised = deviationEmphasis !== 'none';
+  const isDeviation = (a: { deviation?: unknown }) => a.deviation !== undefined;
+  const modelArcs = emphasised ? result.arcs.filter((a) => !isDeviation(a)) : result.arcs;
+  const deviationArcs = emphasised ? result.arcs.filter(isDeviation) : [];
+  const modelLoops = emphasised
+    ? result.selfLoops.filter((l) => !isDeviation(l))
+    : result.selfLoops;
+  const deviationLoops = emphasised ? result.selfLoops.filter(isDeviation) : [];
   const o = options;
+
 
   // "Arc strength by duration": an arc's opacity from its average time, as
   // the handover graph does it: 0.1 for the fastest (or no time) up to 0.85
@@ -308,9 +394,71 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
       ...result.arcs.map((a) => a.avgLeadTime ?? 0),
       ...result.selfLoops.map((s) => s.avgLeadTime ?? 0),
     );
-    return (a: { avgLeadTime?: number | null }) =>
+  return (a: { avgLeadTime?: number | null }) =>
       0.1 + 0.75 * (longest > 0 ? (a.avgLeadTime ?? 0) / longest : 0);
   }, [options.arcDurationShade, result.arcs, result.selfLoops]);
+
+  const renderSelfLoop = (s: SelfLoop, i: number, colorFn: (t: string) => string, fullStrength = false) => {
+    const c = colorFn(s.type);
+          const dim = (activeType !== null && activeType !== s.type) || (hoverNode !== null && hoverNode !== s.node);
+          // The same hover box as the other arcs.
+          const hoverProps = {
+            onMouseEnter: (e: React.MouseEvent) => setHover({ kind: 'selfLoop', loop: s, ...relPos(e) }),
+            onMouseLeave: () => setHover(null),
+          };
+          if (s.style === 'badge') {
+            return (
+              <g key={`self-${i}`} opacity={dim ? 0.2 : 1} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
+                <circle cx={s.center.x} cy={s.center.y} r={s.radius} fill="#ffffff" stroke={c} strokeWidth={1.6} />
+                <text x={s.center.x} y={s.center.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={10} fontWeight={700} fill={c} pointerEvents="none">
+                  ↻
+                </text>
+              </g>
+            );
+          }
+          const head = arrowHead(s.points, s.width, o);
+          const pts = head ? trimEnd(s.points, head.trim) : s.points;
+          return (
+            <g key={`self-${i}`} opacity={dim ? 0.15 : fullStrength ? 1 : durationStrength?.(s) ?? o.arcOpacity} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
+              {o.arcHalo && <path d={pathD(s.points)} fill="none" stroke="#fff" strokeWidth={s.width + 3} />}
+              <path
+                d={pathD(pts)}
+                fill="none"
+                stroke={c}
+                strokeWidth={s.width}
+                strokeLinecap="round"
+                strokeDasharray={
+                  s.deviation?.kind === 'logMove'
+                    ? `${Math.max(1.5, s.width * 0.9)} ${Math.max(2.5, s.width * 1.6)}`
+                    : undefined
+                }
+              />
+              {head && <HeadShape head={head} color={c} width={s.width} />}
+              {/* A deviating self loop carries its object count, like the
+                  deviation arcs do; without it the loop says only "something
+                  repeated here", not how often. */}
+              {s.deviation && (
+                <text
+                  x={s.center.x}
+                  y={s.center.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={10}
+                  fontWeight={700}
+                  stroke="var(--background, #ffffff)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  fill={c}
+                  pointerEvents="none"
+                >
+                  {s.deviation.objects.toLocaleString()}
+                </text>
+              )}
+              {/* A wider invisible hit area, so the thin loop is easy to hover. */}
+              <path d={pathD(s.points)} fill="none" stroke="transparent" strokeWidth={s.width + 8} pointerEvents="stroke" />
+            </g>
+          );
+  };
 
   return (
     <div ref={wrapRef} className={`relative h-full w-full overflow-hidden ${className ?? ''}`}>
@@ -389,17 +537,17 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         <g opacity={dimArcs ? DIMMED_ARC_OPACITY : undefined} data-testid="ocdfg-arc-layer">
         {/* Halos first, so crossings read as over/under. */}
         {o.arcHalo &&
-          result.arcs.map((a) =>
+          modelArcs.map((a) =>
             a.mergedGroup && a.mergedGroup.index > 0 ? null : (
               <path key={`halo-${a.id}`} d={pathD(a.points)} fill="none" stroke="#ffffff" strokeWidth={a.width + 3.5} strokeLinecap="round" strokeLinejoin="round" opacity={dimArc(a) ? 0.3 : 1} />
             ),
           )}
 
-        {result.arcs.map((a) => (
+        {modelArcs.map((a) => (
           <ArcShape
             key={a.id}
             arc={a}
-            color={color(a.type)}
+            color={a.deviation ? deviationColor(a.type) : color(a.type)}
             options={o}
             dim={dimArc(a)}
             strength={durationStrength?.(a)}
@@ -421,69 +569,31 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         {result.junctions.map((j, i) => (
           <circle key={`j-${i}`} cx={j.x} cy={j.y} r={3.2} fill="#ffffff" stroke={color(j.type)} strokeWidth={2} opacity={dimJoined(j.arcs) ? 0.15 : 1} />
         ))}
-
-        {result.selfLoops.map((s, i) => {
-          const c = color(s.type);
-          const dim = (activeType !== null && activeType !== s.type) || (hoverNode !== null && hoverNode !== s.node);
-          // The same hover box as the other arcs.
-          const hoverProps = {
-            onMouseEnter: (e: React.MouseEvent) => setHover({ kind: 'selfLoop', loop: s, ...relPos(e) }),
-            onMouseLeave: () => setHover(null),
-          };
-          if (s.style === 'badge') {
-            return (
-              <g key={`self-${i}`} opacity={dim ? 0.2 : 1} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
-                <circle cx={s.center.x} cy={s.center.y} r={s.radius} fill="#ffffff" stroke={c} strokeWidth={1.6} />
-                <text x={s.center.x} y={s.center.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={10} fontWeight={700} fill={c} pointerEvents="none">
-                  ↻
-                </text>
-              </g>
-            );
-          }
-          const head = arrowHead(s.points, s.width, o);
-          const pts = head ? trimEnd(s.points, head.trim) : s.points;
-          return (
-            <g key={`self-${i}`} opacity={dim ? 0.15 : durationStrength?.(s) ?? o.arcOpacity} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
-              {o.arcHalo && <path d={pathD(s.points)} fill="none" stroke="#fff" strokeWidth={s.width + 3} />}
-              <path
-                d={pathD(pts)}
-                fill="none"
-                stroke={c}
-                strokeWidth={s.width}
-                strokeLinecap="round"
-                strokeDasharray={
-                  s.deviation?.kind === 'logMove'
-                    ? `${Math.max(1.5, s.width * 0.9)} ${Math.max(2.5, s.width * 1.6)}`
-                    : undefined
-                }
-              />
-              {head && <HeadShape head={head} color={c} width={s.width} />}
-              {/* A deviating self loop carries its object count, like the
-                  deviation arcs do; without it the loop says only "something
-                  repeated here", not how often. */}
-              {s.deviation && (
-                <text
-                  x={s.center.x}
-                  y={s.center.y}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  fontSize={10}
-                  fontWeight={700}
-                  stroke="var(--background, #ffffff)"
-                  strokeWidth={3}
-                  paintOrder="stroke"
-                  fill={c}
-                  pointerEvents="none"
-                >
-                  {s.deviation.objects.toLocaleString()}
-                </text>
-              )}
-              {/* A wider invisible hit area, so the thin loop is easy to hover. */}
-              <path d={pathD(s.points)} fill="none" stroke="transparent" strokeWidth={s.width + 8} pointerEvents="stroke" />
-            </g>
-          );
-        })}
+        {modelLoops.map((s, i) => renderSelfLoop(s, i, color))}
         </g>
+
+        {/* Deviations sit OUTSIDE the group the token animation fades, so
+            pressing play pushes the model back and leaves them at full
+            strength. */}
+        {emphasised && (
+          <g data-testid="ocdfg-deviation-layer">
+            {deviationArcs.map((a) => (
+              <ArcShape
+                key={a.id}
+                arc={a}
+                color={deviationColor(a.type)}
+                options={o}
+                dim={dimArc(a)}
+                // Full strength: the canvas-wide arc opacity would wash the
+                // deviation out against the pushed-back model.
+                strength={1}
+                onEnter={(e) => setHover({ kind: 'arc', arc: a, ...relPos(e) })}
+                onLeave={() => setHover(null)}
+              />
+            ))}
+            {deviationLoops.map((s, i) => renderSelfLoop(s, i, deviationColor, true))}
+          </g>
+        )}
 
         {result.nodes.map((n) => (
           <NodeShape
@@ -514,7 +624,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
                   stroke="var(--background, #ffffff)"
                   strokeWidth={3}
                   paintOrder="stroke"
-                  fill={color(a.type)}
+                  fill={deviationColor(a.type)}
                 >
                   {a.deviation.objects.toLocaleString()}
                 </text>
@@ -574,8 +684,43 @@ function tooltipTitle(result: LayoutResult, hover: NonNullable<Hover>): string {
   return n.kind === 'activity' ? n.label : `${n.objectType} ${n.kind}`;
 }
 
+/** At most this many activity names before the rest become "+N more". */
+const MAX_LISTED_ACTIVITIES = 4;
+
+function listActivities(names: readonly string[]): string {
+  if (names.length <= MAX_LISTED_ACTIVITIES) return names.join(', ');
+  return `${names.slice(0, MAX_LISTED_ACTIVITIES).join(', ')} +${names.length - MAX_LISTED_ACTIVITIES} more`;
+}
+
+/**
+ * Rows for a deviation. The arc is anchored between the activities that *did*
+ * match, so without naming the offending activity the picture only says
+ * "something went wrong between these two" -- and for a log move that
+ * activity may not even be drawn on this layer.
+ */
+function deviationRows(type: string, deviation: ArcDeviation): TooltipRow[] {
+  const rows: TooltipRow[] = [
+    { label: 'Deviation', value: deviation.kind === 'logMove' ? 'Log move' : 'Model move' },
+    { label: 'Object type', value: type },
+  ];
+  if (deviation.kind === 'modelMove') {
+    if (deviation.skippedNodes?.length) {
+      rows.push({ label: 'Model required', value: listActivities(deviation.skippedNodes) });
+    }
+    rows.push({ label: 'Objects that skipped it', value: deviation.objects.toLocaleString() });
+  } else {
+    if (deviation.activities?.length) {
+      rows.push({ label: 'Log recorded', value: listActivities(deviation.activities) });
+    }
+    rows.push({ label: 'Objects affected', value: deviation.objects.toLocaleString() });
+    rows.push({ label: 'Events', value: deviation.events.toLocaleString() });
+  }
+  return rows;
+}
+
 function tooltipRows(hover: NonNullable<Hover>): TooltipRow[] {
   if (hover.kind === 'arc') {
+    if (hover.arc.deviation) return deviationRows(hover.arc.type, hover.arc.deviation);
     const rows: TooltipRow[] = [
       { label: 'Object type', value: hover.arc.type },
       { label: 'Frequency', value: hover.arc.weight.toLocaleString() },
@@ -584,6 +729,7 @@ function tooltipRows(hover: NonNullable<Hover>): TooltipRow[] {
     return rows;
   }
   if (hover.kind === 'selfLoop') {
+    if (hover.loop.deviation) return deviationRows(hover.loop.type, hover.loop.deviation);
     const rows: TooltipRow[] = [
       { label: 'Object type', value: hover.loop.type },
       { label: 'Frequency', value: hover.loop.weight.toLocaleString() },
@@ -694,7 +840,6 @@ function ArcShape({
   const head = arc.arrow && (!arc.mergedGroup || arc.mergedGroup.index === 0) ? arrowHead(arc.points, arc.width, o) : null;
   const pts = head ? trimEnd(arc.points, head.trim) : arc.points;
   const logMove = arc.deviation?.kind === 'logMove';
-  const modelMove = arc.deviation?.kind === 'modelMove';
   // A log move is dotted. The dash is tied to the stroke width so it stays
   // legible at every zoom, and is short enough to read as "dotted" rather
   // than as the longer dash the dimmed interleave arcs already use.
@@ -706,25 +851,7 @@ function ArcShape({
   const headColor = arc.mergedGroup ? '#334155' : color;
 
   let body: React.ReactNode;
-  if (modelMove) {
-    // A model move is a double line: a wide coloured stroke with a narrower
-    // page-coloured core punched out of it, the same trick the OCPN editor
-    // uses for a variable arc. Drawn with butt caps so the two ends stay
-    // square and the core does not bleed past the stroke.
-    const outer = arc.width + 2.6;
-    body = (
-      <>
-        <path d={pathD(pts)} fill="none" stroke={color} strokeWidth={outer} strokeLinejoin="round" />
-        <path
-          d={pathD(pts)}
-          fill="none"
-          stroke="var(--background, #ffffff)"
-          strokeWidth={Math.max(0.9, outer - 2 * Math.max(1.1, arc.width * 0.55))}
-          strokeLinejoin="round"
-        />
-      </>
-    );
-  } else if (arc.mergedGroup) {
+  if (arc.mergedGroup) {
     const L = 9;
     const n = arc.mergedGroup.size;
     body = (
