@@ -211,6 +211,23 @@ def test_every_chapter_gets_its_folder_figures_and_tables(tmp_path):
     assert all(p.exists() and p.stat().st_size > 0 for p in written)
 
 
+def test_runtime_points_with_repeats_get_confidence_bars(tmp_path):
+    import matplotlib.pyplot as plt
+    from evaluation.figures import _error_bars
+
+    points = [p for p in to_points(_run(tmp_path)) if p.algorithm == "process_areas"]
+    assert all(p.ci95 for p in points)  # two repeats each
+    fig, ax = plt.subplots()
+    ax.set_yscale("log")
+    _error_bars(ax, "ocel2-p2p", points, "events", log_y=True)
+    assert ax.containers, "no error bars drawn"
+    single = [replace(p, ci95=None) for p in points]
+    fig, ax = plt.subplots()
+    _error_bars(ax, "ocel2-p2p", single, "events", log_y=True)
+    assert not ax.containers  # one repeat: no interval, no bar
+    plt.close("all")
+
+
 def test_memory_is_reported_before_and_at_the_peak(tmp_path):
     draw_all(_run(tmp_path), tmp_path / "figures")
     rows = list(csv.DictReader(open(tmp_path / "figures/totem-discovery/discovery.csv")))

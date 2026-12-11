@@ -253,7 +253,14 @@ def runtime_panels(points: Sequence[Point], folder: Path, name: str, *,
 
     `axes_spec` is a list of (point attribute, label) or (attribute, label, log_x).
     `fit="linear"` adds the least-squares line of the OCCN and process-area papers.
+
+    When the y-axis is the measured time, each point carries an error bar: the 95%
+    confidence interval of its mean (harness.confidence_half_width), in the log's colour
+    behind the marker. A measurement with a single repeat has no interval and no bar.
+    With a handful of repeats the interval is often narrower than the marker on a log
+    axis; the tables give it as a number.
     """
+    with_errors = y is None
     y = y or (lambda p: p.seconds)
     usable = [p for p in points if p.ok and y(p) is not None]
     fig, axes = _panels(len(axes_spec))
@@ -261,9 +268,12 @@ def runtime_panels(points: Sequence[Point], folder: Path, name: str, *,
         key, label = spec[0], spec[1]
         panel_log_x = spec[2] if len(spec) > 2 else log_x
         for log, pts in _by_log(usable).items():
-            pairs = [(p.get(key), y(p)) for p in pts if p.get(key) is not None]
-            if pairs:
-                style.scatter_log(ax, log, *zip(*pairs))
+            own = [p for p in pts if p.get(key) is not None]
+            if not own:
+                continue
+            if with_errors:
+                _error_bars(ax, log, own, key, log_y=log_y)
+            style.scatter_log(ax, log, [p.get(key) for p in own], [y(p) for p in own])
         if fit == "linear" and usable:
             line = fit_linear([p.get(key) for p in usable], [y(p) for p in usable])
             if line is not None:
@@ -277,6 +287,20 @@ def runtime_panels(points: Sequence[Point], folder: Path, name: str, *,
     fig.tight_layout()
     style.legend_right(fig, axes)
     return _save(fig, folder, name)
+
+
+def _error_bars(ax, log: str, points: Sequence[Point], key: str, *, log_y: bool) -> None:
+    """95% confidence intervals of the mean time, for the points that have one."""
+    with_ci = [p for p in points if p.ci95]
+    if not with_ci:
+        return
+    xs = [p.get(key) for p in with_ci]
+    ys = [p.seconds for p in with_ci]
+    upper = [p.ci95 for p in with_ci]
+    # A log axis cannot show zero or less: cut a lower end there just above zero.
+    lower = [min(p.ci95, p.seconds * 0.999) if log_y else p.ci95 for p in with_ci]
+    ax.errorbar(xs, ys, yerr=[lower, upper], fmt="none", ecolor=style.log_style(log).color,
+                elinewidth=1.0, capsize=3, capthick=1.0, alpha=0.9, zorder=1)
 
 
 def memory_panels(points: Sequence[Point], folder: Path, name: str, *,
