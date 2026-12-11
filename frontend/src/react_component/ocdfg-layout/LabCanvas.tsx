@@ -11,7 +11,7 @@ import { bestFit, type FitRect } from './fitMargins';
 import { createViewGlide } from '@/components/canvas/viewGlide';
 import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
-import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
+import type { ArcDeviation, LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
 export interface LabCanvasHandle {
   fit: () => void;
@@ -684,8 +684,43 @@ function tooltipTitle(result: LayoutResult, hover: NonNullable<Hover>): string {
   return n.kind === 'activity' ? n.label : `${n.objectType} ${n.kind}`;
 }
 
+/** At most this many activity names before the rest become "+N more". */
+const MAX_LISTED_ACTIVITIES = 4;
+
+function listActivities(names: readonly string[]): string {
+  if (names.length <= MAX_LISTED_ACTIVITIES) return names.join(', ');
+  return `${names.slice(0, MAX_LISTED_ACTIVITIES).join(', ')} +${names.length - MAX_LISTED_ACTIVITIES} more`;
+}
+
+/**
+ * Rows for a deviation. The arc is anchored between the activities that *did*
+ * match, so without naming the offending activity the picture only says
+ * "something went wrong between these two" -- and for a log move that
+ * activity may not even be drawn on this layer.
+ */
+function deviationRows(type: string, deviation: ArcDeviation): TooltipRow[] {
+  const rows: TooltipRow[] = [
+    { label: 'Deviation', value: deviation.kind === 'logMove' ? 'Log move' : 'Model move' },
+    { label: 'Object type', value: type },
+  ];
+  if (deviation.kind === 'modelMove') {
+    if (deviation.skippedNodes?.length) {
+      rows.push({ label: 'Model required', value: listActivities(deviation.skippedNodes) });
+    }
+    rows.push({ label: 'Objects that skipped it', value: deviation.objects.toLocaleString() });
+  } else {
+    if (deviation.activities?.length) {
+      rows.push({ label: 'Log recorded', value: listActivities(deviation.activities) });
+    }
+    rows.push({ label: 'Objects affected', value: deviation.objects.toLocaleString() });
+    rows.push({ label: 'Events', value: deviation.events.toLocaleString() });
+  }
+  return rows;
+}
+
 function tooltipRows(hover: NonNullable<Hover>): TooltipRow[] {
   if (hover.kind === 'arc') {
+    if (hover.arc.deviation) return deviationRows(hover.arc.type, hover.arc.deviation);
     const rows: TooltipRow[] = [
       { label: 'Object type', value: hover.arc.type },
       { label: 'Frequency', value: hover.arc.weight.toLocaleString() },
@@ -694,6 +729,7 @@ function tooltipRows(hover: NonNullable<Hover>): TooltipRow[] {
     return rows;
   }
   if (hover.kind === 'selfLoop') {
+    if (hover.loop.deviation) return deviationRows(hover.loop.type, hover.loop.deviation);
     const rows: TooltipRow[] = [
       { label: 'Object type', value: hover.loop.type },
       { label: 'Frequency', value: hover.loop.weight.toLocaleString() },

@@ -85,6 +85,10 @@ nodes it bypassed. The paper gives no rule for a *chain* of model moves; here ev
 between the same pair of anchors collapses into **one** arc listing every skipped node, because
 drawing one arc per skipped node would multiply a single deviation into several.
 
+Hovering a deviation names the activity behind it — `skipped_nodes` for a model move,
+`activities` for a log move — because the arc is anchored between the moves that *matched* and
+so never points at the offending node itself.
+
 Each arc carries both an **object** count and an **event** count. The paper labels event
 counts in Fig. 5(g) and object counts in its case study; the UI shows objects on the arc and
 both in the tooltip.
