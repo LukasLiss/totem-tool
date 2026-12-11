@@ -16,6 +16,7 @@ import {
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
 import { DashboardContext } from "@/contexts/DashboardContext"
+import { useSidebarSection } from "@/components/useSidebarSection"
 
 const projectItems = [
   { id: "modelAssets", label: "Model Assets", icon: Database },
@@ -26,6 +27,8 @@ const projectItems = [
 
 export function NavProject() {
   const { viewMode, setViewMode } = useContext(DashboardContext);
+  // In the icon strip, the icon opens the sidebar with this section unfolded.
+  const section = useSidebarSection("project");
   const isProjectActive =
     viewMode.type === "modelAssets" ||
     viewMode.type === "imageAssets" ||
@@ -35,16 +38,17 @@ export function NavProject() {
   return (
     <SidebarGroup>
       <SidebarMenu>
-        <Collapsible asChild className="group/collapsible">
+        <Collapsible asChild open={section.open} onOpenChange={section.onOpenChange} className="group/collapsible">
           <SidebarMenuItem>
-            <CollapsibleTrigger asChild>
+            <CollapsibleTrigger asChild onClick={section.onTriggerClick}>
               <SidebarMenuButton tooltip="Project Assets" data-active={isProjectActive}>
                 <FolderKanban />
                 <span>Project Assets</span>
                 <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
               </SidebarMenuButton>
             </CollapsibleTrigger>
-            <CollapsibleContent>
+            {/* Folds open and shut over 200 ms, like the sidebar slides, so the rows below glide instead of jumping. */}
+            <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
               <SidebarMenuSub>
                 {projectItems.map((item) => (
                   <SidebarMenuSubItem key={item.id}>

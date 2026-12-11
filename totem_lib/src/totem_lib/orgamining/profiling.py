@@ -32,6 +32,22 @@ FeatureGroup = Literal[
 ClusterMethod = Literal["kmeans", "agglomerative", "hdbscan"]
 DistanceMetric = Literal["euclidean", "hellinger"]
 
+def _mds_dissimilarity_kwargs(mds_cls, dissimilarity: str) -> dict:
+    """The MDS arguments naming the dissimilarity, for the installed scikit-learn.
+
+    scikit-learn 1.8 renamed ``dissimilarity`` to ``metric`` (the boolean that
+    ``metric`` was became ``metric_mds``) and 1.10 removed the old name. 1.10
+    also starts from classical MDS by default; ``init="random"`` keeps the
+    random start older versions used, so the layout does not change with the
+    version.
+    """
+    import inspect
+
+    if "metric_mds" in inspect.signature(mds_cls).parameters:
+        return {"metric": dissimilarity, "metric_mds": True, "init": "random"}
+    return {"dissimilarity": dissimilarity}
+
+
 # Allowed values of ``feature_groups``, ``method`` / ``cluster_method`` and
 # ``distance_metric``.
 FEATURE_GROUPS: tuple[str, ...] = get_args(FeatureGroup)
@@ -864,7 +880,7 @@ class ProfileMatrix:
             random_state=0,
             normalized_stress=True,
             n_init=1,
-            dissimilarity=dissimilarity,
+            **_mds_dissimilarity_kwargs(MDS, dissimilarity),
         )
         coords = mds.fit_transform(D_fit)
         stress = float(mds.stress_)

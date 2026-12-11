@@ -1,6 +1,6 @@
 /**
  * The OC dotted chart widget's settings popup body: the settings of the
- * chart's configuration panel (DottedChartControls) beside a draft of the
+ * chart's View and Sample panels (DottedChartControls, DottedChart) beside a draft of the
  * chart. Axes, row order and max points are data; color and shape are style.
  * It works on a draft of the settings, mounted on every open, and only hands
  * it over on Apply.
@@ -9,7 +9,6 @@
 import React, { useMemo, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Slider } from "@/components/ui/slider";
 import type { DottedChartConfig } from "@/react_component/dottedChart/DottedChartControls";
 import {
   OBJECT_TYPE_CONTROL_VALUE,
@@ -23,7 +22,7 @@ import {
   withCurrentOption,
 } from "@/react_component/dottedChart/dottedChartAxisOptions";
 import type { DottedChartOption, DottedChartOptions } from "@/react_component/dottedChart/useDottedChartOptions";
-import { ChartSettingsLayout, type ChartSettingsTab } from "./sql-widgets/chartSettings";
+import { ChartSettingsLayout, SliderRow, type ChartSettingsTab } from "./sql-widgets/chartSettings";
 import DottedChartSketch from "./DottedChartSketch";
 
 /** A labeled dropdown of chart options. */
@@ -142,19 +141,16 @@ const DottedChartSettingsBody: React.FC<{
               onChange={(value) => update({ rowOrder: value as DottedChartConfig["rowOrder"] })}
             />
           </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <Label>Max points</Label>
-              <span className="text-sm tabular-nums text-muted-foreground">{draft.maxPoints.toLocaleString()}</span>
-            </div>
-            <Slider
-              min={1000}
-              max={50000}
-              step={1000}
-              value={[draft.maxPoints]}
-              onValueChange={(values) => update({ maxPoints: values[0] ?? draft.maxPoints })}
-            />
-          </div>
+          <SliderRow
+            id={`${id}-max-points`}
+            label="Max points"
+            value={draft.maxPoints}
+            display={draft.maxPoints.toLocaleString()}
+            min={1000}
+            max={50000}
+            step={1000}
+            onChange={(maxPoints) => update({ maxPoints })}
+          />
           {status && <p className="text-xs text-muted-foreground">{status}</p>}
         </div>
       }

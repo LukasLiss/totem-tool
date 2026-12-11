@@ -22,6 +22,25 @@ export interface LabNode {
   frequency: number;
 }
 
+/**
+ * A conformance deviation carried by an arc that is not part of the model.
+ *
+ * A log move is drawn dotted (events the log had that the model forbids
+ * here); a model move is drawn as a double line bypassing the nodes the log
+ * skipped. See docs/OCDFG_CONFORMANCE.md.
+ */
+export interface ArcDeviation {
+  kind: 'logMove' | 'modelMove';
+  /** Distinct objects that deviated this way -- what the arc label shows. */
+  objects: number;
+  /** Log-move events covered; 0 for a model move, which is a *missing* event. */
+  events: number;
+  /** Model moves only: the nodes the log skipped. */
+  skippedNodes?: string[];
+  /** Log moves only: the activities the model did not allow here. */
+  activities?: string[];
+}
+
 export interface LabArc {
   id: string;
   source: string;
@@ -32,6 +51,8 @@ export interface LabArc {
   /** Rank of the most frequent variant containing the arc (1 = most frequent). */
   variantRank?: number;
   avgLeadTime?: number | null;
+  /** Set only on conformance arcs; absent on every discovered arc. */
+  deviation?: ArcDeviation;
 }
 
 export interface LabGraph {
@@ -131,6 +152,12 @@ export interface LayoutOptions {
   arcHalo: boolean;
   arcOpacity: number;
   arcLabels: ArcLabels;
+  /**
+   * Arc strength by duration: each arc keeps its object type's color, its
+   * opacity follows its average time (faint = fast, strong = slow), like
+   * the handover graph's time metric.
+   */
+  arcDurationShade: boolean;
   // Nodes
   nodeStyle: NodeStyle;
   terminalStyle: TerminalStyle;
@@ -190,6 +217,8 @@ export interface RoutedArc {
   bundleSize: number;
   avgLeadTime?: number | null;
   labelPos?: Pt;
+  /** Passed through from the LabArc, so the renderer can style deviations. */
+  deviation?: ArcDeviation;
 }
 
 export interface Trunk {
@@ -209,6 +238,8 @@ export interface SelfLoop {
   node: string;
   type: string;
   weight: number;
+  /** Average time of the self loop's arc, passed on from the graph (null / unset: unknown). */
+  avgLeadTime?: number | null;
   width: number;
   style: SelfLoopStyle;
   /** Path for ring/side loops, already in screen space. */
@@ -216,6 +247,8 @@ export interface SelfLoop {
   /** Badge center for the badge style. */
   center: Pt;
   radius: number;
+  /** Passed through from the LabArc; a dotted self-loop is a log move. */
+  deviation?: ArcDeviation;
 }
 
 export interface LaneBand {

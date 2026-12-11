@@ -139,8 +139,11 @@ export function filterGraph(graph: LabGraph, hiddenTypes: string[], coverage: nu
   const arcs = graph.arcs.filter(
     (a) =>
       !hidden.has(a.type) &&
-      (a.variantRank === undefined || a.variantRank <= limit(a.type)) &&
-      a.weight >= arcThreshold * (maxWeight.get(a.type) ?? 0),
+      // A deviation is the whole point of the conformance view, so the
+      // coverage and weight sliders never hide one; only its object type can.
+      (a.deviation !== undefined ||
+        ((a.variantRank === undefined || a.variantRank <= limit(a.type)) &&
+          a.weight >= arcThreshold * (maxWeight.get(a.type) ?? 0))),
   );
   const used = new Set<string>();
   arcs.forEach((a) => {

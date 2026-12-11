@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createViewGlide, glideDuration } from "@/components/canvas/viewGlide";
+import { fadeInStyle, useFadeIn, type FadeIn } from "@/components/canvas/fadeIn";
 import axios from "axios";
 import { useCluster, type ClusterInfo } from "@/contexts/ClusterContext";
 import { filterRequestConfig, useFilterVersion } from "@/store/filterStore";
@@ -34,6 +36,7 @@ import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   CanvasMessage,
+  CanvasStatus,
   CanvasSearchChip,
   CanvasSelect,
   CanvasShell,
@@ -49,6 +52,7 @@ import { panelAtPill, roomBelowForPill, type PillRegion, type PillSpot } from "@
 import { FIT_GAP, bestFit, pillRect, type FitRect } from "@/components/canvas/canvasFit";
 import { useCanvasGestures } from "@/components/canvas/useCanvasGestures";
 import { useFitAvoidRects } from "@/components/canvas/useFitAvoidRects";
+import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { type Size } from "@/react_component/orgamining/canvasGeometry";
 
 
@@ -571,6 +575,9 @@ export default function OCHandoverExplorer({
 
   const fileIdRef = useRef<number | undefined>(fileId);
   useEffect(() => { fileIdRef.current = fileId; }, [fileId]);
+  // The graph's fade-in, the first time per log (fadeIn); kept here, as the
+  // graph goes while a new result is computed and comes back after.
+  const graphFade = useFadeIn();
 
   // Phase 1: load object types when fileId changes
   useEffect(() => {
@@ -1103,22 +1110,18 @@ export default function OCHandoverExplorer({
             return <CanvasMessage>No handover edges found for this selection.</CanvasMessage>;
           }
           if (status !== "ready" || !data) {
+            if (status === "loading") {
+              return <CanvasStatus kind="running" label="Computing handover graph…" fileId={fileId} urlIncludes="/handover/" />;
+            }
+            if (!canCompute && objectTypes.length > 0) {
+              return <CanvasStatus kind="empty" message="No object types preselected — configure this widget in the dashboard's edit mode." />;
+            }
             return (
-              <CanvasMessage>
-                {!canCompute && objectTypes.length > 0 ? (
-                  <span>No object types preselected — configure this widget in the dashboard's edit mode.</span>
-                ) : (
-                  <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
-                    {status === "loading" ? "Computing…" : "Compute Handover"}
-                  </Button>
-                )}
-                {status === "loading" && (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                    Computing handover graph…
-                  </div>
-                )}
-              </CanvasMessage>
+              <CanvasStatus
+                kind="idle"
+                message="Not computed yet."
+                action={{ label: "Compute", icon: Play, onClick: handleCompute, disabled: !canCompute }}
+              />
             );
           }
 
@@ -1177,6 +1180,8 @@ export default function OCHandoverExplorer({
           return (
             <>
               <HandoverGraph
+                fade={graphFade}
+                fadeKey={fileId}
                 nodes={data.nodes}
                 edges={data.edges}
                 typeColorMap={typeColorMap}
@@ -1814,6 +1819,8 @@ export default function OCHandoverExplorer({
               <>
                 <div style={selectedNode ? { display: "none" } : undefined}>
                   <HandoverGraph
+                    fade={graphFade}
+                    fadeKey={fileId}
                     nodes={data.nodes}
                     edges={data.edges}
                     typeColorMap={typeColorMap}
@@ -2548,7 +2555,13 @@ function HandoverGraph({
   legendTop = CHROME_INSET,
   onPillRegionChange,
   frameRef,
+  fade,
+  fadeKey,
 }: {
+  /** The fade-in, owned by the explorer (fadeIn): the first time per log. */
+  fade?: FadeIn;
+  /** The log shown. */
+  fadeKey?: number;
   nodes: HandoverNode[];
   edges: HandoverEdge[];
   typeColorMap: Record<string, string>;
@@ -2614,6 +2627,16 @@ function HandoverGraph({
   const minWeightVal = useMemo(() => Math.max(0, parseFloat(minWeightStr.replace(",", ".")) || 0), [minWeightStr]);
   const viewBoxRef = useRef(viewBox);
   useEffect(() => { viewBoxRef.current = viewBox; }, [viewBox]);
+  // The zoom and fit buttons glide (viewGlide); the wheel, a pinch and
+  // dragging stay immediate and stop a glide still running. A fit glide runs
+  // until this time: the fit effect continues it instead of jumping.
+  const viewGlide = useMemo(() => createViewGlide(), []);
+  useEffect(() => () => viewGlide.cancel(), [viewGlide]);
+  const fitGlideUntilRef = useRef(0);
+  // A new layout is hidden until fitted, then fades in (fadeIn, as the process areas).
+  const awaitingFit = fade?.hidden ?? false;
+  const hideFirstFor = fade?.hideFirstFor;
+  const revealGraph = fade?.reveal;
   const [dragId, setDragId] = useState<string | null>(null);
   const dragOffset = useRef({ x: 0, y: 0 });
   // Background pan: the grabbed point in node coordinates, held under the
@@ -2957,7 +2980,8 @@ function HandoverGraph({
   // The legend: hovering a type highlights it for as long as the pointer stays,
   // a click (there or on an arc) keeps it highlighted (highlightedObjectType).
   const [legendHover, setLegendHover] = useState<string | null>(null);
-  const [legendCollapsed, setLegendCollapsed] = useState(true);
+  // Collapsed at first, unless the page's setting says otherwise (a dashboard's, see legendStart).
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(true);
   const shownHighlight = legendHover ?? highlightedObjectType;
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
   const popoverPlace = panelAtPill(pillRegion);
@@ -3132,9 +3156,11 @@ function HandoverGraph({
     if (positionsRef) positionsRef.current = pos;
     setPositions(pos);
     // A new layout gets a fresh opening view; the effect below applies it
-    // once the tile's real size is known.
+    // once the tile's real size is known (and shows it: the first time per
+    // log fading in).
     userAdjustedRef.current = false;
     setFitted(true);
+    hideFirstFor?.(fadeKey);
     // `size` is deliberately absent: the layout lives in HANDOVER_CANVAS, so a
     // resize only moves the view (see the effects below) instead of
     // rearranging every node under the user.
@@ -3159,10 +3185,20 @@ function HandoverGraph({
     if (size.width === 0 || size.height === 0) return;
     if (Object.keys(positions).length === 0) return;
     const next = fittedView(positions, selfLoops, size, fitAvoid);
-    setViewBox(next);
     if (savedViewBoxRef) savedViewBoxRef.current = next;
     prevSizeRef.current = { width: size.width, height: size.height };
-  }, [fitted, positions, selfLoops, size, fitAvoid, savedViewBoxRef]);
+    const remaining = fitGlideUntilRef.current - performance.now();
+    if (remaining > 0) {
+      viewGlide.start(viewBoxRef.current, next, (vb) => {
+        viewBoxRef.current = vb;
+        setViewBox(vb);
+      }, remaining);
+    } else {
+      viewGlide.cancel();
+      setViewBox(next);
+    }
+    revealGraph?.();
+  }, [fitted, positions, selfLoops, size, fitAvoid, savedViewBoxRef, viewGlide, revealGraph]);
 
   /**
    * Follow a resize of a view the user has set up themselves.
@@ -3496,12 +3532,19 @@ function HandoverGraph({
     if (savedViewBoxRef) savedViewBoxRef.current = newVb;
   };
 
-  const zoomIn = () => applyUserViewBox(zoomedIn(viewBoxRef.current));
+  /** The wheel, a pinch or dragging: at once, stopping a button's glide. */
+  const moveUserViewBox = (newVb: { x: number; y: number; w: number; h: number }) => {
+    viewGlide.cancel();
+    applyUserViewBox(newVb);
+  };
 
-  const zoomOut = () => applyUserViewBox(zoomedOut(viewBoxRef.current));
+  const zoomIn = () => viewGlide.start(viewBoxRef.current, zoomedIn(viewBoxRef.current), applyUserViewBox);
 
-  /** Back to the fit mode (the effect above places the graph). */
+  const zoomOut = () => viewGlide.start(viewBoxRef.current, zoomedOut(viewBoxRef.current), applyUserViewBox);
+
+  /** Back to the fit mode (the effect above places the graph, gliding there). */
   const fitToView = () => {
+    fitGlideUntilRef.current = performance.now() + glideDuration();
     userAdjustedRef.current = false;
     setFitted(true);
   };
@@ -3538,7 +3581,7 @@ function HandoverGraph({
     const dy = cursorY - anchor.y;
     if (!panMoved.current && Math.hypot(dx, dy) * (rect.width / vb.w) > 3) panMoved.current = true;
     if (dx === 0 && dy === 0) return;
-    applyUserViewBox({ ...vb, x: vb.x - dx, y: vb.y - dy });
+    moveUserViewBox({ ...vb, x: vb.x - dx, y: vb.y - dy });
   };
 
   /**
@@ -3554,7 +3597,7 @@ function HandoverGraph({
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect || rect.width === 0 || rect.height === 0) return;
       const vb = viewBoxRef.current;
-      applyUserViewBox({ ...vb, x: vb.x - dx * (vb.w / rect.width), y: vb.y - dy * (vb.h / rect.height) });
+      moveUserViewBox({ ...vb, x: vb.x - dx * (vb.w / rect.width), y: vb.y - dy * (vb.h / rect.height) });
     },
     onZoom: (scale, clientX, clientY) => {
       const rect = svgRef.current?.getBoundingClientRect();
@@ -3566,7 +3609,7 @@ function HandoverGraph({
       const px = vb.x + fx * vb.w;
       const py = vb.y + fy * vb.h;
       const w = vb.w / scale, h = vb.h / scale;
-      applyUserViewBox({ x: px - fx * w, y: py - fy * h, w, h });
+      moveUserViewBox({ x: px - fx * w, y: py - fy * h, w, h });
     },
     onMultiTouchStart: () => {
       panAnchor.current = null;
@@ -4006,7 +4049,7 @@ function HandoverGraph({
             setNodeTooltip(t => t?.pinned ? null : t);
             setHighlightedObjectType(null);
           }}
-          style={{ cursor: dragId || isPanning ? "grabbing" : interactionLocked ? "default" : "grab", display: "block" }}
+          style={{ cursor: dragId || isPanning ? "grabbing" : interactionLocked ? "default" : "grab", display: "block", ...fadeInStyle(awaitingFit) }}
         >
           <defs>
             {boTypes.map(bt => {

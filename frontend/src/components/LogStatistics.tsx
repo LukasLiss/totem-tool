@@ -1,5 +1,5 @@
 import React from 'react';
-import ComputationStatus from "@/components/ComputationStatus";
+import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import {
   LOG_STATISTICS,
   bestStatColumns,
@@ -70,12 +70,8 @@ const LogStatistics: React.FC<LogStatisticsProps> = ({
   // Loading state
   if (loading) {
     return (
-      <div className={`flex items-center justify-center h-full min-h-[64px] ${className}`}>
-        <ComputationStatus
-          fileId={fileId}
-          urlIncludes="/statistics/"
-          fallback={<p className="text-muted-foreground">Loading statistics...</p>}
-        />
+      <div className={`h-full min-h-[64px] ${className}`}>
+        <WidgetStatus kind="running" label="Loading statistics…" fileId={fileId} urlIncludes="/statistics/" cancellable />
       </div>
     );
   }
@@ -83,8 +79,12 @@ const LogStatistics: React.FC<LogStatisticsProps> = ({
   // Error or no file selected
   if (error || !stats) {
     return (
-      <div className={`flex items-center justify-center h-full ${className}`}>
-        <p className="text-muted-foreground">{error || 'Select an event log to view statistics'}</p>
+      <div className={`h-full ${className}`}>
+        {error ? (
+          <WidgetStatus kind="error" message={error} />
+        ) : (
+          <WidgetStatus kind="empty" message="Select an event log to view statistics." />
+        )}
       </div>
     );
   }

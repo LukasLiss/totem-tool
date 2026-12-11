@@ -22,15 +22,17 @@ import { Label } from "@/components/ui/label";
 import { mapTypesToColors } from "@/utils/objectColors";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ChevronDown, CircleDashed, ScanIcon, Search, Share2 } from "lucide-react";
+import { ChevronDown, CircleDashed, Play, ScanIcon, Search, Share2 } from "lucide-react";
 import {
   CanvasMessage,
+  CanvasStatus,
   CanvasSelect,
   CanvasShell,
   ControlPill,
   MetricChips,
 } from "@/react_component/orgamining/canvas";
 import { ObjectTypePanel } from "@/components/canvas/ObjectTypePanel";
+import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
 import {
   fitBoxToAspect,
@@ -432,22 +434,18 @@ export default function OrgaMiningExplorer({
             return <CanvasMessage tone="error">{errorMsg}</CanvasMessage>;
           }
           if (status !== "ready" || !data) {
+            if (status === "loading") {
+              return <CanvasStatus kind="running" label="Computing profile matrix…" fileId={fileId} urlIncludes="/profile-matrix/" />;
+            }
+            if (!canCompute && objectTypes.length > 0) {
+              return <CanvasStatus kind="empty" message="No resource types preselected — configure this widget in the dashboard's edit mode." />;
+            }
             return (
-              <CanvasMessage>
-                {!canCompute && objectTypes.length > 0 ? (
-                  <span>No resource types preselected — configure this widget in the dashboard's edit mode.</span>
-                ) : (
-                  <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
-                    {status === "loading" ? "Computing…" : "Compute Profile Matrix"}
-                  </Button>
-                )}
-                {status === "loading" && (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                    Computing profile matrix…
-                  </div>
-                )}
-              </CanvasMessage>
+              <CanvasStatus
+                kind="idle"
+                message="Not computed yet."
+                action={{ label: "Compute", icon: Play, onClick: handleCompute, disabled: !canCompute }}
+              />
             );
           }
           const viewSelect = (
@@ -481,7 +479,6 @@ export default function OrgaMiningExplorer({
               embedded
               topRight={viewSelect}
               legendTop={title ? UNDER_TITLE : CHROME_INSET}
-              topInset={title ? UNDER_TITLE : 0}
               nodeSize={initial.pointSize}
               transparentNodes={initial.transparentPoints}
             />
@@ -1006,7 +1003,6 @@ function ResourceGraph({
   nodeSize,
   transparentNodes = false,
   legendTop = CHROME_INSET,
-  topInset = 0,
 }: {
   data: ProfileMatrixData;
   typeColorMap: Record<string, string>;
@@ -1023,20 +1019,12 @@ function ResourceGraph({
   transparentNodes?: boolean;
   /** Embedded: where the legend starts (under the card's title, when there is one). */
   legendTop?: number;
-  /**
-   * Embedded: the graph starts this far down (below the card's title row),
-   * as it did below the former header bar. It gets the canvas less this strip
-   * as its size; its fitting and zoom are the same as for any tile size.
-   */
-  topInset?: number;
 }) {
-  const size = useMemo<Size>(
-    () => ({ width: canvasSize.width, height: Math.max(0, canvasSize.height - topInset) }),
-    [canvasSize.width, canvasSize.height, topInset],
-  );
+  const size: Size = canvasSize;
   const containerRef = useRef<HTMLDivElement>(null);
   // The shared legend (collapsed at first, as before) and where the movable pill sits.
-  const [legendCollapsed, setLegendCollapsed] = useState(true);
+  // Collapsed at first, unless the page's setting says otherwise (a dashboard's, see legendStart).
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(true);
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const rbRef = useRef<SVGRectElement>(null);
@@ -1412,7 +1400,7 @@ function ResourceGraph({
           width={size.width}
           height={size.height}
           viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
-          style={{ cursor: "crosshair", userSelect: "none", display: "block", marginTop: topInset }}
+          style={{ cursor: "crosshair", userSelect: "none", display: "block" }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}

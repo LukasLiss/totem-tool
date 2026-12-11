@@ -1,140 +1,71 @@
 import { toast } from "sonner";
-import { useState, useEffect, useContext } from "react";
+import { useState, useEffect, useContext, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { getUserFiles } from "../api/fileApi";
 import { SelectedFileContext } from "../contexts/SelectedFileContext";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-  CardContent,
-} from "@/components/ui/card"
-import { cn } from "@/lib/utils";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { ChevronsUpDownIcon, CheckIcon } from "lucide-react";
 import { prepareLargeLogFilter } from "@/store/applyGlobalFilter";
+import { startPageTransition } from "@/lib/pageTransition";
+import { useProjectActions, type ProjectFile } from "@/components/useProjectActions";
+import { ProjectList } from "@/components/ProjectList";
+import { byUploadDesc, projectLabel } from "@/lib/projects";
 
-/** What the user named the project, falling back to the event log's file name.
- * Mirrors projectLabel in components/team-switcher.tsx so a project reads the
- * same here as it does in the sidebar switcher. */
-const projectLabel = (file: { display_name?: string; file?: string } | null) =>
-  file?.display_name || file?.file?.split("/").pop() || "Untitled project";
-
-
+/**
+ * "Your projects" on the start page: the user's projects, newest upload
+ * first. A click opens the project, as the former "Open File" button did.
+ * The list itself (search, details, actions) is the one the sidebar's
+ * project switcher shows too.
+ */
 function UserFileSelect() {
-    const [open, setOpen] = useState(false)
-    const [files, setFiles] = useState([])
-    const { selectedFile, setSelectedFile } = useContext(SelectedFileContext);
-    const navigate = useNavigate()
+  const [files, setFiles] = useState<ProjectFile[] | null>(null);
+  const { setSelectedFile } = useContext(SelectedFileContext);
+  const navigate = useNavigate();
 
-    useEffect(() => {
-        const fetchFiles = async () => {
-            try {
-                const response = await getUserFiles();
-                setFiles(response);
-            } catch {
-                toast.error("Projects could not be loaded");
-            }
-        };
+  const loadFiles = useCallback(async (): Promise<ProjectFile[]> => {
+    try {
+      const response: ProjectFile[] = await getUserFiles();
+      setFiles([...response].sort(byUploadDesc));
+      return response;
+    } catch {
+      setFiles((current) => current ?? []);
+      toast.error("Projects could not be loaded");
+      return [];
+    }
+  }, []);
 
-        fetchFiles();
-        }, [selectedFile]);
+  useEffect(() => {
+    void loadFiles();
+  }, [loadFiles]);
 
-    const handleSubmit = async () => {
-        if (!selectedFile) {
-            toast.warning("Please select an event log first.");
-            return;
-        }
-        const file = files.find((f) => f.id === Number(selectedFile.id));
-        if (file) {
-            setSelectedFile(file);
-            // Large logs get their time-range filter before the overview
-            // mounts, so no view starts computing over the whole log.
-            await prepareLargeLogFilter(Number(file.id));
-            navigate("/overview");
-        } else {
-            toast.error("The selected event log is no longer available.");
-        }
-    };
+  const actions = useProjectActions({ label: projectLabel, reload: loadFiles });
 
-    return(
-    <div className="w-full max-w-sm p-4 pt-0 md:p-6">
-    <Card className="flex-col w-full">
-      <CardHeader>
-        <CardTitle>
-          Select a file to work on
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col justify-end">
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              role="combobox"
-              aria-expanded={open}
-              className="max-md:w-full md:w-[300px] justify-between"
-            >
-              <span className="min-w-0 truncate">
-                {selectedFile ? projectLabel(selectedFile) : "Select OCEL File"}
-              </span>
-              <ChevronsUpDownIcon className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-(--radix-popover-trigger-width) p-0">
-            <Command>
-              <CommandInput placeholder="Search files..." />
-              <CommandList>
-                <CommandEmpty>No file found.</CommandEmpty>
-                <CommandGroup>
-                  {files.map((file) => (
-                    <CommandItem
-                      key={file.id}
-                      value={`${projectLabel(file)} ${file.file}`}
-                      onSelect={() => {
-                        setSelectedFile(file)
-                        setOpen(false);
-                      }}
-                    >
-                      <CheckIcon
-                        className={cn(
-                          "mr-2 h-4 w-4 shrink-0",
-                          selectedFile?.id === file.id
-                            ? "opacity-100"
-                            : "opacity-0"
-                        )}
-                      />
-                      <span className="min-w-0 truncate">{projectLabel(file)}</span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
+  const openProject = async (file: ProjectFile) => {
+    setSelectedFile(file);
+    // Large logs get their time-range filter before the overview
+    // mounts, so no view starts computing over the whole log.
+    await prepareLargeLogFilter(Number(file.id));
+    // Animated: this page's box opens up into the tool's page card and the
+    // logo glides to the sidebar (see startPageTransition). The tool is
+    // there once its page card is.
+    startPageTransition(
+      () => navigate("/overview"),
+      () => document.querySelector('[data-slot="sidebar-inset"]') !== null,
+    );
+  };
 
-        <CardFooter className="flex-col gap-6 text-sm w-full mt-6 p-0">
-          <Button className="w-full flex md:flex-row cursor-pointer transition hover:shadow-lg" onClick={handleSubmit}>
-              Open File
-          </Button>
-        </CardFooter>
-      </CardContent>
-    </Card>
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ProjectList
+        files={files}
+        actions={{
+          exportProject: (project) => void actions.exportProject(project),
+          startRename: actions.startRename,
+          startDelete: actions.startDelete,
+        }}
+        onOpen={openProject}
+      />
+      {actions.dialogs}
     </div>
-    )
+  );
 }
 
-export default UserFileSelect
+export default UserFileSelect;

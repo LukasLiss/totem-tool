@@ -7,9 +7,8 @@
 import React, { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { ChartSettingsLayout } from "./sql-widgets/chartSettings";
+import { ChartSettingsLayout, SliderRow } from "./sql-widgets/chartSettings";
 import { SegmentedControl } from "./sql-widgets/shared";
 import OccnSketch from "./OccnSketch";
 
@@ -51,20 +50,15 @@ const OccnSettingsBody: React.FC<{
           <p className="text-sm text-muted-foreground">
             Object-Centric Causal Net (OCCN) with activity bindings and automatic ELK layout.
           </p>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label htmlFor={`${id}-threshold`}>Frequency Threshold</Label>
-              <span className="text-sm text-muted-foreground">{threshold.toFixed(2)}</span>
-            </div>
-            <Slider
-              id={`${id}-threshold`}
-              min={0}
-              max={1}
-              step={0.05}
-              value={[threshold]}
-              onValueChange={(value) => setThreshold(value[0] ?? 0)}
-            />
-          </div>
+          <SliderRow
+            id={`${id}-threshold`}
+            label="Frequency Threshold"
+            value={threshold}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={setThreshold}
+          />
           <div className="space-y-2">
             <Label htmlFor={`${id}-object-types`}>Object Type Filter</Label>
             <Input

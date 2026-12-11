@@ -13,7 +13,7 @@
  *    that spot. Clicking the grip collapses the bar to just the grip. Spot and
  *    collapsed state are kept per viewer in the browser under `storageKey`.
  */
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { GripHorizontal, GripVertical } from 'lucide-react';
 import { GLASS_SURFACE } from '@/react_component/orgamining/canvasSurface';
 import {
@@ -26,7 +26,7 @@ import {
   type PillSpot,
 } from './pillSpots';
 
-import { PillVerticalContext } from './pillContext';
+import { PillStartCollapsedContext, PillVerticalContext } from './pillContext';
 
 export type { PillRegion, PillSpot } from './pillSpots';
 
@@ -181,9 +181,21 @@ function MovablePill({
   onRegionChange,
 }: ControlPillProps & { spots: readonly PillSpot[] }) {
   const initialSpot = defaultSpot && spots.includes(defaultSpot) ? defaultSpot : spots[0];
-  const [state, setState] = useState<PillState>(() =>
-    loadState(storageKey, spots, { spot: initialSpot, collapsed: false }),
-  );
+  // Set by the page (Overview, Analysis, a dashboard's setting): how the pill
+  // starts, instead of how its viewer last left it. The spot is still remembered.
+  const startCollapsed = useContext(PillStartCollapsedContext);
+  const [state, setState] = useState<PillState>(() => {
+    const loaded = loadState(storageKey, spots, { spot: initialSpot, collapsed: false });
+    return startCollapsed === undefined ? loaded : { ...loaded, collapsed: startCollapsed };
+  });
+  // The page's choice arriving or changing later (a dashboard's settings
+  // loaded or edited) applies too.
+  const lastStartCollapsed = useRef(startCollapsed);
+  useEffect(() => {
+    if (lastStartCollapsed.current === startCollapsed) return;
+    lastStartCollapsed.current = startCollapsed;
+    if (startCollapsed !== undefined) setState((prev) => ({ ...prev, collapsed: startCollapsed }));
+  }, [startCollapsed]);
   // A spot the component no longer offers falls back to its default.
   const spot = spots.includes(state.spot) ? state.spot : initialSpot;
   const { collapsed } = state;

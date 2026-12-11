@@ -36,8 +36,10 @@ const MUTED = '#E2E8F0';
 const INK = '#334155';
 
 /**
- * The shared canvas. Fixes the size every tile renders at and paints a white
- * ground, since the artwork's colours are chosen against one.
+ * The shared canvas. Fixes the size every tile renders at. No ground of its
+ * own: the panel tile's background shows through, so a thumbnail never sits
+ * on a box of a different shade (the artwork's colours read on the panel's
+ * light greys as on white).
  */
 function TilePreview({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -47,7 +49,7 @@ function TilePreview({ label, children }: { label: string; children: React.React
       viewBox="0 0 100 50"
       role="img"
       aria-label={`${label} preview`}
-      className="rounded-md bg-white"
+      className="rounded-md"
     >
       {children}
     </svg>

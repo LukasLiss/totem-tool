@@ -7,9 +7,12 @@ All tests run on the tiny orders log from ``totem_lib/test_data/small`` (see
 worker touching everything, ``o3``/``o4`` sharing a package.
 """
 
+import json
 import os
 import tempfile
 from pathlib import Path
+from unittest import mock
+from urllib.parse import urlencode
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
@@ -496,3 +499,192 @@ class ProcessAreaVariantTests(APITestCase):
         response = self._post(execution_column="x", variant_column="x")
         self.assertEqual(response.status_code, 400)
         self.assertIn("must differ", response.json()["error"])
+
+
+@override_settings(MEDIA_ROOT=_MEDIA_ROOT)
+class StoredVariantsTests(APITestCase):
+    """``GET /api/files/<pk>/stored_variants/`` after the POST endpoints stored variants."""
+
+    AREAS = ProcessAreaVariantTests.AREAS
+
+    def setUp(self):
+        cache.clear()
+        views._OCEL_DB_REGISTRY.clear()
+        views._OCEL_OBJECT_TYPES_REGISTRY.clear()
+        self.user = User.objects.create_user("tester", password="pw")
+        self.project = Project.objects.create(name="orders-project")
+        self.project.users.add(self.user)
+        self.filename = f"orders-sv-{self._testMethodName}.duckdb"
+        _import_example(CLEAN_LOG, f"{_MEDIA_ROOT}/{self.filename}")
+        self.log = EventLog.objects.create(project=self.project, file=self.filename)
+        self.client.force_authenticate(self.user)
+
+    def _areas(self, query="", **overrides):
+        body = {"areas": self.AREAS}
+        body.update(overrides)
+        return self.client.post(
+            f"/api/files/{self.log.pk}/process_area_variants/{query}", body, format="json"
+        )
+
+    def _stored(self, query=""):
+        return self.client.get(f"/api/files/{self.log.pk}/stored_variants/{query}")
+
+    def test_nothing_stored_initially(self):
+        response = self._stored()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.json(), [])
+        response = self._stored("?variant_column=variant-cc-process-areas")
+        self.assertEqual(response.status_code, 404)
+
+    def test_process_area_variants_are_returned_without_recomputing(self):
+        computed = self._areas()
+        self.assertEqual(computed.status_code, 200, computed.data)
+
+        (summary,) = self._stored().json()
+        self.assertEqual(summary["variant_column"], "variant-cc-process-areas")
+        self.assertEqual(summary["execution_column"], "process-executions-cc-process-areas")
+        self.assertEqual(summary["kind"], "process_areas")
+        self.assertTrue(summary["valid"])
+        self.assertTrue(summary["filter_matches"])
+        self.assertEqual(summary["metadata"]["iso"], "wl+vf2")
+        self.assertNotIn("payload", summary)
+
+        response = self._stored("?variant_column=variant-cc-process-areas")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.json()["payload"], computed.json())
+
+    def test_unstored_computation_stores_nothing(self):
+        self.assertEqual(self._areas(store=False).status_code, 200)
+        self.assertEqual(self._stored().json(), [])
+
+    def test_filter_mismatch_is_reported(self):
+        self.assertEqual(self._areas(query="?activities=place order,start shift").status_code, 200)
+        (summary,) = self._stored().json()
+        self.assertFalse(summary["filter_matches"])
+        self.assertEqual(
+            summary["metadata"]["filter"], {"activities": ["place order", "start shift"]}
+        )
+        (summary,) = self._stored("?activities=start shift,place order").json()
+        self.assertTrue(summary["filter_matches"])
+
+    def test_overwritten_columns_make_the_result_stale(self):
+        self.assertEqual(self._areas().status_code, 200)
+        # A custom run reusing the execution column (without a variant column)
+        # changes the executions the stored variants describe.
+        response = self.client.post(
+            f"/api/files/{self.log.pk}/process_executions/",
+            {
+                "extraction": "connected",
+                "execution_column": "process-executions-cc-process-areas",
+                "compute_variants": False,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        (summary,) = self._stored().json()
+        self.assertFalse(summary["valid"])
+        response = self._stored("?variant_column=variant-cc-process-areas")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["code"], "stale")
+
+    def test_custom_store_with_variant_column_is_stored(self):
+        response = self.client.post(
+            f"/api/files/{self.log.pk}/process_executions/",
+            {
+                "extraction": "resource_aware",
+                "business_object_types": BUSINESS_TYPES,
+                "business_activities": BUSINESS_ACTIVITIES,
+                "execution_column": "process execution",
+                "compute_variants": True,
+                "variant_column": "variant",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        stored = self._stored("?variant_column=variant").json()
+        self.assertEqual(stored["kind"], "custom")
+        self.assertEqual(stored["metadata"]["extraction"], "resource_aware")
+        self.assertEqual(stored["payload"], response.json())
+
+    def test_custom_store_without_variant_column_stores_no_variants(self):
+        response = self.client.post(
+            f"/api/files/{self.log.pk}/process_executions/",
+            {"extraction": "connected", "execution_column": "process execution"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._stored().json(), [])
+
+    # Two advanced rules that keep the whole orders log (every lifespan is
+    # >= 0 s, and the relation rule is scoped to a type the log lacks).
+    RULES = [
+        {"type": "object_lifespan", "params": {"min_seconds": 0}},
+        {"type": "object_relation", "params": {"object_type": "no-such-type", "mode": "with"}},
+    ]
+
+    def _rules_query(self, rules):
+        return "?" + urlencode({"filter_rules": json.dumps(rules)})
+
+    def test_process_areas_with_several_filter_rules_are_stored(self):
+        query = self._rules_query(self.RULES)
+        response = self._areas(query=query)
+        self.assertEqual(response.status_code, 200, response.data)
+        (summary,) = self._stored(query).json()
+        self.assertTrue(summary["valid"])
+        self.assertTrue(summary["filter_matches"])
+        self.assertEqual(len(summary["metadata"]["filter"]["rules"]), 2)
+        # The rules combine regardless of their order, and so does the match.
+        (summary,) = self._stored(self._rules_query(self.RULES[::-1])).json()
+        self.assertTrue(summary["filter_matches"])
+        (summary,) = self._stored(self._rules_query(self.RULES[:1])).json()
+        self.assertFalse(summary["filter_matches"])
+        (summary,) = self._stored().json()
+        self.assertFalse(summary["filter_matches"])
+        stored = self._stored(f"{query}&variant_column=variant-cc-process-areas")
+        self.assertEqual(stored.status_code, 200, stored.data)
+        self.assertTrue(stored.json()["filter_matches"])
+        self.assertEqual(stored.json()["payload"], response.json())
+
+    def test_custom_store_with_several_filter_rules_is_stored(self):
+        query = self._rules_query(self.RULES)
+        response = self.client.post(
+            f"/api/files/{self.log.pk}/process_executions/{query}",
+            {"extraction": "connected", "execution_column": "process execution",
+             "compute_variants": True, "variant_column": "variant"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        stored = self._stored(f"{query}&variant_column=variant")
+        self.assertEqual(stored.status_code, 200, stored.data)
+        self.assertTrue(stored.json()["filter_matches"])
+        self.assertEqual(stored.json()["payload"], response.json())
+
+    def test_process_area_activities_are_stored(self):
+        self.assertEqual(self._areas().status_code, 200)
+        (summary,) = self._stored().json()
+        self.assertEqual(
+            summary["metadata"]["areas"],
+            [{"label": a["label"], "object_types": a["object_types"],
+              "activities": a["activities"]} for a in self.AREAS],
+        )
+
+    def test_failing_to_store_the_variants_keeps_the_columns(self):
+        with mock.patch(
+            "api.views_process_executions.write_stored_variants_to_file",
+            side_effect=RuntimeError("disk full"),
+        ), self.assertLogs("api.views_process_executions", "ERROR"):
+            response = self._areas()
+        self.assertEqual(response.status_code, 200, response.data)
+        db = OcelDuckDB.load(f"{_MEDIA_ROOT}/{self.filename}", read_only=True)
+        try:
+            columns = [r[0] for r in db.conn.execute("DESCRIBE events").fetchall()]
+        finally:
+            db.close()
+        self.assertIn("variant-cc-process-areas", columns)
+        self.assertEqual(self._stored().json(), [])
+
+    def test_other_users_cannot_read(self):
+        self.assertEqual(self._areas().status_code, 200)
+        other = User.objects.create_user("other", password="pw")
+        self.client.force_authenticate(other)
+        self.assertEqual(self._stored().status_code, 404)

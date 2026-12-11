@@ -7,3 +7,12 @@
 import { createContext } from 'react';
 
 export const PillVerticalContext = createContext(false);
+
+/**
+ * Whether the movable control pills on a page start collapsed, set by the
+ * page: the Overview collapses them, the Analysis view shows them open, a
+ * dashboard follows its own setting. Undefined (no page decides): each pill
+ * starts as its viewer last left it, as before. Collapsing or opening a pill
+ * by hand still works either way.
+ */
+export const PillStartCollapsedContext = createContext<boolean | undefined>(undefined);

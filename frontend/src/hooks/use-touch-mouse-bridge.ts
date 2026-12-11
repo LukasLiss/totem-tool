@@ -30,6 +30,16 @@ const PINCH_STEP = 1.08;
 export function useTouchMouseBridge(
   ref: RefObject<HTMLElement | SVGElement | null>,
   enabled: boolean,
+  {
+    pinch = true,
+  }: {
+    /**
+     * Replay a two-finger pinch as wheel steps. Off for a canvas whose pinch
+     * the shared canvas gestures handle (useCanvasGestures), which would
+     * otherwise zoom twice; the bridge then only carries the one-finger drag.
+     */
+    pinch?: boolean;
+  } = {},
 ) {
   useEffect(() => {
     const el = ref.current;
@@ -89,7 +99,7 @@ export function useTouchMouseBridge(
       if (e.cancelable) e.preventDefault();
 
       if (mode === "pinch") {
-        if (e.touches.length < 2) return;
+        if (!pinch || e.touches.length < 2) return;
         const next = distance(e.touches);
         if (pinchDistance <= 0) {
           pinchDistance = next;
@@ -150,5 +160,5 @@ export function useTouchMouseBridge(
       el.removeEventListener("touchend", onEnd as EventListener);
       el.removeEventListener("touchcancel", onEnd as EventListener);
     };
-  }, [ref, enabled]);
+  }, [ref, enabled, pinch]);
 }

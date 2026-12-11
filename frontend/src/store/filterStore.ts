@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import type { FilterRule, TimeRangeParams, ObjectTypesParams, ActivityParams } from "@/contexts/FilterStackContext";
+import type {
+  FilterRule, TimeRangeParams, ObjectTypesParams, ActivityParams, ObjectRulesParams,
+} from "@/contexts/FilterStackContext";
+import { parseObjectConditions } from "@/lib/objectConditions";
+import { encodeFilterRules, FILTER_RULES_PARAM, mergeFilterRulesParam } from "@/lib/filterRules";
 
 /** How much of the log survives the applied global filter. */
 export type FilterStats = {
@@ -74,8 +78,14 @@ export function buildFilterParams(rules: FilterRule[]): Record<string, string> {
     } else if (rule.type === "activity") {
       const p = rule.params as ActivityParams;
       if (p.include.length > 0) params.activities = p.include.join(",");
+    } else if (rule.type === "object_rules") {
+      const p = rule.params as ObjectRulesParams;
+      if (p.rules.length > 0) params.object_rules = JSON.stringify(p.rules);
     }
   }
+  // Attribute, relation, lifespan, variant and SQL rules: one JSON parameter.
+  const advanced = encodeFilterRules(rules);
+  if (advanced) params[FILTER_RULES_PARAM] = advanced;
   return params;
 }
 
@@ -83,8 +93,10 @@ export function buildFilterParams(rules: FilterRule[]): Record<string, string> {
  * Merge global and local filter params with intersection semantics:
  * - Date range: take the tighter window (max after, min before)
  * - Activities / object_types: comma-separated intersection
+ * - Object conditions (`object_rules`) and advanced rules (`filter_rules`):
+ *   both lists apply, so they are concatenated
  */
-function mergeFilterParamsIntersection(
+export function mergeFilterParamsIntersection(
   globalParams: Record<string, string>,
   localParams: Record<string, string>,
 ): { merged: Record<string, string>; noResults: boolean } {
@@ -120,6 +132,19 @@ function mergeFilterParamsIntersection(
     } else {
       merged.object_types = localParams.object_types;
     }
+  }
+
+  // Object conditions are all applied together (AND), so both sets apply.
+  if (localParams.object_rules != null) {
+    merged.object_rules = JSON.stringify([
+      ...parseObjectConditions(globalParams.object_rules),
+      ...parseObjectConditions(localParams.object_rules),
+    ]);
+  }
+
+  if (localParams[FILTER_RULES_PARAM] != null) {
+    const rules = mergeFilterRulesParam(globalParams[FILTER_RULES_PARAM], localParams[FILTER_RULES_PARAM]);
+    if (rules) merged[FILTER_RULES_PARAM] = rules;
   }
 
   return { merged, noResults };

@@ -270,6 +270,10 @@ function ExecutionPicker({
   }, [executions, query, sort]);
   const selected = executions?.executions.find((e) => e.id === settings.executionId) ?? null;
   const selectedMissing = Boolean(settings.executionId) && executions !== null && !selected;
+  // Only a list of executions gets the solid frame of a list box. A hint (no
+  // source yet), the loading state, an error or an empty result is shown as
+  // an empty area — dashed, on a light ground — so it is not taken for an input.
+  const hasRows = !executionsBlocker && !executionsLoading && !executionsError && rows.length > 0;
 
   return (
     <div className="space-y-2">
@@ -307,7 +311,11 @@ function ExecutionPicker({
         </div>
       </div>
 
-      <div className="max-h-64 overflow-auto rounded-md border" role="listbox" aria-label="Process executions">
+      <div
+        className={`max-h-64 overflow-auto rounded-md ${hasRows ? "border" : "border border-dashed bg-muted/40"}`}
+        role="listbox"
+        aria-label="Process executions"
+      >
         {executionsBlocker ? (
           <p className="p-3 text-sm text-muted-foreground">{executionsBlocker}</p>
         ) : executionsLoading ? (

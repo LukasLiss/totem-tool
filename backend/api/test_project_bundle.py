@@ -650,6 +650,27 @@ class CleanViewSettingsTests(SimpleTestCase):
         self.assertEqual(settings, {})
         self.assertEqual([w["code"] for w in warnings], ["global_filter_dropped"])
 
+    def test_a_large_filter_is_kept_and_an_oversized_entry_dropped_alone(self):
+        """The filter has a larger budget than layouts; entries are judged one by one."""
+        from .view_preferences import MAX_PREFERENCES_BYTES
+
+        rule = {
+            "id": "v", "type": "variant", "enabled": True,
+            "params": {"column": "variant", "mode": "include",
+                       "include": [f"items+orders/variant_{i}" for i in range(3000)]},
+        }
+        layout = {"zoom": 1}
+        settings, warnings = clean_view_settings({
+            GLOBAL_FILTER_KEY: {"rules": [rule]},
+            "ocdfg-variants": layout,
+            "huge-layout": {"x": "y" * (MAX_PREFERENCES_BYTES + 1)},
+        })
+        self.assertEqual(settings[GLOBAL_FILTER_KEY], {"rules": [rule]})
+        self.assertEqual(settings["ocdfg-variants"], layout)
+        self.assertNotIn("huge-layout", settings)
+        self.assertEqual([w["code"] for w in warnings], ["global_filter_dropped"])
+        self.assertIn("huge-layout", warnings[0]["detail"])
+
     def test_tolerates_what_the_apply_endpoint_tolerates(self):
         """Deliberately no stricter than applying the same filter live.
 

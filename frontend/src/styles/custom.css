@@ -28,7 +28,7 @@
   --chart-3: #a4a4a4;
   --chart-4: #e4e4e4;
   --chart-5: #747474;
-  --sidebar: #fcfcfc;
+  --sidebar: #f7f7f7;
   --sidebar-foreground: #000000;
   --sidebar-primary: #000000;
   --sidebar-primary-foreground: #ffffff;
@@ -159,6 +159,22 @@
   body {
     @apply bg-background text-foreground;
   }
+
+  /* Everything clickable shows the hand, everywhere in the tool. Tailwind 4
+     gives buttons the arrow; custom clickable rows and chips already used the
+     hand, so the two looked mixed. Disabled controls keep the arrow. A
+     component's own cursor class (grab, resize, …) still wins over this. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not(:disabled),
+  [role="checkbox"]:not(:disabled),
+  [role="radio"]:not(:disabled),
+  [role="combobox"]:not(:disabled),
+  [role="slider"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
 }
 
 /* Thin scrollbar for OrgaMining node tooltip and all scrollable children */
@@ -201,6 +217,10 @@
   height: 0;
   pointer-events: none;
   color: var(--muted-foreground);
+}
+/* Gone as soon as the caret is in the editor, not only once something is typed. */
+.tiptap-text-box.ProseMirror-focused p.is-editor-empty:first-child::before {
+  content: none;
 }
 
 /* The editor fills its tile; lists need their markers back, because the

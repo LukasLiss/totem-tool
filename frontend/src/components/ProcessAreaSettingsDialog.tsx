@@ -17,7 +17,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Slider } from "@/components/ui/slider";
 import type { ProjectAsset } from "@/api/assetsApi";
 import {
   PROCESS_AREA_ALGORITHM_LABELS,
@@ -25,7 +24,7 @@ import {
   type ProcessAreaAlgorithm,
   type ProcessAreaParams,
 } from "@/react_component/processAreaParams";
-import { ChartSettingsLayout } from "./sql-widgets/chartSettings";
+import { ChartSettingsLayout, SliderRow } from "./sql-widgets/chartSettings";
 import ProcessAreaSketch from "./ProcessAreaSketch";
 
 const PROCESS_AREA_PARAM_FIELDS: Array<{
@@ -124,22 +123,14 @@ const ProcessAreaSettingsBody: React.FC<{
           </div>
           {algorithm === 'advanced' &&
             PROCESS_AREA_PARAM_FIELDS.map(({ nodeKey, paramKey, label }) => (
-              <div className="space-y-2" key={nodeKey}>
-                <div className="flex items-center justify-between">
-                  <Label htmlFor={`${id}-${nodeKey}`}>{label}</Label>
-                  <span className="text-sm text-muted-foreground">
-                    {params[paramKey].toFixed(2)}
-                  </span>
-                </div>
-                <Slider
-                  id={`${id}-${nodeKey}`}
-                  {...PROCESS_AREA_PARAM_RANGES[paramKey]}
-                  value={[params[paramKey]]}
-                  onValueChange={(values) =>
-                    setParams({ ...params, [paramKey]: values?.[0] ?? 0 })
-                  }
-                />
-              </div>
+              <SliderRow
+                key={nodeKey}
+                id={`${id}-${nodeKey}`}
+                label={label}
+                value={params[paramKey]}
+                {...PROCESS_AREA_PARAM_RANGES[paramKey]}
+                onChange={(next) => setParams({ ...params, [paramKey]: next })}
+              />
             ))}
         </div>
       }

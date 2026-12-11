@@ -19,9 +19,14 @@ export type TotemMinerProps = {
   onToggleFilter?: () => void;
   initialLocalFilterParams?: Record<string, string>;
   onLocalFilterChange?: (params: Record<string, string>) => void;
+  /** τ the slider starts at (the dashboard's preselection); the slider takes over afterwards. */
+  initialTau?: number;
 };
 
 import { API_BASE_URL } from '../config/api';
+
+/** The slider's start without a preselection, as it always was. */
+const DEFAULT_TAU = 0.8;
 
 export default function TotemMiner({
   fileId,
@@ -32,9 +37,12 @@ export default function TotemMiner({
   onToggleFilter,
   initialLocalFilterParams,
   onLocalFilterChange,
+  initialTau = DEFAULT_TAU,
 }: TotemMinerProps) {
   const [relayoutSignal, setRelayoutSignal] = useState(0);
-  const [tau, setTau] = useState(0.8);
+  const [tau, setTau] = useState(initialTau);
+  // A new preselection (the settings applied, a layout loaded) restarts the slider there.
+  useEffect(() => setTau(initialTau), [initialTau]);
   const [localFilterParams, setLocalFilterParams] = useState<Record<string, string>>(initialLocalFilterParams ?? {});
 
   // Follow the host's filter when it changes from outside (loaded

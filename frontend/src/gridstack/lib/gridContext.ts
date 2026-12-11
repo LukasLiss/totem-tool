@@ -12,6 +12,8 @@ export interface GridContextValue {
   addWidget: (content?: string, componentName?: string) => void;  // Updated to include componentName
   getLayout: () => GridLayoutItem[];
   loadLayout: (layout: GridLayoutItem[]) => void;
+  /** Places one saved component (one step of loadLayout); for undo. */
+  placeLayoutItem: (item: GridLayoutItem) => HTMLElement | undefined;
   resetGrid: () => void;
 }
 

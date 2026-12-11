@@ -10,6 +10,7 @@
 import React from "react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { CLIPBOARD_OMIT_ATTR } from "@/gridstack/lib/dashboardClipboard";
 
 // Shown when hovering the sketch, unless the widget passes its own `hint`.
 const DEFAULT_HINT =
@@ -59,7 +60,8 @@ const WidgetDraftTile: React.FC<{
     </div>
     <div className="flex flex-col items-center gap-0.5 px-3 pt-1 pb-2 text-center text-xs text-muted-foreground">
       {notice && <p>{notice}</p>}
-      {onConfigure && <p>Double-click to edit</p>}
+      {/* Left out of the dashboard clipboard's miniature, where it does nothing. */}
+      {onConfigure && <p {...{ [CLIPBOARD_OMIT_ATTR]: "" }}>Double-click to edit</p>}
     </div>
     {children}
   </Card>

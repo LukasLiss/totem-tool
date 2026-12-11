@@ -72,6 +72,8 @@ declare module 'gridstack' {
     // OCCNComponent
     relative_occurrence_threshold?: number;
     object_types?: string;
+    // TotemMinerComponent: the τ the canvas opens with
+    tau?: number;
     // SqlQueryComponent / PieChartComponent
     query?: string;
     // SqlQueryComponent

@@ -8,8 +8,10 @@ import { backgroundForTypes, textColorForBackground } from '@/utils/objectColors
 import { HoverTooltip, type TooltipRow } from '../MetricTooltip';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
 import { bestFit, type FitRect } from './fitMargins';
+import { createViewGlide } from '@/components/canvas/viewGlide';
+import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
-import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc } from './types';
+import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
 export interface LabCanvasHandle {
   fit: () => void;
@@ -48,16 +50,30 @@ interface LabCanvasProps {
    */
   onFittedChange?: (fitted: boolean) => void;
   highlightType?: string | null;
+  /** The host's fade-in (fadeIn): hidden while true, fading in after; unset, no fade. */
+  fadeHidden?: boolean;
+  /** Called once the box is measured and the view fitted to it. */
+  onSized?: () => void;
   className?: string;
 }
 
 /** Hovered element and the pointer position (viewport coordinates). */
 type Hover =
   | { kind: 'arc'; arc: RoutedArc; x: number; y: number }
+  | { kind: 'selfLoop'; loop: SelfLoop; x: number; y: number }
   | { kind: 'node'; node: PlacedNode; x: number; y: number }
   | null;
 
 const PAD = 36;
+
+/** The view zoomed by `factor` (below 1: closer) around a point, the view's centre by default. */
+function zoomedView(v: ViewBox, factor: number, cx?: number, cy?: number): ViewBox {
+  const px = cx ?? v.x + v.w / 2;
+  const py = cy ?? v.y + v.h / 2;
+  const w = Math.min(20000, Math.max(40, v.w * factor));
+  const h = (v.h * w) / v.w;
+  return { x: px - ((px - v.x) * w) / v.w, y: py - ((py - v.y) * h) / v.h, w, h };
+}
 /** Pointer movement (px) from which pressing and moving counts as panning. */
 const DRAG_THRESHOLD = 3;
 /** Opacity of the arcs while the token animation runs (`dimArcs`). */
@@ -79,6 +95,8 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     fitKey,
     onFittedChange,
     highlightType = null,
+    fadeHidden,
+    onSized,
     className,
     view: controlledView,
     onViewChange,
@@ -137,13 +155,29 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   }, []);
   const lastFitKey = useRef(fitKey);
 
+  // The zoom and fit buttons glide there (viewGlide); the wheel, a pinch and
+  // dragging stay immediate and stop a glide still running.
+  const glide = useMemo(() => createViewGlide(), []);
+  useEffect(() => () => glide.cancel(), [glide]);
+
   useEffect(() => {
     if (lastFitKey.current !== fitKey) {
       lastFitKey.current = fitKey;
       setUserMoved(false);
     }
-    if (!onViewChange && (!userMoved.current || !interactive)) setOwnView(fitBox);
-  }, [fitBox, fitKey, interactive, onViewChange, setUserMoved]);
+    if (!onViewChange && (!userMoved.current || !interactive)) {
+      // A new fit (a box or panel change) replaces a fit glide still on its way.
+      glide.cancel();
+      setOwnView(fitBox);
+    }
+  }, [fitBox, fitKey, interactive, onViewChange, setUserMoved, glide]);
+
+  // Measured and fitted to the box: the host may show a graph it held back (fadeIn).
+  const onSizedRef = useRef(onSized);
+  onSizedRef.current = onSized;
+  useEffect(() => {
+    if (size.w >= 40 && size.h >= 40) onSizedRef.current?.();
+  }, [size]);
 
   const scaleOf = useCallback(() => {
     const el = wrapRef.current;
@@ -152,24 +186,22 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   }, [view]);
 
   const zoomAt = useCallback((factor: number, cx?: number, cy?: number) => {
-    setView((v: ViewBox) => {
-      const px = cx ?? v.x + v.w / 2;
-      const py = cy ?? v.y + v.h / 2;
-      const w = Math.min(20000, Math.max(40, v.w * factor));
-      const h = (v.h * w) / v.w;
-      return { x: px - ((px - v.x) * w) / v.w, y: py - ((py - v.y) * h) / v.h, w, h };
-    });
+    glide.cancel();
+    setView((v: ViewBox) => zoomedView(v, factor, cx, cy));
     setUserMoved(true);
-  }, [setView, setUserMoved]);
+  }, [glide, setView, setUserMoved]);
 
   useImperativeHandle(ref, () => ({
     fit: () => {
       setUserMoved(false);
-      setView(fitBox);
+      glide.start(viewRef.current, fitBox, setView);
     },
-    zoom: (f) => zoomAt(f),
+    zoom: (f) => {
+      glide.start(viewRef.current, zoomedView(viewRef.current, f), setView);
+      setUserMoved(true);
+    },
     svg: () => svgRef.current,
-  }), [fitBox, zoomAt, setView, setUserMoved]);
+  }), [fitBox, glide, setView, setUserMoved]);
 
   // Trackpad, pinch, mouse wheel and two-finger touch (shared with the other
   // canvases): two fingers move, a pinch or the mouse wheel zooms at the
@@ -179,6 +211,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   const [grabbing, setGrabbing] = useState(false);
   useCanvasGestures(svgRef, panZoom, {
     onPan: (dx, dy) => {
+      glide.cancel();
       const s = scaleOf();
       setView((v: ViewBox) => ({ ...v, x: v.x - dx * s, y: v.y - dy * s }));
       setUserMoved(true);
@@ -206,6 +239,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     // Grab and move with the mouse or one finger; a second finger is a gesture.
     if (!panZoom || e.button !== 0 || (e.pointerType === 'touch' && !e.isPrimary)) return;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    glide.cancel();
     drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, panning: false };
     setGrabbing(true);
   };
@@ -263,6 +297,21 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   const color = (t: string) => colors[t] ?? '#64748b';
   const o = options;
 
+  // "Arc strength by duration": an arc's opacity from its average time, as
+  // the handover graph does it: 0.1 for the fastest (or no time) up to 0.85
+  // for the slowest arc. Null when the option is off.
+  const durationStrength = useMemo(() => {
+    if (!options.arcDurationShade) return null;
+    // Self loops count too: they are arcs with a time of their own.
+    const longest = Math.max(
+      0,
+      ...result.arcs.map((a) => a.avgLeadTime ?? 0),
+      ...result.selfLoops.map((s) => s.avgLeadTime ?? 0),
+    );
+    return (a: { avgLeadTime?: number | null }) =>
+      0.1 + 0.75 * (longest > 0 ? (a.avgLeadTime ?? 0) / longest : 0);
+  }, [options.arcDurationShade, result.arcs, result.selfLoops]);
+
   return (
     <div ref={wrapRef} className={`relative h-full w-full overflow-hidden ${className ?? ''}`}>
       <svg
@@ -272,7 +321,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         height="100%"
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         preserveAspectRatio="xMidYMid meet"
-        style={{ cursor: panZoom ? (grabbing ? 'grabbing' : 'grab') : 'default', fontFamily: FONT, background: '#ffffff', touchAction: panZoom ? 'none' : 'auto' }}
+        style={{ cursor: panZoom ? (grabbing ? 'grabbing' : 'grab') : 'default', fontFamily: FONT, background: '#ffffff', touchAction: panZoom ? 'none' : 'auto', ...(fadeHidden === undefined ? {} : fadeInStyle(fadeHidden)) }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -353,6 +402,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
             color={color(a.type)}
             options={o}
             dim={dimArc(a)}
+            strength={durationStrength?.(a)}
             onEnter={(e) => setHover({ kind: 'arc', arc: a, ...relPos(e) })}
             onLeave={() => setHover(null)}
           />
@@ -375,25 +425,61 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         {result.selfLoops.map((s, i) => {
           const c = color(s.type);
           const dim = (activeType !== null && activeType !== s.type) || (hoverNode !== null && hoverNode !== s.node);
+          // The same hover box as the other arcs.
+          const hoverProps = {
+            onMouseEnter: (e: React.MouseEvent) => setHover({ kind: 'selfLoop', loop: s, ...relPos(e) }),
+            onMouseLeave: () => setHover(null),
+          };
           if (s.style === 'badge') {
             return (
-              <g key={`self-${i}`} opacity={dim ? 0.2 : 1}>
+              <g key={`self-${i}`} opacity={dim ? 0.2 : 1} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
                 <circle cx={s.center.x} cy={s.center.y} r={s.radius} fill="#ffffff" stroke={c} strokeWidth={1.6} />
-                <text x={s.center.x} y={s.center.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={10} fontWeight={700} fill={c}>
+                <text x={s.center.x} y={s.center.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={10} fontWeight={700} fill={c} pointerEvents="none">
                   ↻
                 </text>
-                <title>{`${s.type} self loop · ${s.weight}`}</title>
               </g>
             );
           }
           const head = arrowHead(s.points, s.width, o);
           const pts = head ? trimEnd(s.points, head.trim) : s.points;
           return (
-            <g key={`self-${i}`} opacity={dim ? 0.15 : o.arcOpacity}>
+            <g key={`self-${i}`} opacity={dim ? 0.15 : durationStrength?.(s) ?? o.arcOpacity} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
               {o.arcHalo && <path d={pathD(s.points)} fill="none" stroke="#fff" strokeWidth={s.width + 3} />}
-              <path d={pathD(pts)} fill="none" stroke={c} strokeWidth={s.width} strokeLinecap="round" />
+              <path
+                d={pathD(pts)}
+                fill="none"
+                stroke={c}
+                strokeWidth={s.width}
+                strokeLinecap="round"
+                strokeDasharray={
+                  s.deviation?.kind === 'logMove'
+                    ? `${Math.max(1.5, s.width * 0.9)} ${Math.max(2.5, s.width * 1.6)}`
+                    : undefined
+                }
+              />
               {head && <HeadShape head={head} color={c} width={s.width} />}
-              <title>{`${s.type} self loop · ${s.weight}`}</title>
+              {/* A deviating self loop carries its object count, like the
+                  deviation arcs do; without it the loop says only "something
+                  repeated here", not how often. */}
+              {s.deviation && (
+                <text
+                  x={s.center.x}
+                  y={s.center.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={10}
+                  fontWeight={700}
+                  stroke="var(--background, #ffffff)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  fill={c}
+                  pointerEvents="none"
+                >
+                  {s.deviation.objects.toLocaleString()}
+                </text>
+              )}
+              {/* A wider invisible hit area, so the thin loop is easy to hover. */}
+              <path d={pathD(s.points)} fill="none" stroke="transparent" strokeWidth={s.width + 8} pointerEvents="stroke" />
             </g>
           );
         })}
@@ -411,6 +497,31 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
             onLeave={() => setHover(null)}
           />
         ))}
+
+        {/* Deviation arcs always carry their object count, whatever the
+            frequency-label setting is: an unlabelled deviation says nothing. */}
+        <g>
+          {result.arcs.map((a) =>
+            a.deviation && a.labelPos ? (
+              <g key={`dev-label-${a.id}`} pointerEvents="none">
+                <text
+                  x={a.labelPos.x}
+                  y={a.labelPos.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={10}
+                  fontWeight={700}
+                  stroke="var(--background, #ffffff)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  fill={color(a.type)}
+                >
+                  {a.deviation.objects.toLocaleString()}
+                </text>
+              </g>
+            ) : null,
+          )}
+        </g>
 
         {o.arcLabels === 'frequency' && (
           <g opacity={dimArcs ? DIMMED_ARC_OPACITY : undefined}>
@@ -455,6 +566,10 @@ function cssId(s: string) {
 
 function tooltipTitle(result: LayoutResult, hover: NonNullable<Hover>): string {
   if (hover.kind === 'arc') return `${labelOf(result, hover.arc.source)} → ${labelOf(result, hover.arc.target)}`;
+  if (hover.kind === 'selfLoop') {
+    const label = labelOf(result, hover.loop.node);
+    return `${label} → ${label}`;
+  }
   const n = hover.node;
   return n.kind === 'activity' ? n.label : `${n.objectType} ${n.kind}`;
 }
@@ -466,6 +581,14 @@ function tooltipRows(hover: NonNullable<Hover>): TooltipRow[] {
       { label: 'Frequency', value: hover.arc.weight.toLocaleString() },
     ];
     if (hover.arc.avgLeadTime != null) rows.push({ label: 'Avg Time', value: formatDuration(hover.arc.avgLeadTime) });
+    return rows;
+  }
+  if (hover.kind === 'selfLoop') {
+    const rows: TooltipRow[] = [
+      { label: 'Object type', value: hover.loop.type },
+      { label: 'Frequency', value: hover.loop.weight.toLocaleString() },
+    ];
+    if (hover.loop.avgLeadTime != null) rows.push({ label: 'Avg Time', value: formatDuration(hover.loop.avgLeadTime) });
     return rows;
   }
   const rows: TooltipRow[] = [];
@@ -552,6 +675,7 @@ function ArcShape({
   color,
   options: o,
   dim,
+  strength,
   onEnter,
   onLeave,
 }: {
@@ -559,18 +683,48 @@ function ArcShape({
   color: string;
   options: LayoutOptions;
   dim: boolean;
+  /** "Arc strength by duration": the opacity for this arc's time, instead of the arc opacity. */
+  strength?: number;
   onEnter: (e: React.MouseEvent) => void;
   onLeave: () => void;
 }) {
   const interleave = arc.cls === 'interleave' && o.parallelArcs === 'dimmed';
-  const opacity = dim ? 0.08 : interleave ? Math.min(0.45, o.arcOpacity) : o.arcOpacity;
+  const base = strength ?? o.arcOpacity;
+  const opacity = dim ? 0.08 : interleave ? Math.min(0.45, base) : base;
   const head = arc.arrow && (!arc.mergedGroup || arc.mergedGroup.index === 0) ? arrowHead(arc.points, arc.width, o) : null;
   const pts = head ? trimEnd(arc.points, head.trim) : arc.points;
-  const dash = interleave ? `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}` : undefined;
+  const logMove = arc.deviation?.kind === 'logMove';
+  const modelMove = arc.deviation?.kind === 'modelMove';
+  // A log move is dotted. The dash is tied to the stroke width so it stays
+  // legible at every zoom, and is short enough to read as "dotted" rather
+  // than as the longer dash the dimmed interleave arcs already use.
+  const dash = logMove
+    ? `${Math.max(1.5, arc.width * 0.9)} ${Math.max(2.5, arc.width * 1.6)}`
+    : interleave
+      ? `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}`
+      : undefined;
   const headColor = arc.mergedGroup ? '#334155' : color;
 
   let body: React.ReactNode;
-  if (arc.mergedGroup) {
+  if (modelMove) {
+    // A model move is a double line: a wide coloured stroke with a narrower
+    // page-coloured core punched out of it, the same trick the OCPN editor
+    // uses for a variable arc. Drawn with butt caps so the two ends stay
+    // square and the core does not bleed past the stroke.
+    const outer = arc.width + 2.6;
+    body = (
+      <>
+        <path d={pathD(pts)} fill="none" stroke={color} strokeWidth={outer} strokeLinejoin="round" />
+        <path
+          d={pathD(pts)}
+          fill="none"
+          stroke="var(--background, #ffffff)"
+          strokeWidth={Math.max(0.9, outer - 2 * Math.max(1.1, arc.width * 0.55))}
+          strokeLinejoin="round"
+        />
+      </>
+    );
+  } else if (arc.mergedGroup) {
     const L = 9;
     const n = arc.mergedGroup.size;
     body = (

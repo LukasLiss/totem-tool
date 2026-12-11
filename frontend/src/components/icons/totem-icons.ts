@@ -152,3 +152,20 @@ export const CircleDotAlert = totemIcon(
   ],
   1.8,
 );
+
+/**
+ * Two activity boxes and the arc between them -- the directly-follows mark --
+ * badged. Shrunk to the bottom-left corner to clear the badge, like its
+ * neighbours.
+ */
+export const DirectlyFollowsAlert = totemIcon(
+  'directly-follows-alert',
+  [
+    ['rect', { x: '2', y: '9', width: '6', height: '6', rx: '1', transform: shrinkToCorner, key: 'source' }],
+    ['rect', { x: '16', y: '9', width: '6', height: '6', rx: '1', transform: shrinkToCorner, key: 'target' }],
+    ['path', { d: 'M8 12h8', transform: shrinkToCorner, key: 'arc' }],
+    ['path', { d: 'm13 9 3 3-3 3', transform: shrinkToCorner, key: 'arrow' }],
+    ...alertBadge,
+  ],
+  1.8,
+);

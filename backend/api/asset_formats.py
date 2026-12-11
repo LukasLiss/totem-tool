@@ -16,8 +16,9 @@ These validators check the structural invariants the tool relies on; layout
 blocks are treated as presentation hints and only loosely checked.
 """
 
-OCDFG_START_PREFIX = "__start__:"
-OCDFG_END_PREFIX = "__end__:"
+# Defined once in totem_lib so the library's projection and this validator can
+# never drift apart on the pseudo-node spelling.
+from totem_lib.dfg.conformance import OCDFG_END_PREFIX, OCDFG_START_PREFIX  # noqa: E402
 
 
 def _require(condition, message):

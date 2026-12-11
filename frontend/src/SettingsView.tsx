@@ -90,7 +90,8 @@ export function SettingsView() {
     : 0;
 
   return (
-    <SidebarProvider>
+    // As on the project pages: the sidebar opens over the page.
+    <SidebarProvider overlay defaultOpen={false}>
       <AppSidebar />
       <SidebarInset>
         <div className="flex flex-col gap-6 p-8 max-w-2xl mx-auto">
