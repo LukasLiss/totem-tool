@@ -8,6 +8,10 @@ import { fetchObjectTypeCounts } from "@/react_component/variants/variantsApi";
 import {
   BUSINESS_OBJECT_FEATURE_GROUPS,
   DEFAULT_PROFILING_SETTINGS,
+  PROFILING_CLUSTER_METHODS,
+  PROFILING_CLUSTER_METHOD_LABELS,
+  PROFILING_DISTANCE_METRICS,
+  PROFILING_DISTANCE_METRIC_LABELS,
   type ProfilingClusterMethod,
   type ProfilingDistanceMetric,
   type ProfilingViewMode,
@@ -22,7 +26,15 @@ import { Label } from "@/components/ui/label";
 import { mapTypesToColors } from "@/utils/objectColors";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ChevronDown, CircleDashed, Play, ScanIcon, Search, Share2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleDashed, Play, ScanIcon, Share2 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { MultiSelectPopover } from "@/react_component/variants/MultiSelectPopover";
 import {
   CanvasMessage,
   CanvasStatus,
@@ -166,6 +178,9 @@ export default function OrgaMiningExplorer({
   const [data, setData] = useState<ProfileMatrixData | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+  // The setup folds away once a computation started from it has a result.
+  const [setupOpen, setSetupOpen] = useState(true);
+  const collapseOnResultRef = useRef(false);
   const [hasStartedLoading, setHasStartedLoading] = useState(false);
   const hasStartedLoadingRef = useRef(false);
   const [viewMode, setViewMode] = useState<ViewMode>(initial.viewMode);
@@ -372,12 +387,18 @@ export default function OrgaMiningExplorer({
   }, [data, setClusterInfo]);
 
   const handleCompute = () => {
+    collapseOnResultRef.current = true;
     hasStartedLoadingRef.current = false;
     setHasStartedLoading(false);
     setTimeout(() => { hasStartedLoadingRef.current = true; setHasStartedLoading(true); }, 0);
   };
 
   const canCompute = resourceTypes.size > 0;
+  const hasResult = status === "ready" && !!data;
+  useEffect(() => {
+    if (status === "ready" && collapseOnResultRef.current) setSetupOpen(false);
+    if (status !== "loading") collapseOnResultRef.current = false;
+  }, [status]);
 
   // Auto start: once per file, as soon as the object types are known and a
   // resource type is preselected. The computation no longer depends on the
@@ -387,6 +408,7 @@ export default function OrgaMiningExplorer({
     if (!autoStart || !fileId || objectTypes.length === 0 || !canCompute) return;
     if (autoStartedForRef.current === fileId) return;
     autoStartedForRef.current = fileId;
+    collapseOnResultRef.current = true;
     hasStartedLoadingRef.current = true;
     setHasStartedLoading(true);
   }, [autoStart, fileId, objectTypes, canCompute]);
@@ -409,11 +431,6 @@ export default function OrgaMiningExplorer({
 
   // Must stay the last effect: everything above checks isFirstRender.
   useEffect(() => { isFirstRender.current = false; }, []);
-
-  const toggleResourceType = (t: string) =>
-    setResourceTypes(prev => { const n = new Set(prev); if (n.has(t)) n.delete(t); else n.add(t); return n; });
-  const setManyResourceTypes = (types: string[], on: boolean) =>
-    setResourceTypes(prev => { const n = new Set(prev); types.forEach(t => (on ? n.add(t) : n.delete(t))); return n; });
 
   const typeColorMap = useMemo(() => mapTypesToColors(objectTypes), [objectTypes]);
 
@@ -489,248 +506,274 @@ export default function OrgaMiningExplorer({
   }
 
   return (
-    <Card className="w-full">
-      <CardHeader className="pb-2">
+    <Card className="w-full gap-4">
+      <CardHeader className="gap-0">
         <CardTitle className="text-lg">Resource Profiling</CardTitle>
       </CardHeader>
 
-      <CardContent className="space-y-4">
+      <CardContent className="relative space-y-4">
         {!fileId && (
           <p className="text-sm text-muted-foreground">Select a file to start.</p>
         )}
 
-        {fileId && <div ref={graphContainerRef} className="w-full" />}
+        {/* Measures the content width for the graph; out of the flow, so it adds no gap. */}
+        {fileId && <div ref={graphContainerRef} className="pointer-events-none absolute inset-x-6 top-0 h-0" />}
 
-        {fileId && objectTypes.length > 0 && (
-          <div className="flex gap-4 flex-wrap items-start">
-            <TypeSelector
-              title="Resource types"
-              types={objectTypes}
-              selected={resourceTypes}
-              onToggle={toggleResourceType}
-              onSetMany={setManyResourceTypes}
-              counts={objectTypeCounts}
-              colorMap={typeColorMap}
-            />
-            {/* Feature group selector */}
-            <div className="border rounded-md p-3 min-w-[180px]">
-              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Features</p>
-              <div className="space-y-1.5">
-                {([
-                  { key: "activity_fractions",          label: "Activity fractions" },
-                  { key: "cooccurrence_fractions",      label: "Co-occurrence" },
-                  { key: "object_collaboration_fractions", label: "Object collaboration" },
-                  { key: "object_portfolio_fractions",   label: "BO type fractions" },
-                  { key: "time_fractions",              label: "Time binning (hourly)" },
-                  { key: "weekday_fractions",           label: "Time binning (weekly)" },
-                ] as const).map(({ key, label }) => (
-                  <div key={key} className="flex items-center gap-2">
-                    <Switch
-                      id={`pm-fg-${key}`}
-                      checked={featureGroups.has(key)}
-                      onCheckedChange={() =>
-                        setFeatureGroups(prev => {
-                          const n = new Set(prev);
-                          if (n.has(key)) n.delete(key); else n.add(key);
-                          return n;
-                        })
-                      }
+        {fileId && objectTypes.length > 0 && (() => {
+          const featureOptions = [
+            { key: "activity_fractions",             label: "Activity fractions" },
+            { key: "cooccurrence_fractions",         label: "Co-occurrence" },
+            { key: "object_collaboration_fractions", label: "Object collaboration" },
+            { key: "object_portfolio_fractions",     label: "BO type fractions" },
+            { key: "time_fractions",                 label: "Time binning (hourly)" },
+            { key: "weekday_fractions",              label: "Time binning (weekly)" },
+          ];
+          const tooltipOptions = [
+            { key: "activity_fractions",             label: "Activities" },
+            { key: "cooccurrence_fractions",         label: "Co-occurrence" },
+            { key: "object_collaboration_fractions", label: "Object collaboration" },
+            { key: "object_portfolio_fractions",     label: "BO type fractions" },
+            { key: "time_fractions",                 label: "Time binning (hourly)" },
+            { key: "weekday_fractions",              label: "Time binning (weekly)" },
+          ];
+          // Tooltip extras: features computed for the tooltip only, excluded from MDS / clustering.
+          const extras = tooltipOptions.filter(f => !featureGroups.has(f.key));
+          const selectedExtras = extras.filter(f => tooltipFeatureGroups.has(f.key));
+          // Business object types: only when a business-object feature group
+          // (collaboration or portfolio, also as tooltip-only group) is active.
+          const nonResourceTypes = objectTypes.filter(t => !resourceTypes.has(t));
+          const showBusinessObjects = nonResourceTypes.length > 0
+            && [...featureGroups, ...tooltipFeatureGroups].some(g => (BUSINESS_OBJECT_FEATURE_GROUPS as string[]).includes(g));
+          return (
+            // Laid out like the dashboard widget's settings popup: the settings
+            // as label / control rows and the computation started from the footer.
+            <div className="overflow-hidden rounded-lg border">
+              {hasResult && (
+                // Once there is a result the settings fold into this bar; it opens them again.
+                <button
+                  type="button"
+                  onClick={() => setSetupOpen(o => !o)}
+                  aria-expanded={setupOpen}
+                  className={`flex w-full items-center gap-2 px-6 py-3 text-left text-sm hover:bg-muted/50${setupOpen ? " border-b" : ""}`}
+                >
+                  <ChevronRight className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform${setupOpen ? " rotate-90" : ""}`} />
+                  <span className="font-medium">Settings</span>
+                  {!setupOpen && <span className="min-w-0 truncate text-muted-foreground">{`Resources: ${objectTypes.filter(t => resourceTypes.has(t)).join(", ")} · ${featureGroups.size} feature group${featureGroups.size !== 1 ? "s" : ""} · ${clustersEnabled ? `${PROFILING_CLUSTER_METHOD_LABELS[clusterMethod]}, ${clusterMethod === "hdbscan" ? `min. size ${minClusterSize}` : `k = ${nClusters}`}` : "No clustering"}`}</span>}
+                </button>
+              )}
+              {(!hasResult || setupOpen) && (
+                <>
+                <div className="space-y-4 px-6 py-4 text-left">
+                  <p className="text-sm text-muted-foreground">
+                    Profiles every resource by what it does, when, and with whom; similar resources form organizational units.
+                  </p>
+
+                  <SetupRow label="Resource types">
+                    <MultiSelectPopover
+                      label="Resource types"
+                      options={objectTypes}
+                      selected={objectTypes.filter(t => resourceTypes.has(t))}
+                      onChange={list => setResourceTypes(new Set(list))}
+                      counts={objectTypeCounts}
+                      placeholder="Select…"
+                      className="w-[200px]"
                     />
-                    <Label htmlFor={`pm-fg-${key}`} className="text-sm cursor-pointer">{label}</Label>
-                  </div>
-                ))}
-              </div>
-            </div>
+                  </SetupRow>
 
-            {/* Tooltip extras — features computed for tooltip only, excluded from MDS/clustering */}
-            {(() => {
-              const all = [
-                { key: "activity_fractions",             label: "Activities" },
-                { key: "cooccurrence_fractions",         label: "Co-occurrence" },
-                { key: "object_collaboration_fractions", label: "Object collaboration" },
-                { key: "object_portfolio_fractions",     label: "BO type fractions" },
-                { key: "time_fractions",                 label: "Time binning (hourly)" },
-                { key: "weekday_fractions",              label: "Time binning (weekly)" },
-              ];
-              const extras = all.filter(f => !featureGroups.has(f.key));
-              if (extras.length === 0) return null;
-              const nSelected = extras.filter(f => tooltipFeatureGroups.has(f.key)).length;
-              return (
-                <div className="border rounded-md p-3 min-w-[180px]">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Tooltip extras</p>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <button className="flex items-center justify-between w-full text-sm border rounded px-2 py-1 hover:bg-muted gap-2">
-                        <span>{nSelected === 0 ? "None selected" : `${nSelected} selected`}</span>
-                        <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-52 p-1" align="start">
-                      {extras.map(({ key, label }) => (
-                        <label key={key} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer text-sm">
-                          <input
-                            type="checkbox"
-                            checked={tooltipFeatureGroups.has(key)}
-                            onChange={() => setTooltipFeatureGroups(prev => {
-                              const n = new Set(prev);
-                              if (n.has(key)) n.delete(key); else n.add(key);
-                              return n;
-                            })}
-                            className="accent-primary"
+                  <div className="space-y-2">
+                    <Label>Features</Label>
+                    <div className="space-y-1.5 pl-3 border-l">
+                      {featureOptions.map(({ key, label }) => (
+                        <div key={key} className="flex items-center justify-between gap-4">
+                          <Label htmlFor={`pm-fg-${key}`} className="font-normal cursor-pointer">{label}</Label>
+                          <Switch
+                            id={`pm-fg-${key}`}
+                            checked={featureGroups.has(key)}
+                            onCheckedChange={() =>
+                              setFeatureGroups(prev => {
+                                const n = new Set(prev);
+                                if (n.has(key)) n.delete(key); else n.add(key);
+                                return n;
+                              })
+                            }
                           />
-                          {label}
-                        </label>
+                        </div>
                       ))}
-                    </PopoverContent>
-                  </Popover>
-                </div>
-              );
-            })()}
-
-            {/* Business object type selector — only when a business-object feature group
-                (collaboration or portfolio, also as tooltip-only group) is active */}
-            {[...featureGroups, ...tooltipFeatureGroups].some(g => (BUSINESS_OBJECT_FEATURE_GROUPS as string[]).includes(g)) && (() => {
-              const nonResourceTypes = objectTypes.filter(t => !resourceTypes.has(t));
-              if (nonResourceTypes.length === 0) return null;
-              return (
-                <TypeSelector
-                  title="Case object types"
-                  types={nonResourceTypes}
-                  selected={businessObjectTypes}
-                  onToggle={t => setBusinessObjectTypes(prev => {
-                    const n = new Set(prev);
-                    if (n.has(t)) n.delete(t); else n.add(t);
-                    return n;
-                  })}
-                  onSetMany={(types, on) => setBusinessObjectTypes(prev => {
-                    const n = new Set(prev);
-                    types.forEach(t => (on ? n.add(t) : n.delete(t)));
-                    return n;
-                  })}
-                  counts={objectTypeCounts}
-                  colorMap={typeColorMap}
-                />
-              );
-            })()}
-
-            {/* Cluster settings control */}
-            <div className="border rounded-md p-3 min-w-[160px] space-y-3">
-              {/* Enable/disable toggle */}
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="pm-clusters-enabled"
-                  checked={clustersEnabled}
-                  onCheckedChange={setClustersEnabled}
-                />
-                <Label htmlFor="pm-clusters-enabled" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide cursor-pointer">
-                  Clustering
-                </Label>
-              </div>
-
-              {/* k / min-cluster-size and method — dimmed when clustering is off */}
-              <div className={clustersEnabled ? "" : "opacity-40 pointer-events-none"}>
-                {clusterMethod !== "hdbscan" ? (
-                  <>
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Clusters (k)</p>
-                    <div className="flex items-center gap-1">
-                      <button
-                        className="h-7 w-7 rounded border text-sm flex items-center justify-center hover:bg-muted"
-                        onClick={() => { const v = Math.max(1, nClusters - 1); setNClusters(v); setNClustersStr(String(v)); }}
-                      >−</button>
-                      <input
-                        type="text" inputMode="numeric" pattern="[0-9]*"
-                        value={nClustersStr}
-                        onChange={e => {
-                          const raw = e.target.value;
-                          setNClustersStr(raw);
-                          const n = parseInt(raw, 10);
-                          if (!isNaN(n) && n >= 1) setNClusters(n);
-                        }}
-                        onBlur={() => setNClustersStr(String(nClusters))}
-                        className="h-7 w-10 text-sm text-center border rounded"
-                      />
-                      <button
-                        className="h-7 w-7 rounded border text-sm flex items-center justify-center hover:bg-muted"
-                        onClick={() => { const v = nClusters + 1; setNClusters(v); setNClustersStr(String(v)); }}
-                      >+</button>
                     </div>
-                  </>
-                ) : (
-                  <>
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Min. cluster size</p>
-                    <div className="flex items-center gap-1">
-                      <button
-                        className="h-7 w-7 rounded border text-sm flex items-center justify-center hover:bg-muted"
-                        onClick={() => { const v = Math.max(2, minClusterSize - 1); setMinClusterSize(v); setMinClusterSizeStr(String(v)); }}
-                      >−</button>
-                      <input
-                        type="text" inputMode="numeric" pattern="[0-9]*"
-                        value={minClusterSizeStr}
-                        onChange={e => {
-                          const raw = e.target.value;
-                          setMinClusterSizeStr(raw);
-                          const n = parseInt(raw, 10);
-                          if (!isNaN(n) && n >= 2) setMinClusterSize(n);
-                        }}
-                        onBlur={() => setMinClusterSizeStr(String(minClusterSize))}
-                        className="h-7 w-10 text-sm text-center border rounded"
-                      />
-                      <button
-                        className="h-7 w-7 rounded border text-sm flex items-center justify-center hover:bg-muted"
-                        onClick={() => { const v = minClusterSize + 1; setMinClusterSize(v); setMinClusterSizeStr(String(v)); }}
-                      >+</button>
-                    </div>
-                  </>
-                )}
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 mt-3">Method</p>
-                <div className="flex rounded border overflow-hidden text-xs">
-                  {(["kmeans", "agglomerative", "hdbscan"] as const).map(m => (
-                    <button
-                      key={m}
-                      onClick={() => setClusterMethod(m)}
-                      className={`flex-1 py-1 px-2 ${clusterMethod === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
-                    >
-                      {m === "kmeans" ? "K-Means" : m === "agglomerative" ? "Agglom." : "HDBSCAN"}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 mt-3">Distance</p>
-                <div className="flex rounded border overflow-hidden text-xs">
-                  {(["euclidean", "hellinger"] as const).map(d => (
-                    <button
-                      key={d}
-                      onClick={() => setDistanceMetric(d)}
-                      className={`flex-1 py-1 px-2 ${distanceMetric === d ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
-                    >
-                      {d === "euclidean" ? "Euclidean" : "Hellinger"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+                  </div>
 
-        {fileId && objectTypes.length > 0 && (
-          <div className="flex flex-col gap-3 items-center py-4">
-            <div className="text-sm text-muted-foreground text-center">
-              Click below when ready to start the computation.
+                  {extras.length > 0 && (
+                    <SetupRow
+                      label="Tooltip extras"
+                      hint={selectedExtras.length > 0
+                        ? selectedExtras.map(f => f.label).join(", ")
+                        : "Computed for the tooltips only; excluded from distances and clustering."}
+                    >
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button variant="outline" className="w-[200px] justify-between font-normal">
+                            <span className="truncate">
+                              {selectedExtras.length === 0
+                                ? "None"
+                                : selectedExtras.length === 1
+                                  ? selectedExtras[0].label
+                                  : `${selectedExtras.length} of ${extras.length} selected`}
+                            </span>
+                            <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-[220px] p-1" align="end">
+                          {extras.map(({ key, label }) => {
+                            const checked = tooltipFeatureGroups.has(key);
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                role="option"
+                                aria-selected={checked}
+                                onClick={() => setTooltipFeatureGroups(prev => {
+                                  const n = new Set(prev);
+                                  if (n.has(key)) n.delete(key); else n.add(key);
+                                  return n;
+                                })}
+                                className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent${checked ? " font-medium" : ""}`}
+                              >
+                                <span
+                                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? "border-primary bg-primary text-primary-foreground" : "border-input"}`}
+                                  aria-hidden
+                                >
+                                  {checked ? <Check className="h-3 w-3" /> : null}
+                                </span>
+                                <span className="truncate">{label}</span>
+                              </button>
+                            );
+                          })}
+                        </PopoverContent>
+                      </Popover>
+                    </SetupRow>
+                  )}
+
+                  {showBusinessObjects && (
+                    <SetupRow label="Business object types" hint="Empty = every non-resource type.">
+                      <MultiSelectPopover
+                        label="Business object types"
+                        options={nonResourceTypes}
+                        selected={nonResourceTypes.filter(t => businessObjectTypes.has(t))}
+                        // Types hidden from the list (now resource types) keep their state.
+                        onChange={list => setBusinessObjectTypes(prev => new Set([
+                          ...[...prev].filter(t => !nonResourceTypes.includes(t)),
+                          ...list,
+                        ]))}
+                        counts={objectTypeCounts}
+                        placeholder="All other types"
+                        className="w-[200px]"
+                      />
+                    </SetupRow>
+                  )}
+
+                  <SetupRow label="Clustering" htmlFor="pm-clusters-enabled">
+                    <Switch
+                      id="pm-clusters-enabled"
+                      checked={clustersEnabled}
+                      onCheckedChange={setClustersEnabled}
+                    />
+                  </SetupRow>
+                  {clustersEnabled && (
+                    <div className="space-y-3 pl-3 border-l">
+                      <SetupRow label="Method">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="outline" className="w-[200px] justify-between font-normal">
+                              <span className="truncate">{PROFILING_CLUSTER_METHOD_LABELS[clusterMethod]}</span>
+                              <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent className="w-[200px]">
+                            <DropdownMenuRadioGroup value={clusterMethod} onValueChange={v => setClusterMethod(v as ProfilingClusterMethod)}>
+                              {PROFILING_CLUSTER_METHODS.map(m => (
+                                <DropdownMenuRadioItem key={m} value={m}>{PROFILING_CLUSTER_METHOD_LABELS[m]}</DropdownMenuRadioItem>
+                              ))}
+                            </DropdownMenuRadioGroup>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </SetupRow>
+                      {clusterMethod === "hdbscan" ? (
+                        <SetupRow label="Min. cluster size" htmlFor="pm-min-cluster-size">
+                          <Input
+                            id="pm-min-cluster-size"
+                            type="text"
+                            inputMode="numeric"
+                            value={minClusterSizeStr}
+                            onChange={e => {
+                              const raw = e.target.value;
+                              setMinClusterSizeStr(raw);
+                              const n = parseInt(raw, 10);
+                              if (!isNaN(n) && n >= 2) setMinClusterSize(n);
+                            }}
+                            onBlur={() => setMinClusterSizeStr(String(minClusterSize))}
+                            className="w-24 text-center"
+                          />
+                        </SetupRow>
+                      ) : (
+                        <SetupRow label="Clusters (k)" htmlFor="pm-n-clusters">
+                          <Input
+                            id="pm-n-clusters"
+                            type="text"
+                            inputMode="numeric"
+                            value={nClustersStr}
+                            onChange={e => {
+                              const raw = e.target.value;
+                              setNClustersStr(raw);
+                              const n = parseInt(raw, 10);
+                              if (!isNaN(n) && n >= 1) setNClusters(n);
+                            }}
+                            onBlur={() => setNClustersStr(String(nClusters))}
+                            className="w-24 text-center"
+                          />
+                        </SetupRow>
+                      )}
+                      <SetupRow label="Distance">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="outline" className="w-[200px] justify-between font-normal">
+                              <span className="truncate">{PROFILING_DISTANCE_METRIC_LABELS[distanceMetric]}</span>
+                              <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent className="w-[200px]">
+                            <DropdownMenuRadioGroup value={distanceMetric} onValueChange={v => setDistanceMetric(v as ProfilingDistanceMetric)}>
+                              {PROFILING_DISTANCE_METRICS.map(d => (
+                                <DropdownMenuRadioItem key={d} value={d}>{PROFILING_DISTANCE_METRIC_LABELS[d]}</DropdownMenuRadioItem>
+                              ))}
+                            </DropdownMenuRadioGroup>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </SetupRow>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-4 border-t px-6 py-4">
+                  <div className="mr-auto text-sm text-muted-foreground">
+                    {status === "loading" ? (
+                      <span className="flex items-center gap-2">
+                        <span className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
+                        Computing profile matrix…
+                      </span>
+                    ) : !canCompute
+                      ? "Select at least one resource type."
+                      : null}
+                  </div>
+                  <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
+                    <Play className="h-4 w-4" />
+                    {status === "loading" ? "Computing…" : "Compute profile matrix"}
+                  </Button>
+                </div>
+                </>
+              )}
             </div>
-            <Button
-              onClick={handleCompute}
-              disabled={status === "loading" || !canCompute}
-              className="min-w-[200px]"
-            >
-              {status === "loading" ? "Computing…" : "Compute Profile Matrix"}
-            </Button>
-            {status === "loading" && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                Computing profile matrix…
-              </div>
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         {status === "error" && (
           <div className="text-sm text-destructive">Error: {errorMsg}</div>
@@ -1908,71 +1951,18 @@ function ResourceGraph({
   );
 }
 
-/* ── TypeSelector ───────────────────────────────────────────── */
-function TypeSelector({
-  title, types, selected, onToggle, onSetMany, counts, colorMap,
-}: {
-  title: string;
-  types: string[];
-  selected: Set<string>;
-  onToggle: (t: string) => void;
-  /** Selects (`on`) or clears every given type in one update. */
-  onSetMany: (types: string[], on: boolean) => void;
-  /** Number of objects per type, shown after the name. */
-  counts: Record<string, number>;
-  colorMap: Record<string, string>;
+/* ── SetupRow ───────────────────────────────────────────────── */
+/** One setting of the setup panel: label left, control right, hint below. */
+function SetupRow({ label, htmlFor, hint, children }: {
+  label: string; htmlFor?: string; hint?: string; children: React.ReactNode;
 }) {
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const visible = needle ? types.filter(t => t.toLowerCase().includes(needle)) : types;
-  const nSelected = types.filter(t => selected.has(t)).length;
-
   return (
-    <div className="border rounded-md p-3 w-[300px] max-w-full">
-      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{title}</p>
-      <div className="relative mb-2">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Search…"
-          aria-label={`Search ${title.toLowerCase()}`}
-          className="h-8 pl-7 text-sm"
-        />
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-4">
+        <Label htmlFor={htmlFor}>{label}</Label>
+        {children}
       </div>
-      <div className="mb-2 flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">{nSelected} of {types.length}</span>
-        <div className="flex gap-1">
-          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" disabled={visible.length === 0} onClick={() => onSetMany(visible, true)}>
-            All
-          </Button>
-          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" disabled={visible.length === 0} onClick={() => onSetMany(visible, false)}>
-            None
-          </Button>
-        </div>
-      </div>
-      <div className="h-56 overflow-y-auto space-y-1.5 pr-1">
-        {visible.length === 0 && <p className="text-sm text-muted-foreground">No matches</p>}
-        {visible.map(t => (
-          <div key={t} className="flex items-center gap-2">
-            <Switch
-              id={`pm-${title}-${t}`}
-              checked={selected.has(t)}
-              onCheckedChange={() => onToggle(t)}
-              style={{ backgroundColor: colorMap[t] ?? "#94a3b8", opacity: selected.has(t) ? 1 : 0.35 }}
-            />
-            <Label htmlFor={`pm-${title}-${t}`} className="flex min-w-0 flex-1 items-baseline gap-3 text-sm leading-5 cursor-pointer">
-              {/* Long names are cut off; the count keeps its own column on the right. */}
-              <span className="min-w-0 truncate" title={t}>{t}</span>
-              {counts[t] !== undefined && (
-                <span className="ml-auto shrink-0 whitespace-nowrap text-xs font-normal tabular-nums text-muted-foreground">
-                  {counts[t].toLocaleString()}
-                </span>
-              )}
-            </Label>
-          </div>
-        ))}
-      </div>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

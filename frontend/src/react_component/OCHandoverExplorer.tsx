@@ -16,7 +16,7 @@ import TooltipBox from "@/react_component/ResourceTooltip";
 import { toast } from "sonner";
 import { captureSvg, pageFontFamily, snapshotImage } from "@/components/canvas/exportImage";
 import { pickRecordingFormat } from "@/components/canvas/exportVideo";
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Download, Info, Loader2, LockIcon, MinusIcon, Network, Pause, Play, PlusIcon, ScanIcon, Search, SlidersHorizontal, Square, Timer, UnlockIcon, Users, Waypoints, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, Download, Info, Loader2, LockIcon, MinusIcon, Network, Pause, Play, PlusIcon, ScanIcon, Search, SlidersHorizontal, Square, Timer, UnlockIcon, Users, Waypoints, X } from "lucide-react";
 import {
   forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, forceRadial,
   type SimulationNodeDatum, type SimulationLinkDatum,
@@ -58,6 +58,8 @@ import { lockButtonTitle, useCanvasLock } from "@/components/canvas/useCanvasLoc
 import { useFitAvoidRects } from "@/components/canvas/useFitAvoidRects";
 import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { type Size } from "@/react_component/orgamining/canvasGeometry";
+import { MultiSelectPopover } from "@/react_component/variants/MultiSelectPopover";
+import { SliderRow } from "@/components/sql-widgets/chartSettings";
 
 
 /* ── Types ─────────────────────────────────────────────────── */
@@ -490,6 +492,9 @@ export default function OCHandoverExplorer({
   const [data, setData] = useState<HandoverData | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+  // The setup folds away once a computation started from it has a result.
+  const [setupOpen, setSetupOpen] = useState(true);
+  const collapseOnResultRef = useRef(false);
   const [hasStartedLoading, setHasStartedLoading] = useState(false);
   const hasStartedLoadingRef = useRef(false);
   const [viewMode, setViewMode] = useState<ViewMode>(initial.viewMode);
@@ -749,12 +754,18 @@ export default function OCHandoverExplorer({
   }, [fileId, hasStartedLoading, onDataLoad, clusterTrigger]);
 
   const handleCompute = () => {
+    collapseOnResultRef.current = true;
     hasStartedLoadingRef.current = false;
     setHasStartedLoading(false);
     setTimeout(() => { hasStartedLoadingRef.current = true; setHasStartedLoading(true); }, 0);
   };
 
   const canCompute = resourceTypes.size > 0 && boTypes.size > 0;
+  const hasResult = status === "ready" && !!data;
+  useEffect(() => {
+    if (status === "ready" && collapseOnResultRef.current) setSetupOpen(false);
+    if (status !== "loading") collapseOnResultRef.current = false;
+  }, [status]);
 
   /**
    * Why grouping into organizational units is unavailable, or null when it is.
@@ -793,6 +804,7 @@ export default function OCHandoverExplorer({
     if (!autoStart || !fileId || objectTypes.length === 0 || !canCompute) return;
     if (autoStartedForRef.current === fileId) return;
     autoStartedForRef.current = fileId;
+    collapseOnResultRef.current = true;
     hasStartedLoadingRef.current = true;
     setHasStartedLoading(true);
   }, [autoStart, fileId, objectTypes, canCompute]);
@@ -914,48 +926,6 @@ export default function OCHandoverExplorer({
       });
     }
   }, [useClusters, clusterInfo]);
-
-  const toggleResourceType = (t: string) => {
-    setResourceTypes(prev => { const n = new Set(prev); if (n.has(t)) n.delete(t); else n.add(t); return n; });
-    setBoTypes(prev => { if (!prev.has(t)) return prev; const n = new Set(prev); n.delete(t); return n; });
-    setSelectedMlpaLevel(null);
-  };
-
-  /**
-   * Resource object types the organizational units are built from; empty
-   * unless grouping is on. While it is, these are dictated by the profiling
-   * result and cannot be claimed as business object types — the resource
-   * selector is already locked, and this closes the other side of the door.
-   */
-  const clusterResourceTypes = useMemo(
-    () => (useClusters && clusterInfo
-      ? new Set(Object.values(clusterInfo.resourceObjectTypes))
-      : new Set<string>()),
-    [useClusters, clusterInfo],
-  );
-
-  const toggleBoType = (t: string) => {
-    // Adding one here would drop it from the resource types below, breaking
-    // the match the grouping depends on.
-    if (clusterResourceTypes.has(t)) return;
-    setBoTypes(prev => { const n = new Set(prev); if (n.has(t)) n.delete(t); else n.add(t); return n; });
-    setResourceTypes(prev => { if (!prev.has(t)) return prev; const n = new Set(prev); n.delete(t); return n; });
-    setSelectedMlpaLevel(null);
-  };
-
-  // Bulk versions of the toggles above, keeping the same mutual exclusion.
-  const setManyResourceTypes = (types: string[], on: boolean) => {
-    setResourceTypes(prev => { const n = new Set(prev); types.forEach(t => (on ? n.add(t) : n.delete(t))); return n; });
-    if (on) setBoTypes(prev => { const n = new Set(prev); types.forEach(t => n.delete(t)); return n; });
-    setSelectedMlpaLevel(null);
-  };
-
-  const setManyBoTypes = (types: string[], on: boolean) => {
-    const editable = types.filter(t => !clusterResourceTypes.has(t));
-    setBoTypes(prev => { const n = new Set(prev); editable.forEach(t => (on ? n.add(t) : n.delete(t))); return n; });
-    if (on) setResourceTypes(prev => { const n = new Set(prev); editable.forEach(t => n.delete(t)); return n; });
-    setSelectedMlpaLevel(null);
-  };
 
   const typeColorMap = useMemo(() => mapTypesToColors(objectTypes), [objectTypes]);
 
@@ -1379,9 +1349,9 @@ export default function OCHandoverExplorer({
   const Wrapper = embedded ? "div" : Card;
 
   return (
-    <Wrapper className="w-full">
+    <Wrapper className="w-full gap-4">
       {!embedded && (
-        <CardHeader className="pb-2">
+        <CardHeader className="gap-0">
           <CardTitle className="text-lg">Object-Centric Handover of Work</CardTitle>
         </CardHeader>
       )}
@@ -1392,160 +1362,181 @@ export default function OCHandoverExplorer({
         )}
 
         {fileId && objectTypes.length > 0 && (
-          <div className="flex items-center gap-6 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Tooltip delayDuration={600}>
-                <TooltipTrigger asChild>
-                  <span className="text-lg font-semibold cursor-default">Max Gap:</span>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="max-w-[220px] text-xs">
-                  Maximum number of events allowed between two consecutive events of the same object. Leave empty for no limit.
-                </TooltipContent>
-              </Tooltip>
-              <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 flex-shrink-0"
-                  disabled={maxGap === null}
-                  onClick={() => setMaxGap(prev => prev === 0 ? null : (prev ?? 0) - 1)}
-                >
-                  <MinusIcon className="h-4 w-4" />
-                </Button>
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  placeholder="∞"
-                  value={maxGap ?? ""}
-                  onChange={e => {
-                    const v = e.target.value;
-                    if (v === "") { setMaxGap(null); return; }
-                    const n = parseInt(v, 10);
-                    if (!isNaN(n) && n >= 0) setMaxGap(n);
-                  }}
-                  className="h-9 w-16 text-sm text-center"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 flex-shrink-0"
-                  onClick={() => setMaxGap(prev => prev === null ? 0 : prev + 1)}
-                >
-                  <PlusIcon className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-            {(
-              <div className="flex items-center gap-2">
-                <Tooltip delayDuration={600}>
-                  <TooltipTrigger asChild>
-                    <span className="text-lg font-semibold cursor-default">Normalization:</span>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-[220px] text-xs">
-                    Controls how edge weights are scaled. 'None' uses raw counts. 'Relative' divides by total handovers per resource. 'Max' divides by the maximum weight.
-                  </TooltipContent>
-                </Tooltip>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="min-w-[170px] justify-between">
-                      {NORMALIZATION_LABELS[normalization]}
-                      <ChevronDown className="ml-2 h-4 w-4 opacity-50" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent className="w-[200px]">
-                    <DropdownMenuRadioGroup value={normalization} onValueChange={v => setNormalization(v as Normalization)}>
-                      {(Object.keys(NORMALIZATION_LABELS) as Normalization[]).map(key => (
-                        <DropdownMenuRadioItem key={key} value={key}>
-                          {NORMALIZATION_LABELS[key]}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+          // Laid out like the dashboard widget's settings popup: the settings
+          // as label / control rows and the computation started from the footer.
+          <div className="overflow-hidden rounded-lg border">
+            {hasResult && (
+              // Once there is a result the settings fold into this bar; it opens them again.
+              <button
+                type="button"
+                onClick={() => setSetupOpen(o => !o)}
+                aria-expanded={setupOpen}
+                className={`flex w-full items-center gap-2 px-6 py-3 text-left text-sm hover:bg-muted/50${setupOpen ? " border-b" : ""}`}
+              >
+                <ChevronRight className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform${setupOpen ? " rotate-90" : ""}`} />
+                <span className="font-medium">Settings</span>
+                {!setupOpen && <span className="min-w-0 truncate text-muted-foreground">{`Resources: ${objectTypes.filter(t => resourceTypes.has(t)).join(", ")} · Business objects: ${objectTypes.filter(t => boTypes.has(t)).join(", ")} · ${NORMALIZATION_LABELS[normalization]}${maxGap !== null ? ` · Max gap ${maxGap}` : ""}`}</span>}
+              </button>
             )}
-            {(
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="norm-scope"
-                  checked={normalizationScope === "per_bo_type"}
-                  onCheckedChange={v => setNormalizationScope(v ? "per_bo_type" : "global")}
-                />
-                <Tooltip delayDuration={600}>
-                  <TooltipTrigger asChild>
-                    <Label htmlFor="norm-scope" className="text-lg font-semibold cursor-pointer">
-                      Per Object Type
-                    </Label>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-[220px] text-xs">
-                    When enabled, normalization is applied separately for each object type instead of across the whole graph.
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-            )}
-            {(
-              <div className="flex items-center gap-2 flex-wrap">
-                <Switch
-                  id="parallel-filter"
-                  checked={parallelFilterEnabled}
-                  onCheckedChange={setParallelFilterEnabled}
-                />
-                <Tooltip delayDuration={600}>
-                  <TooltipTrigger asChild>
-                    <Label htmlFor="parallel-filter" className="text-lg font-semibold cursor-pointer">
-                      Parallel Filter
-                    </Label>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-[220px] text-xs">
-                    Removes direct handovers between resources working in parallel. The threshold controls how often two activities must co-occur to be considered parallel.
-                  </TooltipContent>
-                </Tooltip>
-                {parallelFilterEnabled && (
-                  <div className="flex items-center gap-4 ml-2 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <Tooltip delayDuration={600}>
-                        <TooltipTrigger asChild>
-                          <span className="text-sm text-muted-foreground cursor-default">Dependency threshold:</span>
-                        </TooltipTrigger>
-                        <TooltipContent side="top" className="max-w-[220px] text-xs">
-                          Maximum allowed absolute dependency value. Lower values require more balanced co-occurrence in both directions to be considered parallel.
-                        </TooltipContent>
-                      </Tooltip>
-                      <Slider
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={[parallelThreshold]}
-                        onValueChange={([v]) => setParallelThreshold(v)}
-                        className="w-36"
-                      />
-                      <span className="text-sm font-mono w-10">{parallelThreshold.toFixed(2)}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Tooltip delayDuration={600}>
-                        <TooltipTrigger asChild>
-                          <span className="text-sm text-muted-foreground cursor-default">Min observations:</span>
-                        </TooltipTrigger>
-                        <TooltipContent side="top" className="max-w-[220px] text-xs">
-                          Minimum total number of transitions (in both directions combined) required before a pair is considered parallel. Filters out coincidental reversals in sparse data.
-                        </TooltipContent>
-                      </Tooltip>
-                      <Button type="button" variant="outline" size="icon" className="h-8 w-8 flex-shrink-0"
-                        disabled={minParallelObs <= 1}
-                        onClick={() => {
-                          const v = Math.max(1, minParallelObs - 1);
-                          setMinParallelObs(v);
-                          setMinParallelObsStr(String(v));
-                        }}>
-                        <MinusIcon className="h-3 w-3" />
+            {(!hasResult || setupOpen) && (
+              <>
+              <div className="space-y-4 px-6 py-4 text-left">
+                <p className="text-sm text-muted-foreground">
+                  Which resources hand work over to each other, following the business objects through the log.
+                </p>
+
+                {mlpaStatus === "ready" && mlpaLayers && mlpaLayers.length > 1 && (
+                  <SetupRow
+                    label="Pre-fill from MLPA level"
+                    hint={useClusters && !!clusterInfo
+                      ? "Not available while organizational units are used."
+                      : selectedMlpaLevel !== null
+                        ? `Business objects: level ${selectedMlpaLevel} · Resources: levels above`
+                        : "Fills in the object types below from a level of the multi-level process areas."}
+                  >
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild disabled={useClusters && !!clusterInfo}>
+                        <Button variant="outline" className="w-[200px] justify-between font-normal" disabled={useClusters && !!clusterInfo}>
+                          <span className="truncate">{selectedMlpaLevel !== null ? `Level ${selectedMlpaLevel}` : "Select level"}</span>
+                          <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuRadioGroup
+                          value={selectedMlpaLevel !== null ? String(selectedMlpaLevel) : ""}
+                          onValueChange={v => {
+                            const level = Number(v);
+                            setSelectedMlpaLevel(level);
+                            const boSet = new Set(
+                              mlpaLayers.filter(l => l.level === level).flatMap(l => l.areas.flatMap(a => a.objectTypes))
+                            );
+                            const resSet = new Set(
+                              mlpaLayers.filter(l => l.level > level).flatMap(l => l.areas.flatMap(a => a.objectTypes))
+                            );
+                            setBoTypes(boSet);
+                            setResourceTypes(resSet);
+                          }}
+                        >
+                          {[...mlpaLayers].reverse().map(l => (
+                            <DropdownMenuRadioItem key={l.level} value={String(l.level)}>
+                              Level {l.level} — {l.areas.flatMap(a => a.objectTypes).join(", ")}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </SetupRow>
+                )}
+
+                {/* A type is either a resource or a business object type, so each
+                    list offers only the types the other one has not taken. */}
+                <SetupRow
+                  label="Resource types"
+                  hint={useClusters && !!clusterInfo ? "Set by the organizational units." : undefined}
+                >
+                  <MultiSelectPopover
+                    label="Resource types"
+                    options={objectTypes.filter(t => !boTypes.has(t))}
+                    selected={objectTypes.filter(t => resourceTypes.has(t))}
+                    onChange={list => { setResourceTypes(new Set(list)); setSelectedMlpaLevel(null); }}
+                    disabled={useClusters && !!clusterInfo}
+                    counts={objectTypeCounts}
+                    placeholder="Select…"
+                    className="w-[200px]"
+                  />
+                </SetupRow>
+                <SetupRow label="Business object types">
+                  <MultiSelectPopover
+                    label="Business object types"
+                    options={objectTypes.filter(t => !resourceTypes.has(t))}
+                    selected={objectTypes.filter(t => boTypes.has(t))}
+                    onChange={list => { setBoTypes(new Set(list)); setSelectedMlpaLevel(null); }}
+                    counts={objectTypeCounts}
+                    placeholder="Select…"
+                    className="w-[200px]"
+                  />
+                </SetupRow>
+
+                <SetupRow
+                  label="Max gap"
+                  htmlFor="handover-max-gap"
+                  hint="Events allowed between two consecutive events of the same object; empty = unlimited."
+                >
+                  <Input
+                    id="handover-max-gap"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="∞"
+                    value={maxGap ?? ""}
+                    onChange={e => {
+                      const v = e.target.value;
+                      if (v === "") { setMaxGap(null); return; }
+                      const n = parseInt(v, 10);
+                      if (!isNaN(n) && n >= 0) setMaxGap(n);
+                    }}
+                    className="w-24 text-center"
+                  />
+                </SetupRow>
+                <SetupRow
+                  label="Normalization"
+                  hint="How edge weights are scaled: raw counts, relative to each resource's handovers, or to the maximum weight."
+                >
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" className="w-[200px] justify-between font-normal">
+                        <span className="truncate">{NORMALIZATION_LABELS[normalization]}</span>
+                        <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
                       </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="w-[200px]">
+                      <DropdownMenuRadioGroup value={normalization} onValueChange={v => setNormalization(v as Normalization)}>
+                        {(Object.keys(NORMALIZATION_LABELS) as Normalization[]).map(key => (
+                          <DropdownMenuRadioItem key={key} value={key}>
+                            {NORMALIZATION_LABELS[key]}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </SetupRow>
+                <SetupRow label="Normalize per object type" htmlFor="norm-scope">
+                  <Switch
+                    id="norm-scope"
+                    checked={normalizationScope === "per_bo_type"}
+                    onCheckedChange={v => setNormalizationScope(v ? "per_bo_type" : "global")}
+                  />
+                </SetupRow>
+                <SetupRow
+                  label="Parallel filter"
+                  htmlFor="parallel-filter"
+                  hint="Removes direct handovers between resources working in parallel."
+                >
+                  <Switch
+                    id="parallel-filter"
+                    checked={parallelFilterEnabled}
+                    onCheckedChange={setParallelFilterEnabled}
+                  />
+                </SetupRow>
+                {parallelFilterEnabled && (
+                  <div className="space-y-3 pl-3 border-l">
+                    <SliderRow
+                      id="parallel-threshold"
+                      label="Dependency threshold"
+                      value={parallelThreshold}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={setParallelThreshold}
+                    />
+                    <SetupRow
+                      label="Min. observations"
+                      htmlFor="parallel-min-obs"
+                      hint="Transitions in both directions together before a pair counts as parallel."
+                    >
                       <Input
+                        id="parallel-min-obs"
                         type="text"
                         inputMode="numeric"
-                        pattern="[0-9]*"
                         value={minParallelObsStr}
                         onChange={e => {
                           const raw = e.target.value;
@@ -1554,146 +1545,65 @@ export default function OCHandoverExplorer({
                           if (!isNaN(n) && n >= 1) setMinParallelObs(n);
                         }}
                         onBlur={() => setMinParallelObsStr(String(minParallelObs))}
-                        className="h-8 w-14 text-sm text-center"
+                        className="w-24 text-center"
                       />
-                      <Button type="button" variant="outline" size="icon" className="h-8 w-8 flex-shrink-0"
-                        onClick={() => {
-                          const v = minParallelObs + 1;
-                          setMinParallelObs(v);
-                          setMinParallelObsStr(String(v));
-                        }}>
-                        <PlusIcon className="h-3 w-3" />
-                      </Button>
-                    </div>
+                    </SetupRow>
                   </div>
                 )}
-              </div>
-            )}
-          </div>
-        )}
 
-        {fileId && objectTypes.length > 0 && mlpaStatus === "ready" && mlpaLayers && mlpaLayers.length > 1 && (
-          <div className="border rounded-md p-3 self-center">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Pre-select from MLPA level</p>
-            <div className="flex items-center gap-2 flex-wrap">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild disabled={useClusters && !!clusterInfo}>
-                  <Button variant="outline" size="sm" className="min-w-[110px] justify-between" disabled={useClusters && !!clusterInfo}>
-                    {selectedMlpaLevel !== null ? `Level ${selectedMlpaLevel}` : "Select level"}
-                    <ChevronDown className="ml-2 h-3 w-3 opacity-50" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuRadioGroup
-                    value={selectedMlpaLevel !== null ? String(selectedMlpaLevel) : ""}
-                    onValueChange={v => {
-                      const level = Number(v);
-                      setSelectedMlpaLevel(level);
-                      const boSet = new Set(
-                        mlpaLayers.filter(l => l.level === level).flatMap(l => l.areas.flatMap(a => a.objectTypes))
-                      );
-                      const resSet = new Set(
-                        mlpaLayers.filter(l => l.level > level).flatMap(l => l.areas.flatMap(a => a.objectTypes))
-                      );
-                      setBoTypes(boSet);
-                      setResourceTypes(resSet);
+                <SetupRow
+                  label="Use organizational units"
+                  htmlFor="use-clusters"
+                  hint={clusterInfo
+                    ? `${clusterInfo.nClusters} cluster${clusterInfo.nClusters !== 1 ? "s" : ""}${clusterInfo.hasOutliers ? " + outliers" : ""} from the Resource-Activity Matrix.`
+                    : "Compute clusters in the Resource-Activity Matrix first."}
+                >
+                  <Switch
+                    id="use-clusters"
+                    checked={useClusters && !!clusterInfo}
+                    onCheckedChange={v => {
+                      if (v) {
+                        clusterByOtBeforeUnitsRef.current = clusterByOt;
+                        setClusterByOt(false);
+                        setSelectedMlpaLevel(null);
+                      } else {
+                        setClusterByOt(clusterByOtBeforeUnitsRef.current);
+                      }
+                      setUseClusters(v);
                     }}
-                  >
-                    {mlpaLayers.map(l => (
-                      <DropdownMenuRadioItem key={l.level} value={String(l.level)}>
-                        Level {l.level} — {l.areas.flatMap(a => a.objectTypes).join(", ")}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1.5">
-              {useClusters && !!clusterInfo
-                ? "OrgaMining clusters are enabled"
-                : selectedMlpaLevel !== null
-                  ? `Business objects: level ${selectedMlpaLevel} · Resources: levels above`
-                  : "Select a level to pre-select object types"}
-            </p>
-          </div>
-        )}
-
-        {fileId && objectTypes.length > 0 && (
-          <div className="flex gap-4 flex-wrap justify-center">
-            <TypeSelector title="Resource types" types={objectTypes} selected={resourceTypes} onToggle={toggleResourceType} onSetMany={setManyResourceTypes} counts={objectTypeCounts} disabled={useClusters && !!clusterInfo} />
-            <TypeSelector
-              title="Business object types"
-              types={objectTypes}
-              selected={boTypes}
-              onToggle={toggleBoType}
-              onSetMany={setManyBoTypes}
-              counts={objectTypeCounts}
-              lockedTypes={clusterResourceTypes}
-              lockedHint="Used as a resource type by the organizational units"
-            />
-          </div>
-        )}
-
-        {fileId && objectTypes.length > 0 && (
-          <div className="border rounded-md p-3 min-w-[180px] self-center">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Clusters</p>
-            <div className={`flex items-center gap-2 ${!clusterInfo ? "opacity-40 pointer-events-none" : ""}`}>
-              <Switch
-                id="use-clusters"
-                checked={useClusters && !!clusterInfo}
-                onCheckedChange={v => {
-                  if (v) {
-                    clusterByOtBeforeUnitsRef.current = clusterByOt;
-                    setClusterByOt(false);
-                    setSelectedMlpaLevel(null);
-                  } else {
-                    setClusterByOt(clusterByOtBeforeUnitsRef.current);
-                  }
-                  setUseClusters(v);
-                }}
-                disabled={!clusterInfo}
-              />
-              <Label htmlFor="use-clusters" className="text-sm cursor-pointer">
-                Use Organizational Units
-              </Label>
-            </div>
-            {clusterInfo && (
-              <p className="text-xs text-muted-foreground mt-1.5">
-                {clusterInfo.nClusters} cluster{clusterInfo.nClusters !== 1 ? "s" : ""}
-                {clusterInfo.hasOutliers ? " + outliers" : ""}
-              </p>
-            )}
-            {!clusterInfo && (
-              <p className="text-xs text-muted-foreground mt-1.5">
-                Compute clusters in Resource-Activity Matrix first.
-              </p>
-            )}
-            <div className="flex items-center gap-2 mt-2">
-              <Switch
-                id="cluster-by-ot"
-                checked={clusterByOt}
-                onCheckedChange={v => { setClusterByOt(v); if (v) setUseClusters(false); }}
-              />
-              <Label htmlFor="cluster-by-ot" className="text-sm cursor-pointer">
-                Cluster by Object Type
-              </Label>
-            </div>
-          </div>
-        )}
-
-        {fileId && objectTypes.length > 0 && (
-          <div className="flex flex-col gap-3 items-center py-4">
-            <div className="text-sm text-muted-foreground text-center">
-              Click below when ready to start the computation.
-            </div>
-            <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
-              {status === "loading" ? "Computing…" : "Compute Handover"}
-            </Button>
-            {status === "loading" && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                Computing handover graph…
+                    disabled={!clusterInfo}
+                  />
+                </SetupRow>
+                <SetupRow
+                  label="Cluster by object type"
+                  htmlFor="cluster-by-ot"
+                  hint="Collapse every resource into its object type."
+                >
+                  <Switch
+                    id="cluster-by-ot"
+                    checked={clusterByOt}
+                    onCheckedChange={v => { setClusterByOt(v); if (v) setUseClusters(false); }}
+                  />
+                </SetupRow>
               </div>
+
+              <div className="flex items-center justify-end gap-4 border-t px-6 py-4">
+                <div className="mr-auto text-sm text-muted-foreground">
+                  {status === "loading" ? (
+                    <span className="flex items-center gap-2">
+                      <span className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
+                      Computing handover graph…
+                    </span>
+                  ) : !canCompute
+                    ? "Select at least one resource type and one business object type."
+                    : null}
+                </div>
+                <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
+                  <Play className="h-4 w-4" />
+                  {status === "loading" ? "Computing…" : "Compute handover"}
+                </Button>
+              </div>
+              </>
             )}
           </div>
         )}
@@ -1900,78 +1810,18 @@ function fmtDuration(seconds: number | null | undefined): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-/* ── TypeSelector ───────────────────────────────────────────── */
-function TypeSelector({
-  title, types, selected, onToggle, onSetMany, counts, disabled = false, lockedTypes, lockedHint,
-}: {
-  title: string;
-  types: string[];
-  selected: Set<string>;
-  onToggle: (t: string) => void;
-  /** Selects (`on`) or clears every given type in one update. */
-  onSetMany: (types: string[], on: boolean) => void;
-  /** Number of objects per type, shown after the name. */
-  counts: Record<string, number>;
-  disabled?: boolean;
-  /** Individual types that cannot be toggled while the rest stay editable. */
-  lockedTypes?: Set<string>;
-  /** Why those types are locked, shown on hover. */
-  lockedHint?: string;
+/* ── SetupRow ───────────────────────────────────────────────── */
+/** One setting of the setup panel: label left, control right, hint below. */
+function SetupRow({ label, htmlFor, hint, children }: {
+  label: string; htmlFor?: string; hint?: string; children: React.ReactNode;
 }) {
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const visible = needle ? types.filter(t => t.toLowerCase().includes(needle)) : types;
-  // All / None only touch the types currently shown and not locked.
-  const bulkTargets = disabled ? [] : visible.filter(t => !(lockedTypes?.has(t) ?? false));
-  const nSelected = types.filter(t => selected.has(t)).length;
-
   return (
-    <div className={`border rounded-md p-3 w-[300px] max-w-full ${disabled ? "opacity-60" : ""}`}>
-      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{title}</p>
-      <div className="relative mb-2">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Search…"
-          aria-label={`Search ${title.toLowerCase()}`}
-          className="h-8 pl-7 text-sm"
-        />
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-4">
+        <Label htmlFor={htmlFor}>{label}</Label>
+        {children}
       </div>
-      <div className="mb-2 flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">{nSelected} of {types.length}</span>
-        <div className="flex gap-1">
-          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" disabled={bulkTargets.length === 0} onClick={() => onSetMany(bulkTargets, true)}>
-            All
-          </Button>
-          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" disabled={bulkTargets.length === 0} onClick={() => onSetMany(bulkTargets, false)}>
-            None
-          </Button>
-        </div>
-      </div>
-      <div className="h-56 overflow-y-auto space-y-1.5 pr-1">
-        {visible.length === 0 && <p className="text-sm text-muted-foreground">No matches</p>}
-        {visible.map(t => {
-          const locked = disabled || (lockedTypes?.has(t) ?? false);
-          return (
-            <div key={t} className="flex items-center gap-2" title={!disabled && lockedTypes?.has(t) ? lockedHint : undefined}>
-              <Switch id={`${title}-${t}`} checked={selected.has(t)} onCheckedChange={() => onToggle(t)} disabled={locked} />
-              <Label
-                htmlFor={`${title}-${t}`}
-                className={`flex min-w-0 flex-1 items-baseline gap-3 text-sm leading-5 ${locked ? "cursor-default" : "cursor-pointer"}${!disabled && locked ? " opacity-50" : ""}`}
-              >
-                {/* Long names are cut off; the count keeps its own column on the right. */}
-                <span className="min-w-0 truncate" title={!disabled && lockedTypes?.has(t) ? undefined : t}>{t}</span>
-                {counts[t] !== undefined && (
-                  <span className="ml-auto shrink-0 whitespace-nowrap text-xs font-normal tabular-nums text-muted-foreground">
-                    {counts[t].toLocaleString()}
-                  </span>
-                )}
-              </Label>
-            </div>
-          );
-        })}
-      </div>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
