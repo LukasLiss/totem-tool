@@ -22,15 +22,17 @@ import { Label } from "@/components/ui/label";
 import { mapTypesToColors } from "@/utils/objectColors";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ChevronDown, CircleDashed, ScanIcon, Search, Share2 } from "lucide-react";
+import { ChevronDown, CircleDashed, Play, ScanIcon, Search, Share2 } from "lucide-react";
 import {
   CanvasMessage,
+  CanvasStatus,
   CanvasSelect,
   CanvasShell,
   ControlPill,
   MetricChips,
 } from "@/react_component/orgamining/canvas";
 import { ObjectTypePanel } from "@/components/canvas/ObjectTypePanel";
+import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
 import {
   fitBoxToAspect,
@@ -432,22 +434,18 @@ export default function OrgaMiningExplorer({
             return <CanvasMessage tone="error">{errorMsg}</CanvasMessage>;
           }
           if (status !== "ready" || !data) {
+            if (status === "loading") {
+              return <CanvasStatus kind="running" label="Computing profile matrix…" fileId={fileId} urlIncludes="/profile-matrix/" />;
+            }
+            if (!canCompute && objectTypes.length > 0) {
+              return <CanvasStatus kind="empty" message="No resource types preselected — configure this widget in the dashboard's edit mode." />;
+            }
             return (
-              <CanvasMessage>
-                {!canCompute && objectTypes.length > 0 ? (
-                  <span>No resource types preselected — configure this widget in the dashboard's edit mode.</span>
-                ) : (
-                  <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
-                    {status === "loading" ? "Computing…" : "Compute Profile Matrix"}
-                  </Button>
-                )}
-                {status === "loading" && (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                    Computing profile matrix…
-                  </div>
-                )}
-              </CanvasMessage>
+              <CanvasStatus
+                kind="idle"
+                message="Not computed yet."
+                action={{ label: "Compute", icon: Play, onClick: handleCompute, disabled: !canCompute }}
+              />
             );
           }
           const viewSelect = (
@@ -1025,7 +1023,8 @@ function ResourceGraph({
   const size: Size = canvasSize;
   const containerRef = useRef<HTMLDivElement>(null);
   // The shared legend (collapsed at first, as before) and where the movable pill sits.
-  const [legendCollapsed, setLegendCollapsed] = useState(true);
+  // Collapsed at first, unless the page's setting says otherwise (a dashboard's, see legendStart).
+  const [legendCollapsed, setLegendCollapsed] = useLegendCollapsed(true);
   const [pillRegion, setPillRegion] = useState<PillRegion | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const rbRef = useRef<SVGRectElement>(null);

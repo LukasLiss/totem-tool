@@ -23,6 +23,7 @@ from ._process_view import _parse_process_area_params, _process_area_cache_param
 from .assets import ImageAssetViewSet, ProjectAssetViewSet
 from .dashboards import DashboardViewSet
 from .event_log import EventLogViewSet
+from .filter_rule_sets import filter_rule_sets
 from .misc import (
     cache_clear,
     cache_stats,
@@ -68,6 +69,7 @@ __all__ = [
     "jobs_status",
     "job_cancel",
     "component_filters",
+    "filter_rule_sets",
     # Private helpers re-exported for tests and signals that reference
     # ``api.views.<name>`` directly.
     "_OCEL_DB_REGISTRY",

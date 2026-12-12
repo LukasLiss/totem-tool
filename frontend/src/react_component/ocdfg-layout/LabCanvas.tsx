@@ -8,6 +8,8 @@ import { backgroundForTypes, textColorForBackground } from '@/utils/objectColors
 import { HoverTooltip, type TooltipRow } from '../MetricTooltip';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
 import { bestFit, type FitRect } from './fitMargins';
+import { createViewGlide } from '@/components/canvas/viewGlide';
+import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
 import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
@@ -48,6 +50,10 @@ interface LabCanvasProps {
    */
   onFittedChange?: (fitted: boolean) => void;
   highlightType?: string | null;
+  /** The host's fade-in (fadeIn): hidden while true, fading in after; unset, no fade. */
+  fadeHidden?: boolean;
+  /** Called once the box is measured and the view fitted to it. */
+  onSized?: () => void;
   className?: string;
 }
 
@@ -59,6 +65,15 @@ type Hover =
   | null;
 
 const PAD = 36;
+
+/** The view zoomed by `factor` (below 1: closer) around a point, the view's centre by default. */
+function zoomedView(v: ViewBox, factor: number, cx?: number, cy?: number): ViewBox {
+  const px = cx ?? v.x + v.w / 2;
+  const py = cy ?? v.y + v.h / 2;
+  const w = Math.min(20000, Math.max(40, v.w * factor));
+  const h = (v.h * w) / v.w;
+  return { x: px - ((px - v.x) * w) / v.w, y: py - ((py - v.y) * h) / v.h, w, h };
+}
 /** Pointer movement (px) from which pressing and moving counts as panning. */
 const DRAG_THRESHOLD = 3;
 /** Opacity of the arcs while the token animation runs (`dimArcs`). */
@@ -80,6 +95,8 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     fitKey,
     onFittedChange,
     highlightType = null,
+    fadeHidden,
+    onSized,
     className,
     view: controlledView,
     onViewChange,
@@ -138,13 +155,29 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   }, []);
   const lastFitKey = useRef(fitKey);
 
+  // The zoom and fit buttons glide there (viewGlide); the wheel, a pinch and
+  // dragging stay immediate and stop a glide still running.
+  const glide = useMemo(() => createViewGlide(), []);
+  useEffect(() => () => glide.cancel(), [glide]);
+
   useEffect(() => {
     if (lastFitKey.current !== fitKey) {
       lastFitKey.current = fitKey;
       setUserMoved(false);
     }
-    if (!onViewChange && (!userMoved.current || !interactive)) setOwnView(fitBox);
-  }, [fitBox, fitKey, interactive, onViewChange, setUserMoved]);
+    if (!onViewChange && (!userMoved.current || !interactive)) {
+      // A new fit (a box or panel change) replaces a fit glide still on its way.
+      glide.cancel();
+      setOwnView(fitBox);
+    }
+  }, [fitBox, fitKey, interactive, onViewChange, setUserMoved, glide]);
+
+  // Measured and fitted to the box: the host may show a graph it held back (fadeIn).
+  const onSizedRef = useRef(onSized);
+  onSizedRef.current = onSized;
+  useEffect(() => {
+    if (size.w >= 40 && size.h >= 40) onSizedRef.current?.();
+  }, [size]);
 
   const scaleOf = useCallback(() => {
     const el = wrapRef.current;
@@ -153,24 +186,22 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   }, [view]);
 
   const zoomAt = useCallback((factor: number, cx?: number, cy?: number) => {
-    setView((v: ViewBox) => {
-      const px = cx ?? v.x + v.w / 2;
-      const py = cy ?? v.y + v.h / 2;
-      const w = Math.min(20000, Math.max(40, v.w * factor));
-      const h = (v.h * w) / v.w;
-      return { x: px - ((px - v.x) * w) / v.w, y: py - ((py - v.y) * h) / v.h, w, h };
-    });
+    glide.cancel();
+    setView((v: ViewBox) => zoomedView(v, factor, cx, cy));
     setUserMoved(true);
-  }, [setView, setUserMoved]);
+  }, [glide, setView, setUserMoved]);
 
   useImperativeHandle(ref, () => ({
     fit: () => {
       setUserMoved(false);
-      setView(fitBox);
+      glide.start(viewRef.current, fitBox, setView);
     },
-    zoom: (f) => zoomAt(f),
+    zoom: (f) => {
+      glide.start(viewRef.current, zoomedView(viewRef.current, f), setView);
+      setUserMoved(true);
+    },
     svg: () => svgRef.current,
-  }), [fitBox, zoomAt, setView, setUserMoved]);
+  }), [fitBox, glide, setView, setUserMoved]);
 
   // Trackpad, pinch, mouse wheel and two-finger touch (shared with the other
   // canvases): two fingers move, a pinch or the mouse wheel zooms at the
@@ -180,6 +211,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   const [grabbing, setGrabbing] = useState(false);
   useCanvasGestures(svgRef, panZoom, {
     onPan: (dx, dy) => {
+      glide.cancel();
       const s = scaleOf();
       setView((v: ViewBox) => ({ ...v, x: v.x - dx * s, y: v.y - dy * s }));
       setUserMoved(true);
@@ -207,6 +239,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
     // Grab and move with the mouse or one finger; a second finger is a gesture.
     if (!panZoom || e.button !== 0 || (e.pointerType === 'touch' && !e.isPrimary)) return;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    glide.cancel();
     drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, panning: false };
     setGrabbing(true);
   };
@@ -288,7 +321,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
         height="100%"
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         preserveAspectRatio="xMidYMid meet"
-        style={{ cursor: panZoom ? (grabbing ? 'grabbing' : 'grab') : 'default', fontFamily: FONT, background: '#ffffff', touchAction: panZoom ? 'none' : 'auto' }}
+        style={{ cursor: panZoom ? (grabbing ? 'grabbing' : 'grab') : 'default', fontFamily: FONT, background: '#ffffff', touchAction: panZoom ? 'none' : 'auto', ...(fadeHidden === undefined ? {} : fadeInStyle(fadeHidden)) }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -412,8 +445,39 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
           return (
             <g key={`self-${i}`} opacity={dim ? 0.15 : durationStrength?.(s) ?? o.arcOpacity} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
               {o.arcHalo && <path d={pathD(s.points)} fill="none" stroke="#fff" strokeWidth={s.width + 3} />}
-              <path d={pathD(pts)} fill="none" stroke={c} strokeWidth={s.width} strokeLinecap="round" />
+              <path
+                d={pathD(pts)}
+                fill="none"
+                stroke={c}
+                strokeWidth={s.width}
+                strokeLinecap="round"
+                strokeDasharray={
+                  s.deviation?.kind === 'logMove'
+                    ? `${Math.max(1.5, s.width * 0.9)} ${Math.max(2.5, s.width * 1.6)}`
+                    : undefined
+                }
+              />
               {head && <HeadShape head={head} color={c} width={s.width} />}
+              {/* A deviating self loop carries its object count, like the
+                  deviation arcs do; without it the loop says only "something
+                  repeated here", not how often. */}
+              {s.deviation && (
+                <text
+                  x={s.center.x}
+                  y={s.center.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={10}
+                  fontWeight={700}
+                  stroke="var(--background, #ffffff)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  fill={c}
+                  pointerEvents="none"
+                >
+                  {s.deviation.objects.toLocaleString()}
+                </text>
+              )}
               {/* A wider invisible hit area, so the thin loop is easy to hover. */}
               <path d={pathD(s.points)} fill="none" stroke="transparent" strokeWidth={s.width + 8} pointerEvents="stroke" />
             </g>
@@ -433,6 +497,31 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
             onLeave={() => setHover(null)}
           />
         ))}
+
+        {/* Deviation arcs always carry their object count, whatever the
+            frequency-label setting is: an unlabelled deviation says nothing. */}
+        <g>
+          {result.arcs.map((a) =>
+            a.deviation && a.labelPos ? (
+              <g key={`dev-label-${a.id}`} pointerEvents="none">
+                <text
+                  x={a.labelPos.x}
+                  y={a.labelPos.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={10}
+                  fontWeight={700}
+                  stroke="var(--background, #ffffff)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  fill={color(a.type)}
+                >
+                  {a.deviation.objects.toLocaleString()}
+                </text>
+              </g>
+            ) : null,
+          )}
+        </g>
 
         {o.arcLabels === 'frequency' && (
           <g opacity={dimArcs ? DIMMED_ARC_OPACITY : undefined}>
@@ -604,11 +693,38 @@ function ArcShape({
   const opacity = dim ? 0.08 : interleave ? Math.min(0.45, base) : base;
   const head = arc.arrow && (!arc.mergedGroup || arc.mergedGroup.index === 0) ? arrowHead(arc.points, arc.width, o) : null;
   const pts = head ? trimEnd(arc.points, head.trim) : arc.points;
-  const dash = interleave ? `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}` : undefined;
+  const logMove = arc.deviation?.kind === 'logMove';
+  const modelMove = arc.deviation?.kind === 'modelMove';
+  // A log move is dotted. The dash is tied to the stroke width so it stays
+  // legible at every zoom, and is short enough to read as "dotted" rather
+  // than as the longer dash the dimmed interleave arcs already use.
+  const dash = logMove
+    ? `${Math.max(1.5, arc.width * 0.9)} ${Math.max(2.5, arc.width * 1.6)}`
+    : interleave
+      ? `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}`
+      : undefined;
   const headColor = arc.mergedGroup ? '#334155' : color;
 
   let body: React.ReactNode;
-  if (arc.mergedGroup) {
+  if (modelMove) {
+    // A model move is a double line: a wide coloured stroke with a narrower
+    // page-coloured core punched out of it, the same trick the OCPN editor
+    // uses for a variable arc. Drawn with butt caps so the two ends stay
+    // square and the core does not bleed past the stroke.
+    const outer = arc.width + 2.6;
+    body = (
+      <>
+        <path d={pathD(pts)} fill="none" stroke={color} strokeWidth={outer} strokeLinejoin="round" />
+        <path
+          d={pathD(pts)}
+          fill="none"
+          stroke="var(--background, #ffffff)"
+          strokeWidth={Math.max(0.9, outer - 2 * Math.max(1.1, arc.width * 0.55))}
+          strokeLinejoin="round"
+        />
+      </>
+    );
+  } else if (arc.mergedGroup) {
     const L = 9;
     const n = arc.mergedGroup.size;
     body = (

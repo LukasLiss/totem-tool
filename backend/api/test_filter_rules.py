@@ -36,7 +36,7 @@ from rest_framework.test import APIClient, APITestCase
 from totem_lib.ocel.ocel_duckdb import create_ocel_schema
 
 from . import views
-from .models import EventLog, Project
+from .models import EventLog, FilterRuleSet, Project
 from .views._ocel_db import _close_ocel_db
 from .views._sql_filter import clear_sql_rule_cache
 
@@ -333,3 +333,91 @@ class FilterRuleTests(APITestCase):
             APIClient().get(f"/api/files/{self.log.pk}/filter_options/", {"kind": "relations"}).status_code,
             (401, 403),
         )
+
+    # -- large filters: references and the saved project filter ---------------------
+
+    def _many_variants(self, n):
+        # Process-area variant ids look like this; ~25 bytes each.
+        return {"type": "variant", "params": {"column": "variant", "mode": "include",
+                                              "include": [f"items+orders/variant_{i}" for i in range(n)] + ["V2"]}}
+
+    def test_large_rules_travel_by_reference(self):
+        rule = self._many_variants(3000)
+        registered = self.client.post("/api/filter-rule-sets/", {"rules": [rule]}, format="json")
+        self.assertEqual(registered.status_code, 200, registered.data)
+        key = registered.data["key"]
+        again = self.client.post("/api/filter-rule-sets/", {"rules": [rule]}, format="json")
+        self.assertEqual(again.data["key"], key)  # content-addressed, stored once
+
+        stats = self._stats("", filter_rules_ref=key)
+        self.assertEqual(stats["num_events"], 2)  # only V2's e3/e4 match
+        # A ref and inline rules apply together.
+        both = self._stats(_rules(("event_attribute", {"attribute": "resource", "values": ["alice"]})),
+                           filter_rules_ref=key)
+        self.assertEqual(both["num_events"], 1)
+
+    def _assert_unknown_ref(self, response):
+        self.assertEqual(response.status_code, 400, getattr(response, "data", None))
+        self.assertEqual(response.json()["code"], "unknown_filter_ref")
+
+    def test_references_are_per_user_and_unknown_ones_are_refused(self):
+        key = self.client.post("/api/filter-rule-sets/", {"rules": [self._many_variants(10)]},
+                               format="json").data["key"]
+        other = User.objects.create_user("ref-thief", password="pw")
+        self.project.users.add(other)
+        client = APIClient()
+        client.force_authenticate(other)
+        # Not their filter: refused rather than silently serving unfiltered data.
+        self._assert_unknown_ref(
+            client.get(f"/api/files/{self.log.pk}/statistics/", {"filter_rules_ref": key}))
+        stats = f"/api/files/{self.log.pk}/statistics/"
+        self._assert_unknown_ref(self.client.get(stats, {"filter_rules_ref": "0" * 64}))
+        self._assert_unknown_ref(self.client.get(stats, {"filter_rules_ref": "not-a-key"}))
+
+    def test_unknown_reference_is_refused_by_endpoints_with_catch_all_handlers(self):
+        # These views wrap their work in `except Exception`; the ref must
+        # still reach DRF as a 400, not a 500 or an unfiltered result.
+        ref = {"filter_rules_ref": "0" * 64}
+        self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/discover_mlpa/", ref))
+        self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/discover_totem/", ref))
+        self._assert_unknown_ref(self.client.get(f"/api/files/{self.log.pk}/NoE/", ref))
+        self._assert_unknown_ref(self.client.get("/api/occn/", {"file_id": self.log.pk, **ref}))
+
+    def test_deleting_user_data_deletes_their_filter_rule_sets(self):
+        self.client.post("/api/filter-rule-sets/", {"rules": [self._many_variants(10)]}, format="json")
+        other = User.objects.create_user("rule-keeper", password="pw")
+        FilterRuleSet.objects.create(user=other, key="1" * 64, rules=[])
+        self.assertEqual(FilterRuleSet.objects.filter(user=self.user).count(), 1)
+        response = self.client.delete("/api/delete-data/", {"confirm": "DELETE"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(FilterRuleSet.objects.filter(user=self.user).exists())
+        self.assertTrue(FilterRuleSet.objects.filter(user=other).exists())
+
+    def test_registering_rejects_bad_and_oversized_rules(self):
+        post = lambda body: self.client.post("/api/filter-rule-sets/", body, format="json")
+        self.assertEqual(post({"rules": []}).status_code, 400)
+        self.assertEqual(post({"rules": [{"type": "variant", "params": {}}]}).status_code, 400)
+        huge = post({"rules": [self._many_variants(60_000)]})
+        self.assertEqual(huge.status_code, 400)
+        self.assertEqual(huge.data["code"], "too_large")
+        self.assertIn(APIClient().post("/api/filter-rule-sets/", {"rules": []}, format="json").status_code,
+                      (401, 403))
+
+    def test_the_project_stores_a_large_filter(self):
+        url = f"/api/projects/{self.project.pk}/view-settings/global-filter/"
+        rule = {"id": "r", "enabled": True, **self._many_variants(3000)}
+        saved = self.client.put(url, {"value": {"rules": [rule]}}, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(len(self.client.get(url).data["value"]["rules"][0]["params"]["include"]), 3001)
+
+        too_big = {"id": "r", "enabled": True, **self._many_variants(60_000)}
+        refused = self.client.put(url, {"value": {"rules": [too_big]}}, format="json")
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(refused.data["code"], "too_large")
+        # Layout preferences keep their small budget.
+        layout = self.client.put(
+            f"/api/projects/{self.project.pk}/view-settings/ocdfg-variants/",
+            {"value": {"x": "y" * 20_000}}, format="json",
+        )
+        self.assertEqual(layout.status_code, 400)
+        self.assertEqual(layout.data["code"], "too_large")

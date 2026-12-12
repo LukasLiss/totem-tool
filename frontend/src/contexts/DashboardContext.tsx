@@ -20,7 +20,7 @@ export type AnalysisComponent =
   | "totemMiner"
   | "sqlQuery"
   | "orgaMining";
-export type ConformanceComponent = "totem" | "occn" | "ocpnReplay" | "ocAlignment";
+export type ConformanceComponent = "totem" | "occn" | "ocpnReplay" | "ocAlignment" | "ocdfg";
 
 export type EditorComponent = "totem" | "occn" | "ocpn" | "ocdfg" | "ocel";
 
@@ -68,6 +68,86 @@ type DashboardContextType = {
   hasUnsavedChanges?: () => boolean;
 };
 
+/**
+ * The open view survives a reload: it is kept per browser tab, together with
+ * the event log it belongs to, and restored only while that log is still the
+ * open one. A new tab starts on the overview.
+ */
+const VIEW_STORAGE_KEY = "totem_view_mode";
+
+const VIEW_TYPES: ReadonlySet<ViewMode["type"]> = new Set([
+  "overview",
+  "modelAssets",
+  "imageAssets",
+  "queryAssets",
+  "processAreaAssets",
+  "analysis",
+  "conformance",
+  "editor",
+  "playout",
+  "dashboard",
+]);
+
+/**
+ * The part of a view worth restoring. Asset ids are dropped: they say which
+ * asset the view was *entered* with, not what it shows now (the user may have
+ * picked another one inside it since), so a reload would reopen the wrong one.
+ * The view comes back with its usual default selection instead.
+ */
+function restorableView(mode: ViewMode): ViewMode {
+  switch (mode.type) {
+    case "queryAssets":
+      return { type: "queryAssets" };
+    case "analysis":
+      return { type: "analysis", component: mode.component };
+    case "conformance":
+      return { type: "conformance", component: mode.component };
+    case "editor":
+      return { type: "editor", component: mode.component };
+    default:
+      return mode;
+  }
+}
+
+function loadSavedView(fileId: number | null): ViewMode {
+  const fallback: ViewMode = { type: "overview" };
+  if (fileId === null) return fallback;
+  try {
+    const raw = sessionStorage.getItem(VIEW_STORAGE_KEY);
+    if (!raw) return fallback;
+    const saved = JSON.parse(raw) as { fileId?: unknown; mode?: Partial<ViewMode> };
+    const mode = saved?.mode;
+    if (saved?.fileId !== fileId || !mode || !VIEW_TYPES.has(mode.type as ViewMode["type"])) {
+      return fallback;
+    }
+    if (mode.type === "dashboard" && typeof mode.id !== "number") return fallback;
+    if (
+      (mode.type === "analysis" || mode.type === "conformance" || mode.type === "editor") &&
+      typeof mode.component !== "string"
+    ) {
+      return fallback;
+    }
+    return restorableView(mode as ViewMode);
+  } catch {
+    return fallback;
+  }
+}
+
+function saveView(fileId: number | null, mode: ViewMode) {
+  try {
+    if (fileId === null) {
+      sessionStorage.removeItem(VIEW_STORAGE_KEY);
+    } else {
+      sessionStorage.setItem(
+        VIEW_STORAGE_KEY,
+        JSON.stringify({ fileId, mode: restorableView(mode) })
+      );
+    }
+  } catch {
+    /* storage unavailable or full: the next reload starts on the overview */
+  }
+}
+
 // eslint-disable-next-line react-refresh/only-export-components
 export const DashboardContext = createContext<DashboardContextType>({
   viewMode: { type: "overview" },
@@ -80,10 +160,20 @@ export const DashboardContext = createContext<DashboardContextType>({
 export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [viewMode, setViewModeState] = useState<ViewMode>({ type: "overview" });
+  const { selectedFile } = useContext(SelectedFileContext);
+  const openFileId = selectedFile?.id ?? null;
+  const lastOpenFileId = useRef(openFileId);
+
+  const [viewMode, setViewModeState] = useState<ViewMode>(() =>
+    loadSavedView(openFileId)
+  );
   const navigate = useNavigate();
   const navigationGuard = useRef<NavigationGuard | null>(null);
   const unsavedChangesProbe = useRef<(() => boolean) | null>(null);
+
+  useEffect(() => {
+    saveView(openFileId, viewMode);
+  }, [openFileId, viewMode]);
 
   // Every view but the overview belongs to the project it was opened from: a
   // dashboard of one project is not in another's sidebar and its widgets would
@@ -95,10 +185,6 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({
   // back a fresh object for the same log (`team-switcher.tsx`), and that must
   // not eject the user from what they are looking at. Editors keep their
   // unsaved models across the unmount via `editors/shared/sessionCache.ts`.
-  const { selectedFile } = useContext(SelectedFileContext);
-  const openFileId = selectedFile?.id ?? null;
-  const lastOpenFileId = useRef(openFileId);
-
   useEffect(() => {
     if (lastOpenFileId.current === openFileId) return;
     lastOpenFileId.current = openFileId;

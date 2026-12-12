@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { toast } from "sonner";
 
+import { clearFilterRulesKeys } from "@/lib/filterRuleRefs";
+
 export const Logout = () => {
   const navigate = useNavigate();
 
@@ -24,6 +26,8 @@ export const Logout = () => {
         // Token may already be expired/blacklisted — still log out locally.
       } finally {
         localStorage.clear();
+        // Filter keys belong to the user signing out.
+        clearFilterRulesKeys();
         delete axios.defaults.headers.common["Authorization"];
         toast.success("Logged out");
         navigate("/login", { replace: true });

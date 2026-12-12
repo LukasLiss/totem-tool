@@ -10,7 +10,6 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { DashboardContext } from "@/contexts/DashboardContext";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 
@@ -55,8 +54,7 @@ export function TotemConformanceView({
 
   return (
     <div className="flex flex-col md:min-h-full">
-      <SidebarTrigger className="m-2 max-md:hidden" />
-      <main className="flex-1 p-4 md:pt-0">
+      <main className="flex-1 p-4">
         <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6">
           <header className="border-b pb-4">
             <h1 className="text-2xl font-semibold tracking-normal">

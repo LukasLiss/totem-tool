@@ -20,6 +20,7 @@ totem_lib/evaluation/results/*.json
 !docs/EDGE_CASE_TAXONOMY.md
 !docs/ORGANIZATIONAL_MINING.md
 !docs/OC_ALIGNMENTS.md
+!docs/OCDFG_CONFORMANCE.md
 !docs/Quality_Assurance_Report.md
 !docs/user-guide/*.md
 !totem_lib/test_data/edge_cases/README.md

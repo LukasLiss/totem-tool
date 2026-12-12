@@ -53,7 +53,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 import { ModelAssetDropzone } from "@/components/model-assets/ModelAssetDropzone";
 
@@ -80,6 +79,7 @@ const CONFORMANCE_COMPONENT_BY_TYPE: Partial<Record<AssetType, ConformanceCompon
   TOTEM: "totem",
   OCCN: "occn",
   OCPN: "ocpnReplay",
+  OCDFG: "ocdfg",
 };
 const CONFORMANCE_TYPES = Object.keys(CONFORMANCE_COMPONENT_BY_TYPE) as AssetType[];
 
@@ -154,8 +154,7 @@ export function ModelAssetsView() {
 
   return (
     <div className="flex flex-col md:min-h-full">
-      <SidebarTrigger className="m-2 max-md:hidden" />
-      <main className="flex-1 p-4 md:pt-0">
+      <main className="flex-1 p-4">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
           <div className="flex flex-col gap-3 border-b pb-4 md:flex-row md:items-end md:justify-between">
             <div>

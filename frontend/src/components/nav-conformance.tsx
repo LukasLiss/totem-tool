@@ -19,7 +19,13 @@ import {
   ConformanceComponent,
   DashboardContext,
 } from "@/contexts/DashboardContext"
-import { CausalNetAlert, CircleDotAlert, WorkflowAlert } from "./icons/totem-icons"
+import { useSidebarSection } from "@/components/useSidebarSection"
+import {
+  CausalNetAlert,
+  CircleDotAlert,
+  DirectlyFollowsAlert,
+  WorkflowAlert,
+} from "./icons/totem-icons"
 
 const conformanceItems: {
   id: ConformanceComponent;
@@ -28,21 +34,24 @@ const conformanceItems: {
 }[] = [
   { id: "totem", label: "TOTeM Conformance", icon: WorkflowAlert },
   { id: "occn", label: "OCCN Conformance", icon: CausalNetAlert },
+  { id: "ocdfg", label: "OC-DFG Conformance", icon: DirectlyFollowsAlert },
   { id: "ocpnReplay", label: "OCPN Flattened Replay", icon: CircleDotAlert },
   { id: "ocAlignment", label: "OC Alignments", icon: GitCompareArrows },
 ];
 
 export function NavConformance() {
   const { viewMode, setViewMode } = useContext(DashboardContext);
+  // In the icon strip, the icon opens the sidebar with this section unfolded.
+  const section = useSidebarSection("conformance");
   const activeComponent =
     viewMode.type === "conformance" ? viewMode.component : null;
 
   return (
     <SidebarGroup>
       <SidebarMenu>
-        <Collapsible asChild className="group/collapsible">
+        <Collapsible asChild open={section.open} onOpenChange={section.onOpenChange} className="group/collapsible">
           <SidebarMenuItem>
-            <CollapsibleTrigger asChild>
+            <CollapsibleTrigger asChild onClick={section.onTriggerClick}>
               <SidebarMenuButton
                 tooltip="Conformance"
                 data-active={viewMode.type === "conformance"}
@@ -52,7 +61,8 @@ export function NavConformance() {
                 <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
               </SidebarMenuButton>
             </CollapsibleTrigger>
-            <CollapsibleContent>
+            {/* Folds open and shut over 200 ms, like the sidebar slides, so the rows below glide instead of jumping. */}
+            <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
               <SidebarMenuSub>
                 {conformanceItems.map((item) => (
                   <SidebarMenuSubItem key={item.id}>

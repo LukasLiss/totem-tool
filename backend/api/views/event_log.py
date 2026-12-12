@@ -139,11 +139,15 @@ from ._sql_filter import sandboxed_connection, sql_rule_resolver
 from ._filters import (
     _has_filter,
     _effective_object_types,
+    _excluded_objects_sql,
     _filtered_event_counts,
     _filtered_object_counts,
     _filtered_timestamp_range,
+    _fp_from_filter_rules,
+    _inline_params,
     _optional_int,
     _parse_filter_params,
+    _shadow_filter_stats,
     _should_use_cache,
 )
 from ._process_view import (
@@ -156,6 +160,7 @@ from ._process_view import (
 from .dashboards import DashboardViewSet
 from .occn import _get_or_discover_base_occn
 from .oc_alignment import OCAlignmentActionsMixin
+from .ocdfg_conformance import OCDFGConformanceActionsMixin
 from .filter_options import FilterOptionsActionsMixin
 # Bounds for the client-supplied discovery watchdog (seconds).
 MIN_TIMEOUT_S = 1.0
@@ -244,6 +249,14 @@ def _filtered_events_view_sql(fp: dict) -> str | None:
             f"WHERE o.obj_type IN ({_sql_string_list(fp['object_types'])})"
             ")"
         )
+    if fp.get("object_rules"):
+        excluded_sql, excluded_params = _excluded_objects_sql(fp["object_rules"], schema="log.main")
+        conditions.append(
+            "event_id NOT IN ("
+            "SELECT x.event_id FROM log.main.event_object x "
+            f"WHERE x.obj_id IN ({_inline_params(excluded_sql, excluded_params)})"
+            ")"
+        )
     if not conditions:
         return None
     return (
@@ -284,6 +297,13 @@ def _create_rule_filtered_events(conn, fp: dict) -> None:
     if event_sql:
         event_conditions.append(event_sql)
         params.extend(event_params)
+    if fp.get("object_rules"):
+        excluded_sql, excluded_params = _excluded_objects_sql(fp["object_rules"], schema="log.main")
+        event_conditions.append(
+            "e.event_id NOT IN (SELECT x.event_id FROM log.main.event_object x "
+            f"WHERE x.obj_id IN ({excluded_sql}))"
+        )
+        params.extend(excluded_params)
 
     object_conditions, object_params = [], []
     if fp.get("object_types"):
@@ -438,7 +458,12 @@ def _discard_upload(event_log):
     _remove_file(file_path)
 
 
-class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewsets.ModelViewSet):
+class EventLogViewSet(
+    FilterOptionsActionsMixin,
+    OCAlignmentActionsMixin,
+    OCDFGConformanceActionsMixin,
+    viewsets.ModelViewSet,
+):
     serializer_class = EventLogSerializer
     permission_classes = [IsAuthenticated]
     # PATCH is allowed only so the `rename` action below can be reached;
@@ -580,7 +605,7 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
             upload_name = serializer.validated_data["file"].name
             if flat_log_format(upload_name) is None:
                 return Response(
-                    {"error": "A column mapping only applies to XES and CSV files."},
+                    {"error": "A column mapping only applies to XES, CSV and Excel files."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -672,47 +697,67 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
 
     # Enough rows for the mapping dialog; the client sends only this much.
     PREVIEW_MAX_BYTES = 8 * 1024 * 1024
+    # An Excel file is a zip archive and cannot be read in part, so the
+    # client sends all of it; beyond this the preview refuses.
+    PREVIEW_MAX_XLSX_BYTES = 200 * 1024 * 1024
     PREVIEW_MAX_ROWS = 100
 
     @action(detail=False, methods=["post"], url_path="preview")
     def preview(self, request):
-        """Columns and first rows of a case-centric log (XES or plain CSV).
+        """Columns and first rows of a case-centric log (XES, CSV or Excel).
 
         The client sends only the start of the file (``file``), the real
         file name (``filename``) and whether it cut the file (``truncated``),
-        so a large log is not uploaded twice. Nothing is stored. The answer
-        is ``totem_lib.ocel.flat_log.preview_flat_log``'s: columns with a
-        suggested role each, the first rows, and ``kind`` — ``"ocel_csv"``
-        when the CSV is an OCEL 2.0 one that needs no mapping.
+        so a large log is not uploaded twice; an Excel file comes whole,
+        with the worksheet to show (``sheet``, optional). Nothing is stored.
+        The answer is ``totem_lib.ocel.flat_log.preview_flat_log``'s: columns
+        with a suggested role each, the first rows, and ``kind`` —
+        ``"ocel_csv"`` when the CSV is an OCEL 2.0 one that needs no mapping.
         """
         upload = request.FILES.get("file")
         if upload is None:
             return Response({"error": "No file was uploaded."}, status=status.HTTP_400_BAD_REQUEST)
         file_name = request.data.get("filename") or upload.name
-        if flat_log_format(file_name) is None:
+        fmt = flat_log_format(file_name)
+        if fmt is None:
             return Response(
-                {"error": "Only XES and CSV files can be previewed."},
+                {"error": "Only XES, CSV and Excel (.xlsx) files can be previewed."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        data = upload.read(self.PREVIEW_MAX_BYTES + 1)
-        truncated = (
-            str(request.data.get("truncated", "")).lower() in ("1", "true", "yes")
-            or len(data) > self.PREVIEW_MAX_BYTES
-        )
+        if fmt == "xlsx":
+            if upload.size > self.PREVIEW_MAX_XLSX_BYTES:
+                return Response(
+                    {"error": "This Excel file is too large to preview. Save the sheet as CSV and import that."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # The zip is read in place (from disk once Django spilled it to a
+            # temporary file), not copied into memory.
+            upload.seek(0)
+            data = upload
+            truncated = False
+        else:
+            data = upload.read(self.PREVIEW_MAX_BYTES + 1)
+            truncated = (
+                str(request.data.get("truncated", "")).lower() in ("1", "true", "yes")
+                or len(data) > self.PREVIEW_MAX_BYTES
+            )
+            data = data[: self.PREVIEW_MAX_BYTES]
         delimiter = request.data.get("delimiter") or None
         if delimiter is not None and len(delimiter) != 1:
             return Response({"error": "The delimiter must be a single character."}, status=status.HTTP_400_BAD_REQUEST)
         encoding = request.data.get("encoding") or None
+        sheet = request.data.get("sheet") or None
         try:
             result = preview_flat_log(
-                data[: self.PREVIEW_MAX_BYTES],
+                data,
                 file_name,
                 max_rows=self.PREVIEW_MAX_ROWS,
                 truncated=truncated,
                 delimiter=delimiter,
                 encoding=encoding,
+                sheet=sheet,
             )
-        except FlatLogMappingError as e:  # an unknown encoding
+        except FlatLogMappingError as e:  # an unknown encoding or sheet, a broken workbook
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:  # malformed XML, undecodable gzip, ...
             return Response(
@@ -914,7 +959,7 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         try:
             with job_scope(request, "Event count") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting events")
-                if "rules" in fp:
+                if "rules" in fp or "object_rules" in fp:
                     processed = _shadow_log_statistics(db, fp)["num_events"]
                 else:
                     processed, _ = _filtered_event_counts(fp, db)
@@ -1085,15 +1130,25 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         except (ValueError, KeyError, TypeError) as e:
             return Response({"error": f"Invalid filters: {e}"}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Object-level conditions are beyond the library's filter stack; count
+        # those in the same filter shadow the analyses read.
+        has_object_rules = any(
+            isinstance(f, dict) and f.get("enabled", True) and f.get("type") == "object_rules"
+            for f in filters_data
+        )
+
         try:
             with job_scope(request, "Applying filter") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting filtered events and objects")
-                _, stats = apply_filter_stack(
-                    db,
-                    filter_stack,
-                    stats_only=True,
-                    sql_resolver=sql_rule_resolver(user_file.file.path),
-                )
+                if has_object_rules:
+                    stats = _shadow_filter_stats(db, _fp_from_filter_rules(filters_data))
+                else:
+                    _, stats = apply_filter_stack(
+                        db,
+                        filter_stack,
+                        stats_only=True,
+                        sql_resolver=sql_rule_resolver(user_file.file.path),
+                    )
         except JobCancelled:
             return cancelled_response()
         except FilterRuleError as e:
@@ -1120,8 +1175,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 {"error": "File not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             is_filtered = _has_filter(fp)
             filter_cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
@@ -1229,10 +1284,10 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Conformance runs against the same view of the log the rest of
+        # the tool shows: honor an active global filter.
+        fp = _parse_filter_params(request)
         try:
-            # Conformance runs against the same view of the log the rest of
-            # the tool shows: honor an active global filter.
-            fp = _parse_filter_params(request)
             with job_scope(request, "TOTeM conformance") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Applying filters")
                 with _filter_shadow(db, fp):
@@ -1300,8 +1355,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
             )
 
         model = asset.content_json
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             with job_scope(request, "OCPN flattened replay") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Applying filters")
                 with _filter_shadow(db, fp):
@@ -1569,10 +1624,10 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         leading_object_type = validated.get("leading_object_type")
         execution_column = validated.get("execution_column")
         max_states = validated["max_states"]
+        fp = _parse_filter_params(request)
         try:
             with job_scope(request, "OCCN conformance") as job:
                 try:
-                    fp = _parse_filter_params(request)
                     with _with_ocel_db(user_file, job) as db:
                         job.report(None, "Extracting replay units")
                         with _filter_shadow(db, fp):
@@ -1653,8 +1708,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
             )
             if error is not None:
                 return error
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             with _with_ocel_db(user_file) as db:
                 with _filter_shadow(db, fp):
                     error = self._replay_unit_request_error(db, validated)
@@ -1734,8 +1789,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 {"error": "File not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             is_filtered = _has_filter(fp)
 
             # `discover_mlpa` keys on the file alone — it takes no parameters.
@@ -1794,8 +1849,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         except ValueError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             is_filtered = _has_filter(fp)
 
             # Every parameter is part of the key. Filter params are included so
@@ -2223,8 +2278,8 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 {"error": "File not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             is_filtered = _has_filter(fp)
             filter_cache_params = {f"f_{k}": str(v) for k, v in sorted(fp.items())} if is_filtered else None
 
@@ -2235,8 +2290,9 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
 
             with job_scope(request, "Log statistics") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Counting events and objects")
-                if "rules" in fp:
-                    # Advanced rules only exist as conditions of the shadow.
+                if "rules" in fp or "object_rules" in fp:
+                    # Advanced rules and object conditions only exist as
+                    # conditions of the shadow.
                     result = _shadow_log_statistics(db, fp)
                 else:
                     num_events, num_unique_activities = _filtered_event_counts(fp, db)
@@ -2477,9 +2533,9 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 {"error": "SQL queries are only available for converted (.duckdb) event logs"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Global/local filter params shadow `events` with a filtered view.
+        filter_params = _parse_filter_params(request)
         try:
-            # Global/local filter params shadow `events` with a filtered view.
-            filter_params = _parse_filter_params(request)
             with _sandboxed_query_connection(log_path, filter_params) as conn:
                 cursor = conn.execute(wrapped)
                 columns = [d[0] for d in cursor.description]

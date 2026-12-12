@@ -190,7 +190,14 @@ class Dashboard(models.Model):
     name = models.CharField(max_length=30)
     order_in_project = models.IntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
-    
+    # Dashboard settings: the graph widgets' control pills start collapsed.
+    pills_collapsed = models.BooleanField(default=False)
+    # Dashboard settings: the graph widgets' legends start collapsed.
+    legends_collapsed = models.BooleanField(default=True)
+    # Dashboard settings: the widgets' filter pills (global and local filter,
+    # next to the title) only show while the pointer is over the widget.
+    filter_pills_on_hover = models.BooleanField(default=True)
+
 
 class DashboardComponent(models.Model):
     dashboard = models.ForeignKey(
@@ -374,7 +381,12 @@ class ProcessAreaComponent(DashboardComponent):
 
 
 class TotemMinerComponent(DashboardComponent):
-    pass
+    # The preselected τ: the share of objects a cardinality has to cover to be
+    # shown; the miner's slider starts here. 0.8 is the value it always had.
+    tau = models.FloatField(
+        default=0.8,
+        validators=[MinValueValidator(0.0), MaxValueValidator(1.0)],
+    )
 
 
 class LogStatisticsComponent(DashboardComponent):
@@ -644,6 +656,26 @@ class ProjectComponentFilter(models.Model):
 
     class Meta:
         unique_together = [("user", "project", "component_key")]
+
+class FilterRuleSet(models.Model):
+    """A list of advanced filter rules, stored so requests can name it by key.
+
+    Filters travel as query parameters on every data request. A variant or
+    value selection can list thousands of ids, far more than a request line
+    holds (gunicorn refuses lines over 4 KiB, Django's dev server over 64 KiB),
+    so the frontend registers a large rule list once and sends
+    ``filter_rules_ref=<key>`` instead. The key is a hash of the normalized
+    rules, so the same filter always maps to the same row.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="filter_rule_sets")
+    key = models.CharField(max_length=64)
+    rules = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("user", "key")]
+
 
 class SeedState(models.Model):
     """Records one-off provisioning that must never run twice.
