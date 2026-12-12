@@ -9,6 +9,7 @@ import {
 import { DashboardContext } from "./contexts/DashboardContext"
 import { DevDashboard } from "./components/dev_dashboard";
 import { AnalysisView } from "./components/AnalysisView";
+import { FILLS_PAGE } from "./components/analysisFillsPage";
 import { OccnConformanceView } from "./components/occn-conformance/OccnConformanceView";
 import { TotemConformanceView } from "./components/totem-conformance/TotemConformanceView";
 import { OcpnFlattenedReplayView } from "./components/ocpn-flattened-replay/OcpnFlattenedReplayView";
@@ -111,8 +112,8 @@ export function ProcessOverview() {
             className={
               viewMode.type === 'dashboard'
                 ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
-                : viewMode.type === 'analysis' && viewMode.component === 'ocdfg'
-                  ? // The OC-DFG fills the page like a dashboard widget (AnalysisView).
+                : viewMode.type === 'analysis' && FILLS_PAGE.has(viewMode.component)
+                  ? // These analysis views fill the page like a dashboard widget (AnalysisView).
                     'flex min-h-0 flex-1 flex-col overflow-auto'
                   : 'min-h-0 flex-1 overflow-auto'
             }

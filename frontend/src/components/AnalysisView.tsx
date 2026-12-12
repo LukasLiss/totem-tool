@@ -27,25 +27,18 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePersistedLocalFilter } from "@/hooks/usePersistedLocalFilter";
 import { PillStartCollapsedContext } from "@/components/canvas/pillContext";
+import { FILLS_PAGE } from "@/components/analysisFillsPage";
 
 /**
  * Height of the graph canvases. On a phone a 700px canvas is taller than the
  * screen and leaves no page to grab for scrolling past it, so it is capped to
  * a share of the viewport there.
  */
-const CANVAS_HEIGHT = "min(700px, 70svh)";
 const CANVAS_HEIGHT_CLASS = "h-[min(700px,70svh)]";
 // Cards with a graph canvas get `overflow-hidden pb-0`: the canvas runs to the
 // card's bottom edge (clipped at its rounded corners), so the control pill
 // sits at the bottom of the card, not above an empty strip that cut its shadow.
 
-/**
- * Views whose card fills the page from md up, 10 px from its edges like a
- * dashboard widget (GridStack's default margin); ProcessOverview makes the
- * scroll area a flex column for them, so the heights pass down without
- * percentages.
- */
-const FILLS_PAGE = new Set<string>(["ocdfg"]);
 
 export function AnalysisView() {
   const { viewMode } = useContext(DashboardContext);
@@ -78,12 +71,14 @@ export function AnalysisView() {
     switch (viewMode.component) {
       case "processArea":
         return (
-          <div className="w-full min-w-0 max-w-7xl">
+          // Fills the page like the OC-DFG (see FILLS_PAGE); on a phone the
+          // wrapper keeps the capped canvas height and the card fills that.
+          <div className={`${CANVAS_HEIGHT_CLASS} w-full min-w-0 md:flex md:h-auto md:flex-col md:[&>*]:min-h-0 md:[&>*]:flex-1`}>
             <ProcessArea
               // A deep link from the asset store opens that composition.
               key={viewMode.openAssetId ?? "process-area"}
               fileId={selectedFile?.id}
-              height={CANVAS_HEIGHT}
+              height="100%"
               initialCompositionAssetId={viewMode.openAssetId ?? null}
               initialLocalFilterParams={processAreaFilter}
               onLocalFilterChange={setProcessAreaFilter}
@@ -127,9 +122,10 @@ export function AnalysisView() {
         );
 
       case "occn":
+        // Fills the page like the OC-DFG (see FILLS_PAGE).
         return (
-          <div className="w-full min-w-0 max-w-7xl">
-            <Card className="gap-0 overflow-hidden pb-0">
+          <div className="w-full min-w-0 md:flex md:flex-col">
+            <Card className="gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -139,7 +135,7 @@ export function AnalysisView() {
                 </div>
                 <CardDescription>Causal net with activity bindings and automatic layout</CardDescription>
               </CardHeader>
-              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0`}>
+              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <ReactFlowProvider>
                   <OCCNVisualizer
                     height="100%"
@@ -181,9 +177,11 @@ export function AnalysisView() {
         );
 
       case "dottedChart":
+        // Fills the page like the OC-DFG (see FILLS_PAGE); overflow-hidden
+        // pb-0 as on the other canvas cards, so the pill sits at the bottom.
         return (
-          <div className="w-full min-w-0 max-w-7xl">
-            <Card className="@container/card gap-0">
+          <div className="w-full min-w-0 md:flex md:flex-col">
+            <Card className="@container/card gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -193,7 +191,7 @@ export function AnalysisView() {
                 </div>
                 <CardDescription>Object-centric event distribution</CardDescription>
               </CardHeader>
-              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0`}>
+              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <DottedChart
                   fileId={selectedFile?.id}
                   xAxis={{ type: "time" }}
@@ -214,9 +212,10 @@ export function AnalysisView() {
         );
 
       case 'ocPetriNet':
+        // Fills the page like the OC-DFG (see FILLS_PAGE).
         return (
-          <div className="w-full min-w-0 max-w-7xl">
-            <Card className="gap-0 overflow-hidden pb-0">
+          <div className="w-full min-w-0 md:flex md:flex-col">
+            <Card className="gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -228,7 +227,7 @@ export function AnalysisView() {
                   Object-Centric Petri Net discovered from the event log
                 </CardDescription>
               </CardHeader>
-              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0`}>
+              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <OCPNVisualizer
                   height="100%"
                   fileId={selectedFile?.id}
@@ -244,10 +243,12 @@ export function AnalysisView() {
 
       case 'totemMiner':
         return (
-          <div className="w-full min-w-0 max-w-7xl">
+          // Fills the page like the OC-DFG (see FILLS_PAGE and the process areas above).
+          <div className={`${CANVAS_HEIGHT_CLASS} w-full min-w-0 md:flex md:h-auto md:flex-col md:[&>*]:min-h-0 md:[&>*]:flex-1`}>
             <TotemMiner
+              variant="analysis"
               fileId={selectedFile?.id}
-              height={CANVAS_HEIGHT}
+              height="100%"
               filterEnabled={filterEnabled}
               onToggleFilter={toggleFilter}
               initialLocalFilterParams={totemMinerFilter}

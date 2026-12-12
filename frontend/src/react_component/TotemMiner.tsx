@@ -21,6 +21,8 @@ export type TotemMinerProps = {
   onLocalFilterChange?: (params: Record<string, string>) => void;
   /** τ the slider starts at (the dashboard's preselection); the slider takes over afterwards. */
   initialTau?: number;
+  /** On the Analysis page the card keeps its rounded corners when it fills its container. */
+  variant?: 'analysis' | 'dashboard';
 };
 
 import { API_BASE_URL } from '../config/api';
@@ -38,6 +40,7 @@ export default function TotemMiner({
   initialLocalFilterParams,
   onLocalFilterChange,
   initialTau = DEFAULT_TAU,
+  variant = 'dashboard',
 }: TotemMinerProps) {
   const [relayoutSignal, setRelayoutSignal] = useState(0);
   const [tau, setTau] = useState(initialTau);
@@ -137,7 +140,7 @@ export default function TotemMiner({
 
   return (
     <Card
-      className={`@container/card w-full flex flex-col gap-0 py-0 overflow-hidden ${fillContainer ? 'h-full rounded-none' : ''}`}
+      className={`@container/card w-full flex flex-col gap-0 py-0 overflow-hidden ${fillContainer ? `h-full${variant === 'dashboard' ? ' rounded-none' : ''}` : ''}`}
     >
       <CardContent
         className={`p-0 ${fillContainer ? 'flex-1 min-h-0' : ''}`}

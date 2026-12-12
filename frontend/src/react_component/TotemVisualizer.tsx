@@ -94,6 +94,8 @@ import { prefersReducedMotion } from '@/components/canvas/viewGlide';
 
 /** Every committed slider change is a backend round-trip; don't fire per pixel. */
 const PROCESS_AREA_PARAM_DEBOUNCE_MS = 350;
+/** Quiet time after the last pan / zoom step before the diagram is redrawn sharply. */
+const VIEW_SETTLE_MS = 300;
 
 export type TotemVisualizerControls = {
   processAreaScale: number;
@@ -4478,6 +4480,17 @@ function TotemVisualizer({
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
   const [viewZoom, setViewZoom] = useState(1);
+  // True while the view pans or zooms and shortly after. Only then is the
+  // diagram promoted with `will-change: transform`: a promoted layer keeps the
+  // bitmap it was drawn at and only resamples it, so at a zoom other than 1 the
+  // text stays blurry (most visibly on 1x screens). At rest the browser redraws
+  // it sharply at the current zoom.
+  const [viewMoving, setViewMoving] = useState(false);
+  useEffect(() => {
+    setViewMoving(true);
+    const timer = window.setTimeout(() => setViewMoving(false), VIEW_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [panX, panY, viewZoom]);
   // The lock: the page scrolls over the model; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
   const lock = useCanvasLock(true);
   // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
@@ -5889,7 +5902,7 @@ function TotemVisualizer({
             left: 0,
             transformOrigin: '0 0',
             transform: `translate(${panX}px, ${panY}px) scale(${viewZoom})`,
-            willChange: 'transform',
+            willChange: viewMoving || isPanning ? 'transform' : 'auto',
             // Loaded but not yet fitted into view: hidden, then (once fitted)
             // shown, the first time per log fading in. Opacity only, which the
             // browser animates by itself without re-rendering, and which
