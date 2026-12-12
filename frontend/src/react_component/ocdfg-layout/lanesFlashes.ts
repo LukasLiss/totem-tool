@@ -1,6 +1,6 @@
 /**
  * The lanes' start and end flashes (the timing is shared with the metro map:
- * terminalFlashes). While the animation runs, LabCanvas draws the start and
+ * terminalFlashes). While the animation runs, LanesCanvas draws the start and
  * end places dimmed, like the arcs; a flash shows the line and the place as
  * drawn, at full strength over their dimmed selves: copies of the canvas'
  * own elements (data-arc-id, data-node-id), so heads, dashes and the

@@ -63,9 +63,8 @@ describe('stored layout preferences', () => {
     expect(options.direction).toBe('LR');
   });
 
-  it('reads and validates the arc strength by duration switch', () => {
-    expect(parseStoredLayout({ version: 1, options: { arcDurationShade: true } })).toEqual({ arcDurationShade: true });
-    expect(parseStoredLayout({ version: 1, options: { arcDurationShade: 'yes' } })).toBeNull();
+  it('skips the retired arc strength by duration switch, keeping the rest of the entry', () => {
+    expect(parseStoredLayout({ version: 1, options: { arcLabels: 'frequency', arcDurationShade: true } })).toEqual({ arcLabels: 'frequency' });
   });
 
   it('skips the retired metro layout choice, keeping the rest of the entry', () => {
@@ -76,22 +75,22 @@ describe('stored layout preferences', () => {
 describe('withStoredOptions (settings popup)', () => {
   it('adds options to a stored entry and keeps the others', () => {
     const stored = { version: 1, options: { rankGap: 80 } };
-    expect(withStoredOptions(stored, { arcLabels: 'frequency', arcDurationShade: true })).toEqual({
+    expect(withStoredOptions(stored, { arcLabels: 'frequency', showFrequencies: false })).toEqual({
       version: 1,
-      options: { rankGap: 80, arcLabels: 'frequency', arcDurationShade: true },
+      options: { rankGap: 80, arcLabels: 'frequency', showFrequencies: false },
     });
   });
 
   it('leaves out options set back to their defaults, and gives null when nothing is left', () => {
-    const stored = { version: 1, options: { arcLabels: 'frequency', arcDurationShade: true } };
-    expect(withStoredOptions(stored, { arcLabels: 'none', arcDurationShade: false })).toBeNull();
-    expect(withStoredOptions(null, { arcLabels: 'none', arcDurationShade: false })).toBeNull();
+    const stored = { version: 1, options: { arcLabels: 'frequency', showFrequencies: false } };
+    expect(withStoredOptions(stored, { arcLabels: 'none', showFrequencies: true })).toBeNull();
+    expect(withStoredOptions(null, { arcLabels: 'none', showFrequencies: true })).toBeNull();
   });
 
   it('starts over from an unusable entry', () => {
-    expect(withStoredOptions({ version: 99, options: {} }, { arcDurationShade: true })).toEqual({
+    expect(withStoredOptions({ version: 99, options: {} }, { showFrequencies: false })).toEqual({
       version: 1,
-      options: { arcDurationShade: true },
+      options: { showFrequencies: false },
     });
   });
 });

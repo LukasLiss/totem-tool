@@ -1,7 +1,28 @@
-/** The option controls of the OC-DFG layout panel, grouped by aspect. */
+/**
+ * The option controls of the OC-DFG layout panel. `section` picks which:
+ *  - `lanes`: the lanes' main settings (LANES_MAIN_OPTIONS), one flat list;
+ *  - `advanced`: every other lanes option, grouped by aspect;
+ *  - `metro`: the options the metro map reads (METRO_OPTIONS), grouped,
+ *    but those of its "Advanced" section;
+ *  - `metroAdvanced`: those (METRO_ADVANCED_OPTIONS), one flat list.
+ */
+import { Fragment } from 'react';
 import { ArrowDown, ArrowUp, LayoutGrid } from 'lucide-react';
-import { ASPECTS, METRO_ASPECTS, NUMERIC_BOUNDS, type Aspect, type AspectGroup, type NumericOption } from './options';
+import {
+  ASPECT_BY_KEY,
+  ASPECTS,
+  LANES_MAIN_OPTIONS,
+  METRO_ADVANCED_OPTIONS,
+  METRO_ASPECTS,
+  METRO_ONLY_OPTIONS,
+  NUMERIC_BOUNDS,
+  type Aspect,
+  type AspectGroup,
+  type NumericOption,
+} from './options';
 import type { LayoutOptions } from './types';
+
+export type ControlSection = 'lanes' | 'advanced' | 'metro' | 'metroAdvanced';
 
 interface ControlPanelProps {
   options: LayoutOptions;
@@ -10,14 +31,16 @@ interface ControlPanelProps {
   /** Current lane order (left to right) for the manual reordering list. */
   laneOrder?: string[];
   colors?: Record<string, string>;
-  /** The metro style: only the options it reads (see metroDfgLayout). */
-  metro?: boolean;
+  section: ControlSection;
 }
 
 const GROUPS: AspectGroup[] = ['Structure', 'Object types', 'Arcs', 'Look'];
+/** The metro map's groups outside "Advanced": its structure options are all there (METRO_ADVANCED_OPTIONS). */
+const METRO_GROUPS: AspectGroup[] = ['Arcs', 'Look'];
 
-export default function ControlPanel({ options, onChange, onGallery, laneOrder = [], colors = {}, metro = false }: ControlPanelProps) {
+export default function ControlPanel({ options, onChange, onGallery, laneOrder = [], colors = {}, section }: ControlPanelProps) {
   const o = options;
+  const metro = section === 'metro';
   const range = (key: NumericOption, label: string, format: (v: number) => string, hint?: string, onValue?: (v: number) => void) => (
     <Range
       label={label}
@@ -37,43 +60,75 @@ export default function ControlPanel({ options, onChange, onGallery, laneOrder =
     [order[i], order[j]] = [order[j], order[i]];
     onChange({ laneOrder: 'manual', manualLaneOrder: order });
   };
+  const aspect = (key: keyof LayoutOptions) => {
+    const a = ASPECT_BY_KEY[key]!;
+    return <AspectSelect key={a.key} aspect={a} value={String(o[a.key])} onChange={onChange} onGallery={section === 'advanced' ? onGallery : undefined} />;
+  };
+  const noiseRange = () =>
+    o.blockDetection === 'light' &&
+    range('blockNoise', 'Noise threshold (IMf)', (v) => `${Math.round(v * 100)} %`, "Arcs lighter than this share of their source's heaviest outgoing arc are ignored while searching cuts.");
+  const showFrequencies = <Toggle label="Show frequencies" checked={o.showFrequencies} onChange={(v) => onChange({ showFrequencies: v })} />;
+
+  if (section === 'metroAdvanced') {
+    return (
+      <div className="flex flex-col gap-2.5 rounded-md border border-slate-200 bg-white p-3 text-xs" data-testid="layout-advanced-controls">
+        {ASPECTS.filter((a) => METRO_ADVANCED_OPTIONS.has(a.key)).map((a) => (
+          <Fragment key={a.key}>
+            {aspect(a.key)}
+            {a.key === 'blockDetection' && noiseRange()}
+          </Fragment>
+        ))}
+      </div>
+    );
+  }
+
+  if (section === 'lanes') {
+    return (
+      <div className="flex flex-col gap-2.5 rounded-md border border-slate-200 bg-white p-3 text-xs" data-testid="layout-controls">
+        {aspect('direction')}
+        {aspect('laneOrder')}
+        {laneOrder.length > 1 && (
+          <div className="flex flex-col gap-0.5" data-testid="layout-lane-order">
+            <span className="font-medium text-slate-700">Lanes (left to right)</span>
+            {laneOrder.map((t, i) => (
+              <div key={t} className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colors[t] ?? '#64748b' }} />
+                <span className="flex-1 truncate text-slate-700">{t}</span>
+                <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30" disabled={i === 0} onClick={() => moveLane(t, -1)} aria-label={`Move ${t} left`}>
+                  <ArrowUp className="h-3 w-3 -rotate-90" />
+                </button>
+                <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30" disabled={i === laneOrder.length - 1} onClick={() => moveLane(t, 1)} aria-label={`Move ${t} right`}>
+                  <ArrowDown className="h-3 w-3 -rotate-90" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {showFrequencies}
+        <Toggle label="Frequency labels on arcs" checked={o.arcLabels === 'frequency'} onChange={(v) => onChange({ arcLabels: v ? 'frequency' : 'none' })} />
+      </div>
+    );
+  }
+
+  const offered = (a: Aspect) =>
+    metro ? METRO_ASPECTS.has(a.key) && !METRO_ADVANCED_OPTIONS.has(a.key) : !METRO_ONLY_OPTIONS.has(a.key) && !LANES_MAIN_OPTIONS.has(a.key);
   return (
-    <div className="flex flex-col gap-2 text-xs" data-testid="layout-controls">
-      {(metro ? GROUPS.filter((g) => g !== 'Object types') : GROUPS).map((group) => (
+    <div className="flex flex-col gap-2 text-xs" data-testid={metro ? 'layout-controls' : 'layout-advanced-controls'}>
+      {(metro ? METRO_GROUPS : GROUPS).map((group) => (
         <details key={group} open className="rounded-md border border-slate-200 bg-white">
           <summary className="cursor-pointer select-none px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             {group}
           </summary>
           <div className="flex flex-col gap-2.5 px-3 pb-3">
-            {ASPECTS.filter((a) => a.group === group && (metro ? METRO_ASPECTS.has(a.key) : !a.metroOnly)).map((aspect) => (
-              <AspectSelect key={aspect.key} aspect={aspect} value={String(o[aspect.key])} onChange={onChange} onGallery={onGallery} />
-            ))}
+            {ASPECTS.filter((a) => a.group === group && offered(a)).map((a) => aspect(a.key))}
             {group === 'Structure' && (
               <>
-                {o.blockDetection === 'light' &&
-                  range('blockNoise', 'Noise threshold (IMf)', (v) => `${Math.round(v * 100)} %`, "Arcs lighter than this share of their source's heaviest outgoing arc are ignored while searching cuts.")}
-                {!metro && range('rankGap', 'Layer gap', px)}
+                {noiseRange()}
+                {range('rankGap', 'Layer gap', px)}
               </>
             )}
             {group === 'Object types' && !metro && (
               <>
-                {laneOrder.length > 1 && (
-                  <div className="flex flex-col gap-0.5" data-testid="layout-lane-order">
-                    <span className="font-medium text-slate-700">Lanes (left to right)</span>
-                    {laneOrder.map((t, i) => (
-                      <div key={t} className="flex items-center gap-1.5">
-                        <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colors[t] ?? '#64748b' }} />
-                        <span className="flex-1 truncate text-slate-700">{t}</span>
-                        <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30" disabled={i === 0} onClick={() => moveLane(t, -1)} aria-label={`Move ${t} left`}>
-                          <ArrowUp className="h-3 w-3 -rotate-90" />
-                        </button>
-                        <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30" disabled={i === laneOrder.length - 1} onClick={() => moveLane(t, 1)} aria-label={`Move ${t} right`}>
-                          <ArrowDown className="h-3 w-3 -rotate-90" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
                 {range('nodeGap', 'Gap between nodes', px)}
                 {range('laneGap', 'Gap between lanes', px)}
                 <Toggle label="Show lanes" checked={o.showLanes} onChange={(v) => onChange({ showLanes: v })} />
@@ -89,24 +144,17 @@ export default function ControlPanel({ options, onChange, onGallery, laneOrder =
                 {range('arrowSize', 'Arrow size', (v) => `${v.toFixed(2)}×`)}
                 {range('arcOpacity', 'Opacity', (v) => `${Math.round(v * 100)} %`)}
                 <Toggle label="White halo (crossings read over/under)" checked={o.arcHalo} onChange={(v) => onChange({ arcHalo: v })} />
-                <Toggle label="Frequency labels on arcs" checked={o.arcLabels === 'frequency'} onChange={(v) => onChange({ arcLabels: v ? 'frequency' : 'none' })} />
-                <Toggle label="Arc strength by duration (faint = fast, strong = slow)" checked={o.arcDurationShade} onChange={(v) => onChange({ arcDurationShade: v })} />
               </>
             )}
-            {group === 'Look' && (
-              <>
-                {!metro && <Toggle label="Node width fits label" checked={o.fitNodeWidth} onChange={(v) => onChange({ fitNodeWidth: v })} />}
-                <Toggle label="Show frequencies" checked={o.showFrequencies} onChange={(v) => onChange({ showFrequencies: v })} />
-                {metro && (
-                  <Toggle
-                    label="Highlight connections on hover"
-                    checked={o.metroHoverFocus}
-                    onChange={(v) => onChange({ metroHoverFocus: v })}
-                  />
-                )}
-                {!metro && <Toggle label="Show layers (debug)" checked={o.showRanks} onChange={(v) => onChange({ showRanks: v })} />}
-              </>
-            )}
+            {group === 'Look' &&
+              (metro ? (
+                showFrequencies
+              ) : (
+                <>
+                  <Toggle label="Node width fits label" checked={o.fitNodeWidth} onChange={(v) => onChange({ fitNodeWidth: v })} />
+                  <Toggle label="Show layers (debug)" checked={o.showRanks} onChange={(v) => onChange({ showRanks: v })} />
+                </>
+              ))}
           </div>
         </details>
       ))}
@@ -126,7 +174,7 @@ function AspectSelect({
   onGallery?: (aspect: Aspect) => void;
 }) {
   const current = aspect.choices.find((c) => c.value === value);
-  const id = `lab-${aspect.key}`;
+  const id = `layout-${aspect.key}`;
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between">

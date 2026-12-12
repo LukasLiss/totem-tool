@@ -4,6 +4,7 @@ import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 import { DashboardContext } from "@/contexts/DashboardContext";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -56,10 +57,12 @@ export function AnalysisView() {
   const [processAreaFilter, setProcessAreaFilter] = usePersistedLocalFilter(projectId, "processArea");
   const [orgaMiningFilter, setOrgaMiningFilter] = usePersistedLocalFilter(projectId, "orgaMining");
   const [ocHandoverFilter, setOcHandoverFilter] = usePersistedLocalFilter(projectId, "ocHandover");
-  // The OC-DFG layout is stored with the project (shared with the overview).
+  // The OC-DFG layout is stored with the project (the overview keeps its own).
   const viewComponent = viewMode.type === "analysis" ? viewMode.component : null;
   // The OC-DFG's animation card goes into its card's header (an overlay over the card).
   const [ocdfgAnimationHost, setOcdfgAnimationHost] = useState<HTMLDivElement | null>(null);
+  // Its Lanes/Metro switch goes into the header's top right, as the process areas' source chip.
+  const [ocdfgStyleHost, setOcdfgStyleHost] = useState<HTMLDivElement | null>(null);
   const ocdfgLayout = useProjectLayoutStorage(
     viewComponent === "ocdfg" ? selectedFile?.project : undefined,
     OCDFG_PROJECT_LAYOUT_KEY,
@@ -102,6 +105,10 @@ export function AnalysisView() {
                   <LocalFilterDropdown fileId={selectedFile?.id} onFilterChange={setOcdfgFilter} value={ocdfgFilter} />
                 </div>
                 <CardDescription>Directly-Follows Graph visualization</CardDescription>
+                {/* Top right: lanes or metro map. */}
+                <CardAction>
+                  <div ref={setOcdfgStyleHost} />
+                </CardAction>
               </CardHeader>
               <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <NewOCDFGVariantsVisualizer
@@ -115,6 +122,7 @@ export function AnalysisView() {
                   onLayoutChange={ocdfgLayout.save}
                   layoutScope={ocdfgLayout.scope}
                   animationHost={ocdfgAnimationHost}
+                  styleSwitchHost={ocdfgStyleHost}
                 />
               </CardContent>
             </Card>

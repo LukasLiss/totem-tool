@@ -297,11 +297,13 @@ describe('computeLayout', () => {
     }
   });
 
+  // On strict lanes ("Lanes & blocks"), the defaults these routings were made for.
+  const strictLanes = withDefaults(PRESETS.find((p) => p.id === 'lanes')!.options);
   it.each(['bezier', 'orthogonal', 'octilinear', 'polyline', 'spline'] as const)(
     'never draws arcs on top of each other with %s routing',
     (edgeStyle) => {
       for (const example of EXAMPLES) {
-        const result = computeLayout(example.build(), { ...DEFAULT_OPTIONS, edgeStyle });
+        const result = computeLayout(example.build(), { ...strictLanes, edgeStyle });
         expect(result.metrics.overlaps, example.id).toBe(0);
       }
     },

@@ -1,6 +1,7 @@
 /**
- * SVG renderer of a lab layout. Draws exactly what the layout computed, so
- * every routing/port/arrow variant is visible as is. Supports pan & zoom
+ * The lanes style's canvas: the SVG of a lanes layout (layout.ts). Draws
+ * exactly what the layout computed, so every routing/port/arrow variant is
+ * visible as is. Supports pan & zoom
  * (interactive mode) or a fixed fit (thumbnails in the gallery).
  */
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -16,7 +17,7 @@ import { arcKey, DIMMED_ARC_OPACITY } from './tokenAnimation';
 import { FOCUS_FADE, graphFocus, useFocusTarget, type FocusTarget, type GraphFocus } from './hoverFocus';
 import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
-export interface LabCanvasHandle {
+export interface LanesCanvasHandle {
   fit: () => void;
   zoom: (factor: number) => void;
   svg: () => SVGSVGElement | null;
@@ -24,7 +25,7 @@ export interface LabCanvasHandle {
 
 export type ViewBox = { x: number; y: number; w: number; h: number };
 
-interface LabCanvasProps {
+interface LanesCanvasProps {
   result: LayoutResult;
   /** Controlled view (e.g. zoom shared between gallery cells). */
   view?: ViewBox | null;
@@ -97,7 +98,7 @@ function zoomedView(v: ViewBox, factor: number, cx?: number, cy?: number): ViewB
 const DRAG_THRESHOLD = 3;
 const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 
-const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas(
+const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function LanesCanvas(
   {
     result,
     options,
@@ -333,21 +334,6 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   const color = (t: string) => colors[t] ?? '#64748b';
   const o = options;
 
-  // "Arc strength by duration": an arc's opacity from its average time, as
-  // the handover graph does it: 0.1 for the fastest (or no time) up to 0.85
-  // for the slowest arc. Null when the option is off.
-  const durationStrength = useMemo(() => {
-    if (!options.arcDurationShade) return null;
-    // Self loops count too: they are arcs with a time of their own.
-    const longest = Math.max(
-      0,
-      ...result.arcs.map((a) => a.avgLeadTime ?? 0),
-      ...result.selfLoops.map((s) => s.avgLeadTime ?? 0),
-    );
-    return (a: { avgLeadTime?: number | null }) =>
-      0.1 + 0.75 * (longest > 0 ? (a.avgLeadTime ?? 0) / longest : 0);
-  }, [options.arcDurationShade, result.arcs, result.selfLoops]);
-
   // The open hand only on the background, where grabbing is what one does:
   // over lines and nodes the arrow, whose tip points exactly (the hand's
   // middle can't tell two neighbouring lines apart). While dragging, the
@@ -445,7 +431,6 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
             color={color(a.type)}
             options={o}
             dim={dimArc(a)}
-            strength={durationStrength?.(a)}
             onEnter={(e) => onHover({ kind: 'arc', arc: a, ...relPos(e) })}
             onLeave={() => onHover(null)}
           />
@@ -486,7 +471,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
           const head = arrowHead(s.points, s.width, o);
           const pts = head ? trimEnd(s.points, head.trim) : s.points;
           return (
-            <g key={`self-${i}`} opacity={dim ? 0.15 : durationStrength?.(s) ?? o.arcOpacity} style={FOCUS_FADE} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
+            <g key={`self-${i}`} opacity={dim ? 0.15 : o.arcOpacity} style={FOCUS_FADE} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
               {o.arcHalo && <path d={pathD(s.points)} fill="none" stroke="#fff" strokeWidth={s.width + 3} />}
               <path d={pathD(pts)} fill="none" stroke={c} strokeWidth={s.width} strokeLinecap="round" />
               {head && <HeadShape head={head} color={c} width={s.width} />}
@@ -549,7 +534,7 @@ const LabCanvas = forwardRef<LabCanvasHandle, LabCanvasProps>(function LabCanvas
   );
 });
 
-export default LabCanvas;
+export default LanesCanvas;
 
 // ---------------------------------------------------------------------------
 
@@ -693,7 +678,6 @@ function ArcShape({
   color,
   options: o,
   dim,
-  strength,
   onEnter,
   onLeave,
 }: {
@@ -701,14 +685,11 @@ function ArcShape({
   color: string;
   options: LayoutOptions;
   dim: boolean;
-  /** "Arc strength by duration": the opacity for this arc's time, instead of the arc opacity. */
-  strength?: number;
   onEnter: (e: React.MouseEvent) => void;
   onLeave: () => void;
 }) {
   const interleave = arc.cls === 'interleave' && o.parallelArcs === 'dimmed';
-  const base = strength ?? o.arcOpacity;
-  const opacity = dim ? 0.08 : interleave ? Math.min(0.45, base) : base;
+  const opacity = dim ? 0.08 : interleave ? Math.min(0.45, o.arcOpacity) : o.arcOpacity;
   const head = arc.arrow && (!arc.mergedGroup || arc.mergedGroup.index === 0) ? arrowHead(arc.points, arc.width, o) : null;
   // A two-way line: a head at its start, too.
   const tail = arc.twoWay && head ? arrowHead([...arc.points].reverse(), arc.width, o) : null;

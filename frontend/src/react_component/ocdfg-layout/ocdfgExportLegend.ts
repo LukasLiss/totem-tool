@@ -7,10 +7,10 @@
  */
 import type { LegendItem, LegendSpec } from '@/components/canvas/exportLegend';
 import { fmtFlash } from '@/components/canvas/playback';
-import { ASPECTS, DEFAULT_OPTIONS, METRO_ASPECTS } from '../options';
-import type { LayoutOptions } from '../types';
+import { ASPECTS, DEFAULT_OPTIONS, METRO_ASPECTS, METRO_ONLY_OPTIONS } from './options';
+import type { LayoutOptions } from './types';
 
-export interface MetroLegendInput {
+export interface OcdfgLegendInput {
   /** All types, in the on-screen legend's order. */
   types: string[];
   colors: Record<string, string>;
@@ -33,7 +33,7 @@ function filterText(mode: 'weight' | 'variants', s: { value: number; max: number
   return s.value < s.max ? `${s.value} of ${s.max} variants` : undefined;
 }
 
-export function metroExportLegend({ types, colors, drawn, sliderMode, slider, options, flashSeconds = null, style = 'metro' }: MetroLegendInput): LegendSpec {
+export function ocdfgExportLegend({ types, colors, drawn, sliderMode, slider, options, flashSeconds = null, style = 'metro' }: OcdfgLegendInput): LegendSpec {
   const typeItems: LegendItem[] = types
     .filter((t) => drawn.has(t))
     .map((t) => ({
@@ -45,7 +45,7 @@ export function metroExportLegend({ types, colors, drawn, sliderMode, slider, op
   const settings: LegendItem[] = [];
   const lanes = style === 'lanes';
   for (const aspect of ASPECTS) {
-    if (lanes ? aspect.metroOnly || options[aspect.key] === DEFAULT_OPTIONS[aspect.key] : !METRO_ASPECTS.has(aspect.key)) continue;
+    if (lanes ? METRO_ONLY_OPTIONS.has(aspect.key) || options[aspect.key] === DEFAULT_OPTIONS[aspect.key] : !METRO_ASPECTS.has(aspect.key)) continue;
     const value = String(options[aspect.key]);
     settings.push({ label: `${aspect.label}:`, value: aspect.choices.find((c) => c.value === value)?.label ?? value });
     // As in the layout panel: the noise threshold only with the light cuts.

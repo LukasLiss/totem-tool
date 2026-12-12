@@ -234,12 +234,13 @@ describe('OcdfgView animation panel', () => {
       expand(utils);
       expect(plotHeight(utils)).toBe(300);
       cleanup();
-      // 500 px view: 500 − 16 top − 24 kept above the pill (in this 0 px wide
-      // test view it counts as below the panel) − 200 for the rest: 260 px.
+      // 500 px view: 500 − 52 top (below the style switch: 16 + 28 + 8) − 24
+      // kept above the pill (in this 0 px wide test view it counts as below
+      // the panel) − 200 for the rest: 224 px.
       viewHeight = 500;
       utils = view({ fileId: 7 });
       await startAnimation(utils);
-      expect(plotHeight(utils)).toBe(260);
+      expect(plotHeight(utils)).toBe(224);
     } finally {
       localStorage.removeItem('ocdfg.animationPanelSize');
       for (const [key, descriptor] of saved) {

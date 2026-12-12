@@ -48,10 +48,12 @@ export interface AnimationPanelProps {
   pillRegion?: PillRegion | null;
   /** The object type highlighted in the legend (hover): the other types' tokens fade. */
   highlightType?: string | null;
-  /** The arcs kept in view while hovering the map (the metro map's hover highlight): tokens on the others fade, as the arcs. */
+  /** The arcs kept in view while hovering the map (the hover highlight, both styles): tokens on the others fade, as the arcs. */
   focusArcs?: ReadonlySet<string> | null;
   /** Where the panel goes instead of the canvas' top right (PlaybackPanel's `host`). */
   host?: HTMLElement | null;
+  /** Distance from the canvas' top (PlaybackPanel's `top`), e.g. below the style switch; its default without. */
+  top?: number;
   /** What the map draws besides the tokens (the metro map's flashes and self loop counts). */
   effects?: AnimationEffects | null;
   /** Set to the playback's handle while there are tokens to show (the video export), else null. */
@@ -80,6 +82,7 @@ export default function AnimationPanel({
   highlightType = null,
   focusArcs = null,
   host = null,
+  top,
   effects = null,
   controlRef,
   recording = false,
@@ -340,6 +343,7 @@ export default function AnimationPanel({
       flash={effects ? { seconds: flashSeconds, onChange: changeFlash } : null}
       pillRegion={pillRegion}
       host={host}
+      top={top}
       sizeKey={PANEL_SIZE_KEY}
       testIdPrefix="ocdfg"
       recording={recording}

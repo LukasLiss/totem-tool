@@ -13,6 +13,7 @@
  *    between the two stations (or like the others / not at all, following the
  *    `parallelArcs` option).
  */
+import type { MetroLayoutOption } from '../options';
 import type { LabArc, LayoutOptions, MetroWidthScope, NodeKind, Pt } from '../types';
 
 export type MetroArcClass = 'forward' | 'back' | 'interleave';
@@ -116,18 +117,8 @@ export const METRO = {
 /** Rough text width without a canvas (tests). */
 export const estimateText: MeasureText = (text, font) => text.length * (font === 'label' ? 6.4 : 5.6);
 
-export type Opts = Pick<
-  LayoutOptions,
-  | 'blockDetection'
-  | 'blockNoise'
-  | 'flowMethod'
-  | 'parallelArcs'
-  | 'hiddenTypes'
-  | 'variantCoverage'
-  | 'arcThreshold'
-  | 'showFrequencies'
-  | 'metroWidthScope'
->;
+/** The options the metro layout reads (METRO_LAYOUT_OPTIONS). */
+export type Opts = Pick<LayoutOptions, MetroLayoutOption>;
 
 /**
  * Width of an arc: the square root of its weight relative to the heaviest

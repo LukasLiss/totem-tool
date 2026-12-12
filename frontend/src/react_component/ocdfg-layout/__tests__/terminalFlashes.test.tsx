@@ -2,7 +2,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import LabCanvas from '../LabCanvas';
+import LanesCanvas from '../LanesCanvas';
 import { fromTraces } from '../graph';
 import { lanesAnimationEffects } from '../lanesFlashes';
 import { computeLayout } from '../layout';
@@ -58,7 +58,7 @@ describe('lanesAnimationEffects', () => {
     const below = createRef<SVGGElement>();
     const above = createRef<SVGGElement>();
     const view = render(
-      <LabCanvas result={result} options={DEFAULT_OPTIONS} colors={{ order: '#2563EB' }} tokenLayerRef={below} pulseLayerRef={above} dimArcs />,
+      <LanesCanvas result={result} options={DEFAULT_OPTIONS} colors={{ order: '#2563EB' }} tokenLayerRef={below} pulseLayerRef={above} dimArcs />,
     );
     // Dimmed while animating, like the arcs.
     const start = view.container.querySelector('[data-node-id="__start__:order"]')!;

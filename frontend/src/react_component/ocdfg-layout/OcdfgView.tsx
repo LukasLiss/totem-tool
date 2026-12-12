@@ -11,12 +11,13 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
 import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
-import { Download, Loader2, LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
+import { ChevronDown, Download, Loader2, LockIcon, MinusIcon, Play, PlusIcon, Route, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { downloadBlob, downloadSvgView, exportFileName } from '@/components/canvas/exportImage';
 import { recordSvgAnimation } from '@/components/canvas/exportVideo';
 import { fmtPlaybackStamp } from '@/components/canvas/playback';
-import { metroExportLegend } from './metro/metroExportLegend';
+import { ocdfgExportLegend } from './ocdfgExportLegend';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -44,10 +45,10 @@ import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 import OcdfgLayoutStatusCard from '../OcdfgLayoutStatusCard';
 import Gallery from './Gallery';
 import { subgraph } from './graph';
-import LabCanvas, { type LabCanvasHandle } from './LabCanvas';
+import LanesCanvas, { type LanesCanvasHandle } from './LanesCanvas';
 import LayoutPanel from './LayoutPanel';
 import { computeLayout } from './layout';
-import { LAYOUT_PANEL_WIDTH, MAX_AUTO_LAYOUT_ARCS, type Aspect } from './options';
+import { LAYOUT_PANEL_WIDTH, MAP_STYLES, MAX_AUTO_LAYOUT_ARCS, type Aspect } from './options';
 import type { LabGraph, LayoutOptions, LayoutResult } from './types';
 import { useLayoutExtras } from './useLayoutExtras';
 import { useLayoutOptions, type SaveLayout } from './useLayoutOptions';
@@ -83,7 +84,18 @@ function fmtVideoLength(seconds: number) {
   const s = Math.round(seconds);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`;
 }
-/** Free places for the control pill: the legend holds the top left, the animation panel the top right. */
+/** Distance of the style switch (top right) from the canvas' edges, without a host. */
+const STYLE_SWITCH_EDGE = 16;
+/** Height of the style switch (h-7), as the process areas' source chip. */
+const STYLE_SWITCH_HEIGHT = 28;
+/** Space between the style switch and the animation card below it. */
+const STYLE_SWITCH_GAP = 8;
+/** Where the animation card starts below the style switch on the canvas. */
+const BELOW_STYLE_SWITCH = STYLE_SWITCH_EDGE + STYLE_SWITCH_HEIGHT + STYLE_SWITCH_GAP;
+/** The style switch's look: the process areas' source chip (ProcessArea). */
+const STYLE_SWITCH_CLASS =
+  'flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background/90 px-2.5 text-xs text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground disabled:opacity-50';
+/** Free places for the control pill: the legend holds the top left, the style switch and the animation panel the top right. */
 const OCDFG_PILL_SPOTS: readonly PillSpot[] = ['bottom-left', 'bottom-right', 'left', 'right'];
 
 export interface OcdfgViewProps {
@@ -117,6 +129,11 @@ export interface OcdfgViewProps {
    * overlay over the analysis card, so it sits in its header.
    */
   animationHost?: HTMLElement | null;
+  /**
+   * Where the quick Lanes/Metro switch goes instead of the canvas' top right,
+   * e.g. the card header's action slot, as the process areas' source chip.
+   */
+  styleSwitchHost?: HTMLElement | null;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
 }
@@ -145,11 +162,12 @@ export default function OcdfgView({
   layoutEditable = true,
   onSizeChange,
   animationHost = null,
+  styleSwitchHost = null,
   children,
 }: OcdfgViewProps) {
   const detail = variant === 'detail';
   const chrome = !detail && showControls;
-  const canvasRef = useRef<LabCanvasHandle>(null);
+  const canvasRef = useRef<LanesCanvasHandle>(null);
 
   // --- layout options -------------------------------------------------------
   const { options, update, reset } = useLayoutOptions(layoutDefaults, storedLayout, saveLayout, layoutScope);
@@ -352,7 +370,7 @@ export default function OcdfgView({
   const legendForExport = () => {
     const arcs = metroLayout ? metroLayout.arcs : result?.arcs;
     return arcs
-      ? metroExportLegend({
+      ? ocdfgExportLegend({
           types,
           colors,
           drawn: new Set(arcs.map((a) => a.type)),
@@ -548,6 +566,49 @@ export default function OcdfgView({
     // The legend swaps between its chip and its panel when it collapses.
   }, [chrome, titleShown, legendCollapsed, types.length]);
 
+  // The quick style switch: in its host (a card header) or top right on the
+  // canvas, where it is measured for the fit like the title.
+  const styleSwitchShown = editable && graph != null;
+  const styleSwitchOnCanvas = styleSwitchShown && !styleSwitchHost;
+  const styleSwitchRef = useRef<HTMLButtonElement | null>(null);
+  const [styleSwitchRect, setStyleSwitchRect] = useState<FitRect | null>(null);
+  useEffect(() => {
+    const el = styleSwitchRef.current;
+    if (!styleSwitchOnCanvas || !el || typeof ResizeObserver === 'undefined') {
+      setStyleSwitchRect(null);
+      return;
+    }
+    const measure = () => {
+      const next = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
+      setStyleSwitchRect((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    // Its left edge follows the canvas' width.
+    if (wrapRef.current) observer.observe(wrapRef.current);
+    return () => observer.disconnect();
+  }, [styleSwitchOnCanvas]);
+  // Both in the same card (switch in its header, animation card over it): the
+  // animation card starts below the switch.
+  const [hostedAnimationTop, setHostedAnimationTop] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const el = styleSwitchRef.current;
+    if (!styleSwitchShown || !styleSwitchHost || !animationHost || !el || typeof ResizeObserver === 'undefined') {
+      setHostedAnimationTop(undefined);
+      return;
+    }
+    const measure = () => {
+      const top = Math.round(el.getBoundingClientRect().bottom - animationHost.getBoundingClientRect().top + STYLE_SWITCH_GAP);
+      setHostedAnimationTop((prev) => (prev === top ? prev : top));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(animationHost);
+    return () => observer.disconnect();
+  }, [styleSwitchShown, styleSwitchHost, animationHost]);
+
   // The fit mode (the fit button pressed): the graph is placed clear of the
   // canvas controls (see bestFit: only the view, never the layout), centred
   // while it has room and moved or shrunk only as far as a control would
@@ -566,6 +627,8 @@ export default function OcdfgView({
             ? [legendCollapsed ? { ...chromeRects.legend, corner: true } : { ...chromeRects.legend, optional: true }]
             : []),
           ...(chrome && pillRegion ? [pillRect(pillRegion)] : []),
+          // The style switch: a chip in the header row, top right.
+          ...(styleSwitchOnCanvas && styleSwitchRect ? [{ ...styleSwitchRect, header: true }] : []),
         ];
   const fitKey = `${options.mapStyle}|${options.direction}|${types.join(',')}`;
 
@@ -600,7 +663,7 @@ export default function OcdfgView({
           fadeHidden={fadeHidden}
           onSized={revealGraph}
           highlightType={recording ? null : hoverType}
-          hoverFocus={deferredOptions.metroHoverFocus && !recording}
+          hoverFocus={!recording}
           tokenLayerRef={tokensShown ? tokenLayer : undefined}
           pulseLayerRef={tokensShown ? pulseLayer : undefined}
           dimArcs={dimForTokens}
@@ -608,7 +671,7 @@ export default function OcdfgView({
         />
       )}
       {!metro && result && result.nodes.length > 0 && (
-        <LabCanvas
+        <LanesCanvas
           ref={canvasRef}
           result={result}
           options={deferredOptions}
@@ -734,6 +797,51 @@ export default function OcdfgView({
 
         </div>
       )}
+
+      {styleSwitchShown &&
+        (() => {
+          // Lanes or metro, quickly: the same option as the layout panel's switch, stored with this view only.
+          const label = MAP_STYLES.find((st) => st.value === options.mapStyle)?.label;
+          const menu = (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  ref={styleSwitchRef}
+                  type="button"
+                  disabled={recording}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  aria-label={`Map style: ${label}`}
+                  title="Lanes or metro map (this view only)"
+                  data-testid="ocdfg-style-switch"
+                  className={STYLE_SWITCH_CLASS}
+                  style={
+                    styleSwitchHost
+                      ? undefined
+                      : { position: 'absolute', top: STYLE_SWITCH_EDGE, right: STYLE_SWITCH_EDGE, zIndex: 15 }
+                  }
+                >
+                  <Route className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{label}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuRadioGroup value={options.mapStyle} onValueChange={(v) => update({ mapStyle: v as LayoutOptions['mapStyle'] })}>
+                  {MAP_STYLES.map((st) => (
+                    <DropdownMenuRadioItem key={st.value} value={st.value} className="items-start">
+                      <span className="flex flex-col gap-0.5">
+                        <span className="text-xs font-medium">{st.label}</span>
+                        <span className="text-[11px] leading-snug text-muted-foreground">{st.hint}</span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          );
+          return styleSwitchHost ? createPortal(menu, styleSwitchHost) : menu;
+        })()}
 
       {/* Only with a graph (also while every type is hidden in the legend):
           before it the status in the middle holds what there is to do. */}
@@ -891,6 +999,8 @@ export default function OcdfgView({
           onClose={() => setAnimationOpen(false)}
           pillRegion={pillRegion}
           host={animationHost}
+          // Below the style switch, on the canvas or in the card holding both.
+          top={styleSwitchOnCanvas && !animationHost ? BELOW_STYLE_SWITCH : animationHost ? hostedAnimationTop : undefined}
           highlightType={recording ? null : hoverType}
           active={tokensOn}
           onStop={() => {

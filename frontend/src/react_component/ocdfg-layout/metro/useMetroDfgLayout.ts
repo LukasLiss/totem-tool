@@ -6,8 +6,9 @@
  * computed.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { METRO_LAYOUT_OPTIONS } from '../options';
 import type { LabGraph, LayoutExtras, LayoutOptions } from '../types';
-import { estimateText, type MeasureText, type MetroDfgLayout } from './metroDfgLayout';
+import { estimateText, type MeasureText, type MetroDfgLayout, type Opts } from './metroDfgLayout';
 import { layoutMetroGrid } from './metroGridLayout';
 
 export const METRO_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -35,15 +36,12 @@ export type MetroLayoutState =
 
 /** `graph` null: nothing to lay out (another style, or a held graph). */
 export function useMetroDfgLayout(graph: LabGraph | null, options: LayoutOptions, extras: LayoutExtras): MetroLayoutState {
-  // Only the options the metro layout reads start a new layout.
-  const { blockDetection, blockNoise, flowMethod, parallelArcs, hiddenTypes, variantCoverage, arcThreshold, showFrequencies, metroWidthScope } =
-    options;
-  const opts = useMemo(
-    () => ({ blockDetection, blockNoise, flowMethod, parallelArcs, hiddenTypes, variantCoverage, arcThreshold, showFrequencies, metroWidthScope }),
-    // hiddenTypes by content: the options object is rebuilt on every change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [blockDetection, blockNoise, flowMethod, parallelArcs, JSON.stringify(hiddenTypes), variantCoverage, arcThreshold, showFrequencies, metroWidthScope],
-  );
+  // Only the options the metro layout reads (METRO_LAYOUT_OPTIONS) start a
+  // new layout, compared by content: the options object is rebuilt on every change.
+  const picked = Object.fromEntries(METRO_LAYOUT_OPTIONS.map((k) => [k, options[k]])) as Opts;
+  const optsKey = JSON.stringify(picked);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const opts = useMemo(() => picked, [optsKey]);
   const [state, setState] = useState<MetroLayoutState>({ status: 'idle', layout: null });
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 /**
  * Pan & zoom canvas of the metro OC-DFG (MetroDfgSvg). The view behaves like
- * LabCanvas's: the fit mode clear of the canvas controls, gliding zoom and
+ * LanesCanvas's: the fit mode clear of the canvas controls, gliding zoom and
  * fit buttons, the shared gestures and the fade-in.
  */
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
@@ -10,7 +10,7 @@ import { createViewGlide } from '@/components/canvas/viewGlide';
 import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { HoverTooltip, type TooltipRow } from '../../MetricTooltip';
 import { bestFit, type FitRect } from '../fitMargins';
-import type { LabCanvasHandle } from '../LabCanvas';
+import type { LanesCanvasHandle } from '../LanesCanvas';
 import type { MetroArc, MetroDfgLayout } from './metroDfgLayout';
 import { graphFocus, stationNeighbours, useFocusTarget, type FocusTarget, type GraphFocus, type Neighbour } from '../hoverFocus';
 import { MetroDfgDefs, MetroDfgSvg, type MetroHover } from './MetroDfgSvg';
@@ -56,7 +56,7 @@ function zoomedView(v: ViewBox, factor: number, cx?: number, cy?: number): ViewB
   return { x: px - ((px - v.x) * w) / v.w, y: py - ((py - v.y) * h) / v.h, w, h };
 }
 
-const MetroDfgCanvas = forwardRef<LabCanvasHandle, Props>(function MetroDfgCanvas(
+const MetroDfgCanvas = forwardRef<LanesCanvasHandle, Props>(function MetroDfgCanvas(
   {
     layout,
     colors,

@@ -41,6 +41,8 @@ interface NewOCDFGVariantsVisualizerProps {
   layoutScope?: string;
   /** Where the animation card goes instead of the canvas' top right (OcdfgView). */
   animationHost?: HTMLElement | null;
+  /** Where the quick Lanes/Metro switch goes instead of the canvas' top right (OcdfgView). */
+  styleSwitchHost?: HTMLElement | null;
 }
 
 /**
@@ -68,6 +70,7 @@ function NewOCDFGVariantsVisualizer({
   onLayoutChange,
   layoutScope,
   animationHost,
+  styleSwitchHost,
 }: NewOCDFGVariantsVisualizerProps) {
   const filterVersion = useFilterVersion();
   const effectiveFilterVersion = filterEnabled ? filterVersion : 0;
@@ -156,6 +159,7 @@ function NewOCDFGVariantsVisualizer({
       layoutEditable={!detail}
       onSizeChange={onSizeChange}
       animationHost={animationHost}
+      styleSwitchHost={styleSwitchHost}
     >
       {loading && (
         <WidgetStatus

@@ -131,8 +131,6 @@ export interface LayoutOptions {
   widthNormalization: WidthNormalization;
   /** Metro style: line widths scaled within each object type, or on one scale for the whole map. */
   metroWidthScope: MetroWidthScope;
-  /** Metro style: pointing at an activity, a line or a terminal keeps its connections in view and fades the rest. */
-  metroHoverFocus: boolean;
   minWidth: number;
   maxWidth: number;
   arrowStyle: ArrowStyle;
@@ -140,12 +138,6 @@ export interface LayoutOptions {
   arcHalo: boolean;
   arcOpacity: number;
   arcLabels: ArcLabels;
-  /**
-   * Arc strength by duration: each arc keeps its object type's color, its
-   * opacity follows its average time (faint = fast, strong = slow), like
-   * the handover graph's time metric.
-   */
-  arcDurationShade: boolean;
   // Nodes
   nodeStyle: NodeStyle;
   terminalStyle: TerminalStyle;

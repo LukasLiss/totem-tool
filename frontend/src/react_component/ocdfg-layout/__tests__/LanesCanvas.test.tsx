@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import LabCanvas from '../LabCanvas';
+import LanesCanvas from '../LanesCanvas';
 import { fromTraces } from '../graph';
 import { computeLayout } from '../layout';
 import { DEFAULT_OPTIONS } from '../options';
@@ -17,7 +17,7 @@ const colors = { order: '#2563EB', item: '#10B981' };
 
 function setup(options = DEFAULT_OPTIONS, onFocusChange?: (arcs: ReadonlySet<string> | null) => void) {
   const result = computeLayout(graph, options);
-  const view = render(<LabCanvas result={result} options={options} colors={colors} onFocusChange={onFocusChange} />);
+  const view = render(<LanesCanvas result={result} options={options} colors={colors} onFocusChange={onFocusChange} />);
   const node = (id: string) => view.container.querySelector(`[data-node-id="${CSS.escape(id)}"]`)!;
   const arc = (id: string) => view.container.querySelector(`[data-arc-id="${CSS.escape(id)}"]`)!;
   const opacity = (el: Element) => Number(el.getAttribute('opacity'));
@@ -26,7 +26,7 @@ function setup(options = DEFAULT_OPTIONS, onFocusChange?: (arcs: ReadonlySet<str
 
 afterEach(cleanup);
 
-describe('LabCanvas hover highlighting', () => {
+describe('LanesCanvas hover highlighting', () => {
   it('highlights only the arcs and activities of a type while its lane title is hovered', () => {
     const { view, node, arc, opacity } = setup();
     const title = view.getByTestId('lane-title-item');
@@ -81,7 +81,7 @@ describe('LabCanvas hover highlighting', () => {
     const looping = fromTraces({ order: [[['place', 'pay', 'pay', 'ship'], 4]] });
     const result = computeLayout(looping, DEFAULT_OPTIONS);
     const onFocusChange = vi.fn();
-    const view = render(<LabCanvas result={result} options={DEFAULT_OPTIONS} colors={colors} onFocusChange={onFocusChange} />);
+    const view = render(<LanesCanvas result={result} options={DEFAULT_OPTIONS} colors={colors} onFocusChange={onFocusChange} />);
     const loop = view.container.querySelector('[data-self-loop="pay@order"]')!;
     fireEvent.mouseEnter(loop);
     const arc = view.container.querySelector('[data-arc-id="place→pay@order"]')!;
@@ -115,35 +115,7 @@ describe('LabCanvas hover highlighting', () => {
   });
 });
 
-describe('LabCanvas arc strength by duration', () => {
-  // place→pay takes twice as long as pick→ship; the other arcs have no time.
-  const timed = {
-    ...graph,
-    arcs: graph.arcs.map((a) => ({
-      ...a,
-      avgLeadTime: a.id === 'place→pay@order' ? 3600 : a.id === 'pick→ship@item' ? 1800 : null,
-    })),
-  };
-  const draw = (options = DEFAULT_OPTIONS) => {
-    const view = render(<LabCanvas result={computeLayout(timed, options)} options={options} colors={colors} />);
-    return (id: string) => Number(view.container.querySelector(`[data-arc-id="${CSS.escape(id)}"]`)!.getAttribute('opacity'));
-  };
-
-  it('keeps the arc opacity while the switch is off', () => {
-    const opacity = draw();
-    expect(opacity('place→pay@order')).toBe(DEFAULT_OPTIONS.arcOpacity);
-    expect(opacity('pick→ship@item')).toBe(DEFAULT_OPTIONS.arcOpacity);
-  });
-
-  it('draws slower arcs stronger, like the handover graph (0.1 to 0.85)', () => {
-    const opacity = draw({ ...DEFAULT_OPTIONS, arcDurationShade: true });
-    expect(opacity('place→pay@order')).toBeCloseTo(0.85);
-    expect(opacity('pick→ship@item')).toBeCloseTo(0.475);
-    expect(opacity('pay→ship@order')).toBeCloseTo(0.1); // no time
-  });
-});
-
-describe('LabCanvas self loops', () => {
+describe('LanesCanvas self loops', () => {
   // order: place → pay → pay → ship, so pay has a self loop; it takes half as long as place→pay.
   const base = fromTraces({ order: [[['place', 'pay', 'pay', 'ship'], 4]] });
   const looped = {
@@ -154,7 +126,7 @@ describe('LabCanvas self loops', () => {
     })),
   };
   const draw = (options = DEFAULT_OPTIONS) => {
-    const view = render(<LabCanvas result={computeLayout(looped, options)} options={options} colors={colors} />);
+    const view = render(<LanesCanvas result={computeLayout(looped, options)} options={options} colors={colors} />);
     return { view, loop: () => view.container.querySelector('[data-self-loop="pay@order"]')! };
   };
 
@@ -172,14 +144,9 @@ describe('LabCanvas self loops', () => {
     fireEvent.mouseLeave(loop());
     expect(view.queryByText('pay → pay')).toBeNull();
   });
-
-  it('shades a self loop by its time like the other arcs', () => {
-    const { loop } = draw({ ...DEFAULT_OPTIONS, selfLoopStyle: 'cornerRing', arcDurationShade: true });
-    expect(Number(loop().getAttribute('opacity'))).toBeCloseTo(0.475);
-  });
 });
 
-describe('LabCanvas heads "small, one size"', () => {
+describe('LanesCanvas heads "small, one size"', () => {
   // order: place → pay → check, back to pay once, then ship; pay repeats itself once.
   const graph2 = fromTraces({
     order: [
@@ -191,7 +158,7 @@ describe('LabCanvas heads "small, one size"', () => {
   const draw = (arrowStyle: LayoutOptions['arrowStyle'], graph = graph2) => {
     const options = { ...DEFAULT_OPTIONS, crossPlacement: 'columns' as const, arrowStyle };
     const result = computeLayout(graph, options);
-    const view = render(<LabCanvas result={result} options={options} colors={colors} />);
+    const view = render(<LanesCanvas result={result} options={options} colors={colors} />);
     const arc = (id: string) => view.container.querySelector(`[data-arc-id="${CSS.escape(id)}"]`);
     const loop = () => view.container.querySelector('[data-self-loop="pay@order"]');
     return { arc, loop, result };
