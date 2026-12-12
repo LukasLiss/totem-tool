@@ -9,6 +9,10 @@ import { nodeTypes } from "@/editors/ocpn/nodes";
 import { edgeTypes } from "@/editors/ocpn/ArcEdge";
 import { isPlaceNode, type ArcFlowEdge, type OcpnFlowNode, type OcpnObjectType } from "@/editors/ocpn/types";
 import { findDecisionPoints } from "./decisionPoints";
+import { RuleArcEdge, type ArcRules, type RuleArcFlowEdge } from "./RuleArcEdge";
+
+// The editor's arc types, plus the arc that shows rules
+const viewerEdgeTypes = { ...edgeTypes, ruleArc: RuleArcEdge };
 
 const FADED_OPACITY = 0.3;
 const mix = (color: string, percent: number, base: "transparent" | "white") =>
@@ -19,11 +23,13 @@ export function OcpnModelViewer({
   onNodeClick,
   highlightDecisionPoints = false,
   onDecisionPointFocus,
+  arcRules,
 }: {
   model: unknown;
   onNodeClick?: (node: OcpnFlowNode) => void;
   highlightDecisionPoints?: boolean;
   onDecisionPointFocus?: (placeId: string | null) => void;
+  arcRules?: ArcRules;
 }) {
     const [nodes, setNodes] = useState<OcpnFlowNode[]>([]);
     const [edges, setEdges] = useState<ArcFlowEdge[]>([]);
@@ -102,6 +108,8 @@ export function OcpnModelViewer({
             focusedId === null
                 ? nodes
                 : nodes.map((node) => {
+                      // A transition the rules lead to: keep it visible
+                      if (arcRules?.byTransition[node.id] !== undefined) return node;
                       // The focused decision point: a bit less transparent
                       if (node.id === focusedId && isPlaceNode(node)) {
                           const color = node.data.color;
@@ -118,14 +126,23 @@ export function OcpnModelViewer({
                       // Everything else: faded
                       return { ...node, style: { ...node.style, opacity: FADED_OPACITY } };
                   }),
-        [nodes, focusedId]
+        [nodes, focusedId, arcRules]
     );
     const shownEdges = useMemo(
         () =>
-            focusedId === null
-                ? edges
-                : edges.map((edge) => ({ ...edge, style: { ...edge.style, opacity: FADED_OPACITY } })),
-        [edges, focusedId]
+            edges.map((edge): ArcFlowEdge | RuleArcFlowEdge => {
+                // An arc from the decision point with rules: draw it with its rules, not faded
+                const rules =
+                    arcRules && edge.source === arcRules.placeId
+                        ? arcRules.byTransition[edge.target]
+                        : undefined;
+                if (rules) {
+                    return { ...edge, type: "ruleArc", data: { ...edge.data!, rules } };
+                }
+                if (focusedId === null) return edge;
+                return { ...edge, style: { ...edge.style, opacity: FADED_OPACITY } };
+            }),
+        [edges, focusedId, arcRules]
     );
 
     // Clicking a decision point focuses it; clicking it again un-focuses it
@@ -168,7 +185,7 @@ export function OcpnModelViewer({
                     nodes={shownNodes}
                     edges={shownEdges}
                     nodeTypes={nodeTypes}
-                    edgeTypes={edgeTypes}
+                    edgeTypes={viewerEdgeTypes}
                     onNodesChange={onNodesChange}
                     onNodeClick={(_event, node) => handleNodeClick(node as OcpnFlowNode)}
                     onPaneClick={() => {setFocusedId(null); onDecisionPointFocus?.(null);}}

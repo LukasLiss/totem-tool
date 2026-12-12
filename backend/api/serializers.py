@@ -33,6 +33,18 @@ class OCPNFlattenedReplayRequestSerializer(serializers.Serializer):
 
     asset_id = serializers.IntegerField(min_value=1)
 
+class DecisionPointRowsRequestSerializer(serializers.Serializer):
+    """Request of the decision rows of one decision point of an OCPN asset."""
+
+    asset_id = serializers.IntegerField(min_value=1)
+    place_id = serializers.CharField()
+
+class DecisionPointTrainRequestSerializer(DecisionPointRowsRequestSerializer):
+    """Request to train and evaluate a model at one decision point."""
+
+    features = serializers.ListField(child=serializers.CharField(), allow_empty=False)
+    cutoff = serializers.DateField()
+    model = serializers.ChoiceField(choices=["catboost", "decision_tree"])
 
 class OCCNReplayStrategyRequestSerializer(serializers.Serializer):
     """Replay-unit options shared by the conformance and detail endpoints.

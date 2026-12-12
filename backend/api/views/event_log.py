@@ -68,6 +68,17 @@ from totem_lib.ocpn import (
     discover_ocpn_db,
     flattened_token_based_replay_db,
 )
+from totem_lib.decision_mining import (
+    InvalidSplitError,
+    NotADecisionPointError,
+    UnknownFeatureError,
+    UnknownModelError,
+    decision_point_rows_db,
+    object_attributes_of_type,
+    situation_table_db,
+    train_and_evaluate,
+    branch_transitions,
+)
 from totem_lib.ocel.validation import OCELValidationException
 from totem_lib.oc_dotted_chart import (
     get_oc_dotted_chart_columns,
@@ -82,6 +93,8 @@ from ..serializers import (
     ProjectAssetSerializer,
     TotemConformanceRequestSerializer,
     OCPNFlattenedReplayRequestSerializer,
+    DecisionPointRowsRequestSerializer,
+    DecisionPointTrainRequestSerializer,
 )
 from ..cache_utils import get_cached_result, set_cached_result
 from ..jobs import JobCancelled, cancelled_response, job_scope
@@ -943,6 +956,29 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         return Response(types, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["get"])
+    def object_attributes(self, request, pk=None):
+        """Attribute names of one object type: ?object_type=order"""
+        object_type = request.query_params.get("object_type")
+        if not object_type:
+            return Response(
+                {"error": "object_type is required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        try:
+            user_file = self.get_queryset().get(pk=pk)
+        except EventLog.DoesNotExist:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            with _with_ocel_db(user_file) as db:
+                attributes = object_attributes_of_type(db, object_type)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to load OCEL: {e}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(attributes, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"])
     def activities(self, request, pk=None):
         """Returns the sorted list of unique activity names in the event log."""
         try:
@@ -1291,6 +1327,141 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 "asset_id": asset.pk,
                 "asset_name": asset.name,
                 "model": model,
+                **result.to_dict(),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @action(detail=True, methods=["post"])
+    def decision_point_rows(self, request, pk=None):
+        """Every decision made at one decision point of a stored OCPN asset.
+
+        One row per token that entered the place and was consumed:
+        arrival time, decision time and the transition that consumed it.
+        """
+        request_serializer = DecisionPointRowsRequestSerializer(data=request.data)
+        if not request_serializer.is_valid():
+            return Response(request_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            user_file = self.get_queryset().get(pk=pk)
+        except EventLog.DoesNotExist:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        asset_id = request_serializer.validated_data["asset_id"]
+        place_id = request_serializer.validated_data["place_id"]
+        try:
+            asset = ProjectAsset.objects.get(pk=asset_id, project__users=request.user)
+        except ProjectAsset.DoesNotExist:
+            return Response({"asset_id": "Model asset not found."}, status=status.HTTP_404_NOT_FOUND)
+        if asset.project_id != user_file.project_id:
+            return Response(
+                {"asset_id": "Model asset must belong to the event log project."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if asset.asset_type != ProjectAsset.AssetType.OCPN:
+            return Response(
+                {"asset_id": "Model asset must have type OCPN."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            fp = _parse_filter_params(request)
+            with job_scope(request, "Decision point rows") as job, _with_ocel_db(user_file, job) as db:
+                job.report(None, "Applying filters")
+                with _filter_shadow(db, fp):
+                    result = decision_point_rows_db(
+                        asset.content_json, db, place_id, progress=job.report
+                    )
+        except JobCancelled:
+            return cancelled_response()
+        except (NotADecisionPointError, DuplicateTransitionLabelError, InvalidOCPNError) as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            return Response(
+                {"error": f"Failed to find the decision rows: {exc}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        return Response(
+            {"file_id": user_file.pk, "asset_id": asset.pk, **result.to_dict()},
+            status=status.HTTP_200_OK,
+        )
+    
+    @action(detail=True, methods=["post"])
+    def decision_point_train(self, request, pk=None):
+        """Train CatBoost at one decision point and evaluate it on the test rows.
+
+        Replay -> situation table (features at the arrival) -> split at the
+        cut-off -> train on the past, test on the future.
+        """
+        request_serializer = DecisionPointTrainRequestSerializer(data=request.data)
+        if not request_serializer.is_valid():
+            return Response(request_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            user_file = self.get_queryset().get(pk=pk)
+        except EventLog.DoesNotExist:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        data = request_serializer.validated_data
+        asset_id = data["asset_id"]
+        place_id = data["place_id"]
+        features = data["features"]
+        cutoff = data["cutoff"].isoformat()  # date -> "YYYY-MM-DD"
+
+        try:
+            asset = ProjectAsset.objects.get(pk=asset_id, project__users=request.user)
+        except ProjectAsset.DoesNotExist:
+            return Response({"asset_id": "Model asset not found."}, status=status.HTTP_404_NOT_FOUND)
+        if asset.project_id != user_file.project_id:
+            return Response(
+                {"asset_id": "Model asset must belong to the event log project."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if asset.asset_type != ProjectAsset.AssetType.OCPN:
+            return Response(
+                {"asset_id": "Model asset must have type OCPN."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            fp = _parse_filter_params(request)
+            with job_scope(request, "Train decision point model") as job, _with_ocel_db(user_file, job) as db:
+                job.report(None, "Applying filters")
+                with _filter_shadow(db, fp):
+                    rows = decision_point_rows_db(
+                        asset.content_json, db, place_id, progress=job.report
+                    )
+                    job.report(None, "Computing the features")
+                    table = situation_table_db(db, rows, features)
+                job.report(None, "Training the model")
+                result = train_and_evaluate(table, features, data["model"], cutoff)
+        except JobCancelled:
+            return cancelled_response()
+        except (
+            NotADecisionPointError,
+            DuplicateTransitionLabelError,
+            InvalidOCPNError,
+            UnknownFeatureError,
+            UnknownModelError,
+            InvalidSplitError,
+        ) as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            return Response(
+                {"error": f"Failed to train the model: {exc}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        return Response(
+            {
+                "file_id": user_file.pk,
+                "asset_id": asset.pk,
+                "place_id": place_id,
+                "object_type": rows.object_type,
+                "cutoff": cutoff,
+                "branch_transitions": branch_transitions(asset.content_json, place_id),
                 **result.to_dict(),
             },
             status=status.HTTP_200_OK,

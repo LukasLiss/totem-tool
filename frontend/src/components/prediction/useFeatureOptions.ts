@@ -1,46 +1,58 @@
 import { useEffect, useState } from "react";
 import { getEventLogObjectTypes } from "@/api/occnConformanceApi";
-import { getQueryColumns } from "@/api/queryApi";
+import { getObjectAttributesOfType } from "@/api/decisionPointApi";
 
-/** Columns of the objects table that are not attributes. */
-const FIXED_OBJECT_COLUMNS = ["obj_id", "obj_type"];
-
-/** Loads the object types and object attribute names of an event log. */
-export function useFeatureOptions(fileId: number | undefined) {
+/**
+ * Options for the feature dropdown: the log's object types (for the related
+ * object counts) and the attributes of the decision point's own object type.
+ */
+export function useFeatureOptions(fileId: number | undefined, objectType: string | undefined) {
   const [objectTypes, setObjectTypes] = useState<string[]>([]);
   const [objectAttributes, setObjectAttributes] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loadingTypes, setLoadingTypes] = useState(false);
+  const [loadingAttributes, setLoadingAttributes] = useState(false);
+
+  // Object types: once per event log
   useEffect(() => {
     setObjectTypes([]);
-    setObjectAttributes([]);
     if (!fileId) return;
-
     let cancelled = false;
-    setLoading(true);
-    // Ask for both at the same time
-    Promise.all([getEventLogObjectTypes(fileId), getQueryColumns(fileId)])
-      .then(([types, tables]) => {
-        if (cancelled) return;
-        setObjectTypes(types);
-        const objectsTable = tables.find((table) => table.name === "objects");
-        setObjectAttributes(
-          (objectsTable?.columns ?? [])
-            .map((column) => column.name)
-            .filter((name) => !FIXED_OBJECT_COLUMNS.includes(name))
-        );
+    setLoadingTypes(true);
+    getEventLogObjectTypes(fileId)
+      .then((types) => {
+        if (!cancelled) setObjectTypes(types);
       })
       .catch(() => {
-        if (cancelled) return;
-        setObjectTypes([]);
-        setObjectAttributes([]);
+        if (!cancelled) setObjectTypes([]);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoadingTypes(false);
       });
     return () => {
       cancelled = true;
     };
   }, [fileId]);
 
-  return { objectTypes, objectAttributes, loading };
+  // Attributes: again whenever the decision point has another object type
+  useEffect(() => {
+    setObjectAttributes([]);
+    if (!fileId || !objectType) return;
+    let cancelled = false;
+    setLoadingAttributes(true);
+    getObjectAttributesOfType(fileId, objectType)
+      .then((attributes) => {
+        if (!cancelled) setObjectAttributes(attributes);
+      })
+      .catch(() => {
+        if (!cancelled) setObjectAttributes([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAttributes(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fileId, objectType]);
+
+  return { objectTypes, objectAttributes, loading: loadingTypes || loadingAttributes };
 }

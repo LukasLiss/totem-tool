@@ -1,6 +1,6 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, useMemo } from "react";
 import { FileText } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -9,7 +9,13 @@ import { DashboardContext } from "@/contexts/DashboardContext";
 import { useModelAssetSelection } from "./useModelAssetSelection";
 import { OcpnModelViewer } from "./OcpnModelViewer";
 import { useFeatureOptions } from "./useFeatureOptions";
-import {DecisionPointSettings, DEFAULT_PREDICTION_SETTINGS, type PredictionSettings } from "./DecisionPointSettings";
+import { DecisionPointSettings, DEFAULT_PREDICTION_SETTINGS, type PredictionSettings } from "./DecisionPointSettings";
+import { parseOcpnModelFile } from "@/editors/shared/model-types";
+import { useDecisionPointRows } from "./useDecisionPointRows";
+import { useDecisionPointTraining } from "./useDecisionPointTraining";
+import { DecisionPointResults } from "./DecisionPointResults";
+import type { ArcRules } from "./RuleArcEdge";
+import type { DecisionRule } from "@/api/decisionPointApi";
 
 const CANVAS_HEIGHT_CLASS = "h-[min(700px,70svh)]";
 
@@ -21,7 +27,38 @@ export function PredictionView() {
   const { models, selectedModelId, setSelectedModelId, selectedModel, loading } = useModelAssetSelection(projectId);
   const [focusedPlaceId, setFocusedPlaceId] = useState<string | null>(null);
   const [settings, setSettings] = useState<PredictionSettings>(DEFAULT_PREDICTION_SETTINGS);
-  const featureOptions = useFeatureOptions(selectedFile?.id);
+  const focusedObjectType = useMemo(() => {
+    if (!selectedModel || !focusedPlaceId) return undefined;
+    const parsed = parseOcpnModelFile(selectedModel.content_json);
+    if (parsed.ok === false) return undefined;
+    return parsed.model.places.find((place) => place.id === focusedPlaceId)?.objectType;
+  }, [selectedModel, focusedPlaceId]);
+  const featureOptions = useFeatureOptions(selectedFile?.id, focusedObjectType);
+  const decisionRows = useDecisionPointRows(selectedFile?.id, selectedModel?.id, focusedPlaceId);
+  const training = useDecisionPointTraining(selectedFile?.id, selectedModel?.id, focusedPlaceId);
+  const arcRules = useMemo((): ArcRules | undefined => {
+    const result = training.result;
+    if (!result?.rules) return undefined; // CatBoost, or not trained yet
+    const byTransition: Record<string, DecisionRule[]> = {};
+    for (const [branch, transitionId] of Object.entries(result.branch_transitions)) {
+      byTransition[transitionId] = result.rules.filter((rule) => rule.branch === branch);
+    }
+    return { placeId: result.place_id, byTransition };
+  }, [training.result]);
+
+
+  // Another decision point has other dates: start again from the suggested cut-off
+  useEffect(() => {
+    setSettings((current) => ({ ...current, cutoffDate: "" }));
+  }, [focusedPlaceId]);
+
+  // Another decision point may have another type: drop the old type's attributes
+  useEffect(() => {
+    setSettings((current) => ({
+      ...current,
+      features: current.features.filter((f) => !f.startsWith("object_attribute:")),
+    }));
+  }, [focusedObjectType]);
 
   // Another model (or project) means the old decision point no longer exists
   useEffect(() => {
@@ -35,11 +72,7 @@ export function PredictionView() {
           <Card>
             <CardHeader>
               <div className="flex flex-wrap items-center gap-2">
-                <CardTitle>Prediction</CardTitle>
-
-                <Button variant="outline" size="sm" onClick={() => {}}>Train model</Button>
-                <Button variant="outline" size="sm" onClick={() => {}}>Predict</Button>
-                <Button variant="outline" size="sm" onClick={() => {}}>Settings</Button>
+                <CardTitle>Decision Point and Outcome Prediction</CardTitle>
               </div>
             <CardDescription>
               Predictions for the object-centric event log
@@ -91,14 +124,24 @@ export function PredictionView() {
               </div>
             </div>
             {selectedModel && focusedPlaceId && (
-              <DecisionPointSettings
-                placeId={focusedPlaceId}
-                objectTypes={featureOptions.objectTypes}
-                objectAttributes={featureOptions.objectAttributes}
-                loadingOptions={featureOptions.loading}
-                settings={settings}
-                onChange={setSettings}
-              />
+              <>
+                <DecisionPointSettings
+                  placeId={focusedPlaceId}
+                  objectTypes={featureOptions.objectTypes}
+                  objectAttributes={featureOptions.objectAttributes}
+                  loadingOptions={featureOptions.loading}
+                  settings={settings}
+                  onChange={setSettings}
+                  onTrain={() => training.train(settings.model, settings.features, settings.cutoffDate)}
+                  rows={decisionRows.rows}
+                  pending={decisionRows.pending}
+                  loadingRows={decisionRows.loading}
+                  rowsError={decisionRows.error}
+                  training={training.loading}
+                />
+                {training.error && <p className="mt-2 text-sm text-destructive">{training.error}</p>}
+                {training.result && <DecisionPointResults result={training.result} />}
+              </>
             )}
 
           </CardHeader>
@@ -108,7 +151,8 @@ export function PredictionView() {
                     key={selectedModel.id} 
                     model={selectedModel.content_json} 
                     highlightDecisionPoints 
-                    onDecisionPointFocus={setFocusedPlaceId}/>
+                    onDecisionPointFocus={setFocusedPlaceId}
+                    arcRules={arcRules}/>
                 ) : (
                   <div className="h-full w-full flex items-center justify-center border-t border-dashed text-muted-foreground">
                     Choose an OC Petri Net to show it here
