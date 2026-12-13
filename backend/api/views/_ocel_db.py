@@ -19,6 +19,11 @@ from totem_lib.ocel import (
 )
 from totem_lib.ocel.validation import OCELValidationException, validate_ocel
 
+from ..examples import (
+    EXAMPLE_READ_ONLY_MESSAGE,
+    SharedExampleLogError,
+    is_shared_example_log,
+)
 from ..jobs import watch_connection
 from ._sql_filter import sql_rule_resolver
 
@@ -280,7 +285,13 @@ def _rewrite_ocel_db_file(user_file, mutate):
 
     Reentrant with ``_with_ocel_db`` (same RLock), so a view can compute with
     the old connection and then rewrite the file in one critical section.
+
+    Refuses a shared example log (``SharedExampleLogError``): it is read by
+    every user's copy of that example. Views check this up front as well, so
+    this is only the safety net.
     """
+    if is_shared_example_log(user_file.file.name):
+        raise SharedExampleLogError(EXAMPLE_READ_ONLY_MESSAGE)
     pk = int(user_file.pk)
     with _ocel_file_lock(pk):
         with _OCEL_DB_REGISTRY_LOCK:

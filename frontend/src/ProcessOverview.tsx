@@ -24,6 +24,7 @@ import Grid from './components/grid';
 import FilterChipStack from "@/components/FilterChipStack";
 import ComputationPanel from "@/components/ComputationPanel";
 import { FilterStackProvider } from "@/contexts/FilterStackContext";
+import { ExampleProjectBanner } from "@/components/example-project/ExampleProjectBanner";
 
 /**
  * The sidebar lies over the page: a drawer on a phone, and expanded over the
@@ -94,6 +95,7 @@ export function ProcessOverview() {
           when a project opens (see startPageTransition). */}
       <SidebarInset className="h-dvh md:h-[calc(100dvh-0.5rem)] overflow-hidden [view-transition-name:totem-page]">
         <FilterStackProvider>
+          <ExampleProjectBanner />
           {viewMode.type !== 'dashboard' && (
             <header className="flex shrink-0 items-center gap-3 px-4 border-b bg-background" style={{ minHeight: 60 }}>
               {/* Phones only: there the sidebar is a drawer with no icon strip.

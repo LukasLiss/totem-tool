@@ -5,6 +5,7 @@ frontend can trigger against a stored event log is an ``@action`` here.
 """
 
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -85,7 +86,19 @@ from ..serializers import (
 )
 from ..cache_utils import get_cached_result, set_cached_result
 from ..jobs import JobCancelled, cancelled_response, job_scope
-from ..limits import ProjectLimitReached, check_project_limit, create_project
+from ..examples import (
+    example_projects,
+    find_example_project,
+    is_shared_example_log,
+    public_entry,
+    shared_example_log,
+)
+from ..limits import (
+    ProjectLimitReached,
+    adopt_example_copy,
+    check_project_limit,
+    create_project,
+)
 from ..project_bundle import (
     ProjectBundleError,
     build_project_bundle,
@@ -144,6 +157,9 @@ from .dashboards import DashboardViewSet
 from .occn import _get_or_discover_base_occn
 from .oc_alignment import OCAlignmentActionsMixin
 from .filter_options import FilterOptionsActionsMixin
+
+logger = logging.getLogger(__name__)
+
 # Bounds for the client-supplied discovery watchdog (seconds).
 MIN_TIMEOUT_S = 1.0
 MAX_TIMEOUT_S = 300.0
@@ -317,8 +333,12 @@ def _project_name_for_upload(file_name: str, username: str) -> str:
 
 
 def _remove_file(path):
-    """Delete a file, tolerating one that is already gone."""
-    if not path:
+    """Delete a file, tolerating one that is already gone.
+
+    Never a shared example log: it belongs to every user's copy of that
+    example, so deleting one copy must leave it alone.
+    """
+    if not path or is_shared_example_log(path):
         return
     try:
         os.remove(path)
@@ -444,6 +464,137 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         return EventLog.objects.filter(
             project__users=self.request.user
         ).select_related("project")
+
+    def list(self, request, *args, **kwargs):
+        """The user's projects, without their example copies.
+
+        Only the list leaves them out: every other action still reaches them
+        through `get_queryset`, so an open example works like any project.
+        """
+        queryset = self.filter_queryset(
+            self.get_queryset().filter(project__example_id="")
+        )
+        return Response(self.get_serializer(queryset, many=True).data)
+
+    @action(detail=True, methods=["POST"])
+    def adopt(self, request, pk=None):
+        """Add an example copy to the user's projects, under the name sent.
+
+        Body: ``{"name": "..."}``. Answers with the event log, now without
+        ``example_id``, so the client can update the open project in place.
+        """
+        event_log = self.get_object()
+        project = event_log.project
+        if not project.example_id:
+            return Response(
+                {"error": "This project is already one of your projects."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        new_name = (request.data.get("name") or "").strip()
+        if not new_name:
+            return Response(
+                {"error": "Name is required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        limit = Project._meta.get_field("display_name").max_length
+        if len(new_name) > limit:
+            return Response(
+                {"error": f"Name must be at most {limit} characters"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # Fails fast, before a large log is copied for nothing. Checked again
+        # under the create lock in `adopt_example_copy`.
+        check_project_limit(request.user)
+
+        # The copy has read the example's shared log so far; from now on it is
+        # an ordinary project and gets a log of its own, written like an
+        # import's (same storage, same naming).
+        own_name = own_path = None
+        if is_shared_example_log(event_log.file.name):
+            storage = event_log.file.storage
+            own_name, own_path = _claim_storage_name(
+                storage,
+                f"{project.name}.duckdb",
+                max_length=event_log.file.field.max_length,
+            )
+            try:
+                shutil.copy2(event_log.file.path, own_path)
+            except OSError:
+                _remove_file(own_path)
+                logger.exception("Could not copy the example log of event log %s", event_log.pk)
+                return Response(
+                    {"error": "The example could not be added to your projects."},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                )
+
+        try:
+            with transaction.atomic():
+                adopt_example_copy(project, request.user, new_name)
+                if own_name:
+                    event_log.file.name = own_name
+                    event_log.save(update_fields=["file"])
+        except BaseException:
+            _remove_file(own_path)
+            raise
+        if own_name:
+            # The registry still holds a connection to the shared log; the next
+            # request opens the project's own file instead.
+            _close_ocel_db(int(event_log.pk))
+
+        event_log.refresh_from_db()
+        return Response(self.get_serializer(event_log).data)
+
+    @action(detail=False, methods=["GET"], url_path="examples")
+    def examples(self, request):
+        """The example projects shipped with the tool (api/examples.py)."""
+        return Response([public_entry(example) for example in example_projects()])
+
+    @action(
+        detail=False,
+        methods=["POST"],
+        url_path=r"examples/(?P<example_id>[a-z0-9-]+)/open",
+    )
+    def open_example(self, request, example_id=None):
+        """Open an example: the user's copy of it, made on the first open.
+
+        A user has one copy per example, so opening it again returns the same
+        copy, with whatever filters and layouts they tried in it. Answers with
+        ``{"file": ...}``, the event log shaped like the project list's rows.
+        """
+        example = find_example_project(example_id)
+        if example is None:
+            return Response(
+                {"error": "This example is not available."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        existing = (
+            self.get_queryset()
+            .filter(project__example_id=example_id)
+            .order_by("pk")
+            .first()
+        )
+        if existing is not None:
+            return Response({"file": self.get_serializer(existing).data})
+
+        work_dir = tempfile.mkdtemp(prefix="totem-example-")
+        try:
+            with job_scope(request, "Opening example") as job, open(
+                example["path"], "rb"
+            ) as source:
+                return self._import_project_bundle(
+                    request, source, work_dir, job, example=example
+                )
+        except (ProjectBundleError, zipfile.BadZipFile):
+            # The shipped file is broken: a packaging mistake, not the user's.
+            logger.exception("Example project %r could not be imported", example_id)
+            return Response(
+                {"error": "This example could not be opened."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        except JobCancelled:
+            return cancelled_response()
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
 
     @action(detail=True, methods=["PATCH"])
     def rename(self, request, pk=None):
@@ -774,8 +925,13 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
-    def _import_project_bundle(self, request, upload, work_dir, job):
-        """The body of `import_project`, so its error handling stays readable."""
+    def _import_project_bundle(self, request, upload, work_dir, job, *, example=None):
+        """The body of `import_project`, so its error handling stays readable.
+
+        With ``example`` (an entry of `example_projects()`), the project is
+        that user's copy of the example: named as the example, flagged with
+        its id, and outside the project limit.
+        """
         user = request.user
 
         with zipfile.ZipFile(upload) as zf:
@@ -785,13 +941,28 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
             bundle = read_bundle(zf)
 
             job.report(0.2, "Creating the project")
-            display_name = (bundle["project"].get("display_name") or "").strip()
-            desired = display_name or os.path.splitext(upload.name or "project")[0]
+            if example is not None:
+                display_name = example["name"]
+                desired = example["id"]
+            else:
+                display_name = (bundle["project"].get("display_name") or "").strip()
+                desired = display_name or os.path.splitext(upload.name or "project")[0]
 
             warnings = []
             with transaction.atomic():
-                project = create_project(unique_project_name(desired), user)
-                if display_name:
+                project = create_project(
+                    unique_project_name(desired),
+                    user,
+                    enforce_limit=example is None,
+                )
+                if example is not None:
+                    project.example_id = example["id"]
+                    # Hidden from the list, so no clash to avoid.
+                    project.display_name = display_name[
+                        : Project._meta.get_field("display_name").max_length
+                    ]
+                    project.save(update_fields=["example_id", "display_name"])
+                elif display_name:
                     # Suffixed when the user already has a project by that
                     # name, so the switcher does not show two identical rows.
                     project.display_name = unique_display_name(user, display_name)
@@ -805,7 +976,15 @@ class EventLogViewSet(FilterOptionsActionsMixin, OCAlignmentActionsMixin, viewse
                 project.save(update_fields=["display_name", "view_settings"])
 
                 event_log = None
-                if bundle["event_log"]:
+                if bundle["event_log"] and example is not None:
+                    # Every user's copy of an example reads the same log,
+                    # stored once on the server; `adopt` gives it its own.
+                    job.report(0.35, "Opening the event log")
+                    event_log = EventLog.objects.create(
+                        project=project,
+                        file=shared_example_log(example["id"], zf, bundle["event_log"]),
+                    )
+                elif bundle["event_log"]:
                     job.report(0.35, "Restoring the event log")
                     event_log = self._restore_event_log(
                         project, zf, bundle["event_log"], work_dir

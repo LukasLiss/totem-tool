@@ -57,6 +57,7 @@ from .variant_params import (
     serialize_variants,
     string_list,
 )
+from .examples import EXAMPLE_READ_ONLY_MESSAGE, is_shared_example_log
 from .jobs import JobCancelled, cancelled_response, job_scope
 from .views import (
     _activities_with_counts,
@@ -77,6 +78,21 @@ def _user_event_log(request, pk):
             {"error": "File not found or access denied"},
             status=status.HTTP_404_NOT_FOUND,
         )
+
+
+def _refuse_shared_example_log(user_file):
+    """A 403 when storing would write to a shared example log, else None.
+
+    Checked before anything is computed, so the user does not wait for a
+    result that cannot be stored. The frontend asks them to add the example
+    to their projects first, which gives it a log of its own.
+    """
+    if is_shared_example_log(user_file.file.name):
+        return Response(
+            {"error": EXAMPLE_READ_ONLY_MESSAGE, "code": "example_read_only"},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return None
 
 
 @api_view(["GET"])
@@ -180,6 +196,10 @@ def process_executions(request, pk):
             {"error": "Only DuckDB-backed event logs can store process executions."},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    # This view always stores.
+    refusal = _refuse_shared_example_log(user_file)
+    if refusal is not None:
+        return refusal
 
     try:
         settings = _parse_store_request(request.data)
@@ -402,6 +422,10 @@ def process_area_variants(request, pk):
             {"error": "Only DuckDB-backed event logs can store process executions."},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    if settings["store"]:
+        refusal = _refuse_shared_example_log(user_file)
+        if refusal is not None:
+            return refusal
 
     fp = _parse_filter_params(request)
     area_results = []

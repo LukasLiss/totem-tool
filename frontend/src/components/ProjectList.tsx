@@ -107,7 +107,7 @@ export function ProjectList({
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t">
         {tab === "examples" ? (
-          <ExampleProjects />
+          <ExampleProjects onOpen={onOpen} />
         ) : files === null ? (
           <div className={cn("text-muted-foreground flex items-center gap-2 py-8 pr-6 text-sm", padX)}>
             <Loader2 className="size-4 animate-spin" /> Loading projects…
