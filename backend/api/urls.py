@@ -2,7 +2,7 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 from rest_framework.routers import DefaultRouter
-from .views import EventLogViewSet, ImageAssetViewSet, ProjectAssetViewSet, greeting, variants, DashboardViewSet, delete_user_data, NewOCDFGViewSet, NewOCDFGFlowsView, OCDFGBlockStructureView, OCCNViewSet, health_check, playout, playout_export_ocel, cache_stats, cache_clear, upload_limits, user_settings, ochandover, profile_matrix, event_log_table, jobs_status, job_cancel, component_filters, project_view_settings
+from .views import EventLogViewSet, ImageAssetViewSet, ProjectAssetViewSet, greeting, variants, DashboardViewSet, delete_user_data, NewOCDFGViewSet, NewOCDFGFlowsView, OCDFGBlockStructureView, OCCNViewSet, health_check, playout, playout_export_ocel, cache_stats, cache_clear, upload_limits, user_settings, ochandover, profile_matrix, event_log_table, jobs_status, job_cancel, component_filters, project_view_settings, filter_rule_sets
 from . import views_ocel_editor
 from . import views_process_executions
 
@@ -19,12 +19,15 @@ urlpatterns = [
     path('new-ocdfg/flows/', NewOCDFGFlowsView, name='new-ocdfg-flows'),
     path('ocdfg-block-structure/', OCDFGBlockStructureView, name='ocdfg-block-structure'),
     path('projects/<int:project_id>/view-settings/<str:key>/', project_view_settings, name='project-view-settings'),
+    # Large filters travel by reference (see views/filter_rule_sets.py).
+    path('filter-rule-sets/', filter_rule_sets, name='filter-rule-sets'),
     path('occn/', OCCNViewSet, name='occn'),
     # Process executions stored as event columns (see views_process_executions.py).
     # Registered before the router so the explicit paths win over `files/<pk>/`.
     path("files/<int:pk>/event_columns/", views_process_executions.event_columns, name="event-columns"),
     path("files/<int:pk>/process_executions/", views_process_executions.process_executions, name="process-executions"),
     path("files/<int:pk>/process_area_variants/", views_process_executions.process_area_variants, name="process-area-variants"),
+    path("files/<int:pk>/stored_variants/", views_process_executions.stored_variants, name="stored-variants"),
     path("", include(router.urls)),
     path("variants/", variants, name="variants"),
     path("handover/", ochandover, name="handover"),

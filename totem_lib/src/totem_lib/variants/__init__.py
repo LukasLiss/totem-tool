@@ -9,6 +9,14 @@ from .process_executions import (
     variant_assignment,
     variant_ids_by_case,
 )
+from .stored_results import (
+    STORED_VARIANTS_TABLE,
+    column_fingerprint,
+    list_stored_variants,
+    read_stored_variants,
+    write_stored_variants,
+    write_stored_variants_to_file,
+)
 from .edit_distance import (
     Edit,
     EditCosts,

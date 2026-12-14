@@ -117,8 +117,8 @@ class OCAlignmentActionsMixin:
                 return error
             model_types = set(net.object_types)
 
+        fp = _parse_filter_params(request)
         try:
-            fp = _parse_filter_params(request)
             with job_scope(request, "Process executions") as job, _with_ocel_db(user_file, job) as db:
                 job.report(None, "Extracting process executions")
                 with _filter_shadow(db, fp):
@@ -175,10 +175,10 @@ class OCAlignmentActionsMixin:
             return error
 
         execution_id = validated["execution_id"]
+        fp = _parse_filter_params(request)
         try:
             with job_scope(request, "Object-centric alignment") as job:
                 try:
-                    fp = _parse_filter_params(request)
                     with _with_ocel_db(user_file, job) as db:
                         job.report(None, "Loading process execution")
                         with _filter_shadow(db, fp):
@@ -258,10 +258,10 @@ class OCAlignmentActionsMixin:
         if error is not None:
             return error
 
+        fp = _parse_filter_params(request)
         try:
             with job_scope(request, "Object-centric alignments") as job:
                 try:
-                    fp = _parse_filter_params(request)
                     with _with_ocel_db(user_file, job) as db:
                         job.report(None, "Loading process executions")
                         with _filter_shadow(db, fp):

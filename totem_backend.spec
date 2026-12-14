@@ -38,7 +38,8 @@ a = Analysis(
         # and the .totem files under projects/.
         ('backend/sample_data/examples', 'sample_data/examples'),
     ] + pulp_solver_files + tzdata_files,
-    hiddenimports=simplejwt_hidden_imports + whitenoise_hidden_imports + ['tzdata'],
+    # openpyxl is imported lazily, only when an Excel log is read (flat_log.py).
+    hiddenimports=simplejwt_hidden_imports + whitenoise_hidden_imports + ['tzdata', 'openpyxl'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

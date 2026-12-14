@@ -189,3 +189,32 @@ export type ProcessAreaVariantsResponse = {
   areas: ProcessAreaVariants[];
   object_types: string[];
 };
+
+/** One entry of `GET /api/files/{id}/stored_variants/`. */
+export type StoredVariantsSummary = {
+  variant_column: string;
+  execution_column: string;
+  kind: "process_areas" | "custom";
+  /** ISO timestamp (UTC) of when the variants were stored. */
+  created_at: string;
+  /** Settings the variants were computed with (iso, filter, extraction / areas). */
+  metadata: {
+    iso?: IsoStrategy;
+    filter?: Record<string, unknown>;
+    extraction?: Extraction;
+    leading_type?: string;
+    business_object_types?: string[];
+    business_activities?: string[] | null;
+    /** ``activities`` is missing in results stored by older versions. */
+    areas?: Array<{ label: string; object_types: string[]; activities?: string[] }>;
+  };
+  /** The columns still hold exactly the values stored with the variants. */
+  valid: boolean;
+  /** Stored under the same global filter as the request asked with. */
+  filter_matches: boolean;
+};
+
+/** `GET /api/files/{id}/stored_variants/?variant_column=…`: summary plus the stored result. */
+export type StoredVariantsEntry =
+  | (StoredVariantsSummary & { kind: "process_areas"; payload: ProcessAreaVariantsResponse })
+  | (StoredVariantsSummary & { kind: "custom"; payload: StoredExecutionsResponse });

@@ -28,6 +28,23 @@ class TotemConformanceRequestSerializer(serializers.Serializer):
     asset_id = serializers.IntegerField(min_value=1)
 
 
+class OCDFGConformanceRequestSerializer(serializers.Serializer):
+    """Request of an OC-DFG conformance check.
+
+    The bounds keep one pathological log from hanging a request; the defaults
+    are generous enough that an ordinary log never meets them. ``timeout_s``
+    stays under gunicorn's 300 s request timeout.
+    """
+
+    asset_id = serializers.IntegerField(min_value=1)
+    max_objects = serializers.IntegerField(
+        min_value=1, max_value=5_000_000, default=100_000
+    )
+    timeout_s = serializers.FloatField(
+        min_value=1.0, max_value=240.0, default=120.0
+    )
+
+
 class OCPNFlattenedReplayRequestSerializer(serializers.Serializer):
     """Request of the OCPN flattened (per object type) token-based replay."""
 

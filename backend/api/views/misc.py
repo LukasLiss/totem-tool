@@ -9,7 +9,7 @@ from django.conf import settings
 
 from .. import jobs
 from ..limits import counted_projects
-from ..models import Project, ProjectComponentFilter, UserSettings
+from ..models import FilterRuleSet, Project, ProjectComponentFilter, UserSettings
 
 
 @api_view(["GET"])
@@ -48,6 +48,7 @@ def delete_user_data(request):
             project.delete()
             deleted_count += 1
     UserSettings.objects.filter(user=user).delete()
+    FilterRuleSet.objects.filter(user=user).delete()
 
     return Response(
         {

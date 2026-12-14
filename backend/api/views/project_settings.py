@@ -9,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from ..models import Project
-from ..view_preferences import preferences_error
+from ..view_preferences import max_bytes_for_key, preferences_problem
 
 _KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
@@ -45,9 +45,15 @@ def project_view_settings(request, project_id, key):
             status=status.HTTP_400_BAD_REQUEST,
         )
     value = request.data.get("value")
-    error = preferences_error(value)
+    max_bytes = max_bytes_for_key(key)
+    code, error = preferences_problem(value, max_bytes)
     if error:
-        return Response({"error": f"value {error}"}, status=status.HTTP_400_BAD_REQUEST)
+        # `code` lets the client say *why* (e.g. a filter with thousands of
+        # selected variants) instead of a generic "could not be saved".
+        return Response(
+            {"error": f"value {error}", "code": code, "max_bytes": max_bytes},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     # Read-modify-write of the whole JSON object: lock the row so concurrent
     # writes of different keys do not drop each other.

@@ -473,8 +473,39 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
           return (
             <g key={`self-${i}`} opacity={dim ? 0.15 : o.arcOpacity} style={FOCUS_FADE} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
               {o.arcHalo && <path d={pathD(s.points)} fill="none" stroke="#fff" strokeWidth={s.width + 3} />}
-              <path d={pathD(pts)} fill="none" stroke={c} strokeWidth={s.width} strokeLinecap="round" />
+              <path
+                d={pathD(pts)}
+                fill="none"
+                stroke={c}
+                strokeWidth={s.width}
+                strokeLinecap="round"
+                strokeDasharray={
+                  s.deviation?.kind === 'logMove'
+                    ? `${Math.max(1.5, s.width * 0.9)} ${Math.max(2.5, s.width * 1.6)}`
+                    : undefined
+                }
+              />
               {head && <HeadShape head={head} color={c} width={s.width} />}
+              {/* A deviating self loop carries its object count, like the
+                  deviation arcs do; without it the loop says only "something
+                  repeated here", not how often. */}
+              {s.deviation && (
+                <text
+                  x={s.center.x}
+                  y={s.center.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={10}
+                  fontWeight={700}
+                  stroke="var(--background, #ffffff)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  fill={c}
+                  pointerEvents="none"
+                >
+                  {s.deviation.objects.toLocaleString()}
+                </text>
+              )}
               {/* A wider invisible hit area, so the thin loop is easy to hover. */}
               <path d={pathD(s.points)} fill="none" stroke="transparent" strokeWidth={s.width + 8} pointerEvents="stroke" />
             </g>
@@ -497,6 +528,31 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
             onLeave={() => onHover(null)}
           />
         ))}
+        </g>
+
+        {/* Deviation arcs always carry their object count, whatever the
+            frequency-label setting is: an unlabelled deviation says nothing. */}
+        <g>
+          {result.arcs.map((a) =>
+            a.deviation && a.labelPos ? (
+              <g key={`dev-label-${a.id}`} pointerEvents="none">
+                <text
+                  x={a.labelPos.x}
+                  y={a.labelPos.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={10}
+                  fontWeight={700}
+                  stroke="var(--background, #ffffff)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  fill={color(a.type)}
+                >
+                  {a.deviation.objects.toLocaleString()}
+                </text>
+              </g>
+            ) : null,
+          )}
         </g>
 
         {o.arcLabels === 'frequency' && (
@@ -695,12 +751,39 @@ function ArcShape({
   const tail = arc.twoWay && head ? arrowHead([...arc.points].reverse(), arc.width, o) : null;
   const endTrimmed = head ? trimEnd(arc.points, head.trim) : arc.points;
   const pts = tail ? [...trimEnd([...endTrimmed].reverse(), tail.trim)].reverse() : endTrimmed;
-  // Columns: one dash length for every arc, however thick.
-  const dash = !interleave ? undefined : o.crossPlacement === 'columns' ? '5 4' : `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}`;
+  const logMove = arc.deviation?.kind === 'logMove';
+  const modelMove = arc.deviation?.kind === 'modelMove';
+  // A log move is dotted. The dash is tied to the stroke width so it stays
+  // legible at every zoom, and is short enough to read as "dotted" rather
+  // than as the longer dash the dimmed interleave arcs already use.
+  // Columns: one dash length for every interleave arc, however thick.
+  const dash = logMove
+    ? `${Math.max(1.5, arc.width * 0.9)} ${Math.max(2.5, arc.width * 1.6)}`
+    : interleave
+      ? o.crossPlacement === 'columns' ? '5 4' : `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}`
+      : undefined;
   const headColor = arc.mergedGroup ? '#334155' : color;
 
   let body: React.ReactNode;
-  if (arc.mergedGroup) {
+  if (modelMove) {
+    // A model move is a double line: a wide coloured stroke with a narrower
+    // page-coloured core punched out of it, the same trick the OCPN editor
+    // uses for a variable arc. Drawn with butt caps so the two ends stay
+    // square and the core does not bleed past the stroke.
+    const outer = arc.width + 2.6;
+    body = (
+      <>
+        <path d={pathD(pts)} fill="none" stroke={color} strokeWidth={outer} strokeLinejoin="round" />
+        <path
+          d={pathD(pts)}
+          fill="none"
+          stroke="var(--background, #ffffff)"
+          strokeWidth={Math.max(0.9, outer - 2 * Math.max(1.1, arc.width * 0.55))}
+          strokeLinejoin="round"
+        />
+      </>
+    );
+  } else if (arc.mergedGroup) {
     const L = 9;
     const n = arc.mergedGroup.size;
     body = (

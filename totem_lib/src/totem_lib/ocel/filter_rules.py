@@ -90,7 +90,7 @@ FIXED_EVENT_COLUMNS = ("event_id", "activity", "timestamp_unix")
 # Bounds on what a rule may carry. A rule travels in a query string, so these
 # mostly guard against accidents rather than set a policy.
 MAX_NAME_LENGTH = 256
-MAX_LIST_LENGTH = 20_000
+MAX_LIST_LENGTH = 100_000  # the byte budget of a stored filter is the real limit
 MAX_SQL_LENGTH = 10_000
 
 

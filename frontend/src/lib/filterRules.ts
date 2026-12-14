@@ -40,7 +40,7 @@ import type {
 /** The query parameter holding the advanced rules as JSON. */
 export const FILTER_RULES_PARAM = "filter_rules";
 
-export const BASIC_FILTER_TYPES = ["time_range", "object_types", "activity"] as const;
+export const BASIC_FILTER_TYPES = ["time_range", "object_types", "activity", "object_rules"] as const;
 
 export const ADVANCED_FILTER_TYPES: AdvancedFilterType[] = [
   "object_attribute",
@@ -277,4 +277,65 @@ export function mergeFilterRulesParam(
 
 export function newRuleId(): string {
   return Math.random().toString(36).slice(2, 10);
+}
+
+// ---------------------------------------------------------------------------
+// Size
+// ---------------------------------------------------------------------------
+
+/**
+ * Budget of one advanced rule (its params as JSON). A project stores its
+ * whole filter in 1 MiB (`MAX_FILTER_BYTES`), so a rule may take a quarter of
+ * it: that is ~10,000 process-area variant ids, more than a dialog lists.
+ */
+export const MAX_RULE_BYTES = 256 * 1024;
+
+/** What makes a rule large, for messages: "variants", "values", … and how many. */
+function selectionOf(type: FilterType, params: unknown): { noun: string; count: number } | null {
+  const p = (params ?? {}) as Record<string, unknown>;
+  if (type === "variant" && Array.isArray(p.include)) return { noun: "variants", count: p.include.length };
+  if ((type === "object_attribute" || type === "event_attribute") && Array.isArray(p.values)) {
+    return { noun: "values", count: p.values.length };
+  }
+  if (type === "start_end_activity" && Array.isArray(p.include)) {
+    return { noun: "activities", count: p.include.length };
+  }
+  return null;
+}
+
+/** "Too many variants selected (1,234)." — or a generic sentence. */
+export function tooManySelectedMessage(type: FilterType, params: unknown): string {
+  const selection = selectionOf(type, params);
+  if (!selection) return "The filter is too large.";
+  return `Too many ${selection.noun} selected (${selection.count.toLocaleString()}).`;
+}
+
+/** Advice that goes with `tooManySelectedMessage`. */
+export function tooManySelectedAdvice(type: FilterType): string {
+  if (type === "variant") return "Select fewer, or keep the most or least frequent variants instead.";
+  if (type === "object_attribute" || type === "event_attribute") {
+    return "Select fewer, or use a numeric range or a SQL filter instead.";
+  }
+  return "Select fewer.";
+}
+
+/** A message when one rule's params exceed `MAX_RULE_BYTES`, else null. */
+export function ruleSizeProblem(type: FilterType, params: unknown): string | null {
+  if (params == null || JSON.stringify(params).length <= MAX_RULE_BYTES) return null;
+  return `${tooManySelectedMessage(type, params)} ${tooManySelectedAdvice(type)}`;
+}
+
+/** Why a set of rules is too large to save: names the largest rule's selection. */
+export function largestRuleMessage(rules: FilterRule[]): string {
+  let largest: FilterRule | null = null;
+  let size = -1;
+  for (const rule of rules) {
+    const s = JSON.stringify(rule.params).length;
+    if (s > size) {
+      size = s;
+      largest = rule;
+    }
+  }
+  if (!largest) return "The filter is too large.";
+  return `${tooManySelectedMessage(largest.type, largest.params)} ${tooManySelectedAdvice(largest.type)}`;
 }

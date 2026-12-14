@@ -2097,6 +2097,7 @@ export function computeLayout(
               },
             }
           : {}),
+        deviation: m.deviation,
       });
       if (pair && !pair.drawn) return;
       metricArcs.push({
@@ -2236,6 +2237,7 @@ export function computeLayout(
           points,
           center,
           radius,
+          deviation: a.deviation,
         });
       });
     }

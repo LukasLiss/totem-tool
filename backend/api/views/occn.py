@@ -147,11 +147,14 @@ def OCCNViewSet(request):
             status=status.HTTP_404_NOT_FOUND,
         )
 
+    # Outside the catch-all below so an unknown filter_rules_ref stays a 400.
+    fp = _parse_filter_params(request)
     try:
-        fp = _parse_filter_params(request)
-        # Advanced rules count as an event filter here: the shared base-net
-        # cache below is keyed by file and object types only.
-        has_event_filter = any(k in fp for k in ("after", "before", "activities", "rules"))
+        # Advanced rules and object conditions count as an event filter here:
+        # the shared base-net cache below is keyed by file and object types only.
+        has_event_filter = any(
+            k in fp for k in ("after", "before", "activities", "rules", "object_rules")
+        )
 
         with job_scope(request, "Object-centric causal net") as job:
             if has_event_filter:

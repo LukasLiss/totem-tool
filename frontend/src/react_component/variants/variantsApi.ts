@@ -11,6 +11,8 @@ import type {
   ProcessAreaRequest,
   ProcessAreaVariantsResponse,
   StoredExecutionsResponse,
+  StoredVariantsEntry,
+  StoredVariantsSummary,
   StoreSettings,
   VariantsResponse,
 } from "./types";
@@ -129,6 +131,40 @@ export async function fetchEventColumnNames(fileId: number): Promise<string[]> {
     _skipGlobalFilter: true,
   });
   return data.map((column) => column.name);
+}
+
+/**
+ * Variants stored in the event log together with their columns, newest
+ * first. The filter is sent along only so the backend can tell whether each
+ * result was computed under the same filter (`filter_matches`).
+ */
+export async function fetchStoredVariantsList(
+  fileId: number,
+  filterEnabled: boolean,
+  localFilterParams?: Record<string, string>,
+): Promise<StoredVariantsSummary[]> {
+  const filterConfig = getEffectiveFilterConfig(localFilterParams, filterEnabled);
+  if (filterConfig._noResults) return [];
+  const { data } = await axios.get<StoredVariantsSummary[]>(`/api/files/${fileId}/stored_variants/`, {
+    params: filterConfig.params,
+    _skipGlobalFilter: filterConfig._skipGlobalFilter,
+  });
+  return data;
+}
+
+/** The stored result for one variant column, ready to render (no recomputation). */
+export async function fetchStoredVariants(
+  fileId: number,
+  variantColumn: string,
+  filterEnabled: boolean,
+  localFilterParams?: Record<string, string>,
+): Promise<StoredVariantsEntry> {
+  const filterConfig = getEffectiveFilterConfig(localFilterParams, filterEnabled);
+  const { data } = await axios.get<StoredVariantsEntry>(`/api/files/${fileId}/stored_variants/`, {
+    params: { ...(filterConfig._noResults ? {} : filterConfig.params), variant_column: variantColumn },
+    _skipGlobalFilter: filterConfig._skipGlobalFilter,
+  });
+  return data;
 }
 
 /**
