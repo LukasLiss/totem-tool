@@ -68,8 +68,13 @@ export function ComputationRow({
         </span>
         <Button
           size="sm"
-          variant="outline"
-          className="h-6 px-2 text-xs shrink-0"
+          // The floating panel's rows: a quiet action, like the project panel's.
+          variant={compact ? "outline" : "ghost"}
+          className={
+            compact
+              ? "h-6 px-2 text-xs shrink-0"
+              : "h-6 px-2 text-xs shrink-0 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          }
           disabled={cancelling}
           onClick={() => cancel(job.id)}
           aria-label={`Cancel ${job.label}`}
@@ -103,21 +108,29 @@ export default function ComputationPanel() {
   return (
     <div
       data-testid="computation-panel"
-      className="fixed bottom-4 right-4 z-[60] w-[340px] max-w-[calc(100vw-2rem)] rounded-lg border bg-card text-card-foreground shadow-lg"
+      // The same card as the project panel (team-switcher): corners, shadow, heading and rows.
+      className="fixed bottom-4 right-4 z-[60] w-[320px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xl"
     >
-      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="flex items-center justify-between gap-2 border-b px-4 pt-3 pb-2.5">
+        <span className="text-[15px] font-semibold tracking-tight">
           {list.length === 1 ? "Running computation" : `${list.length} running computations`}
         </span>
         {list.length > 1 && (
-          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={cancelAll}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            onClick={cancelAll}
+          >
             Cancel all
           </Button>
         )}
       </div>
-      <div className="flex max-h-[50vh] flex-col gap-3 overflow-y-auto px-3 py-3">
+      <div className="flex max-h-[50vh] flex-col divide-y overflow-y-auto">
         {list.map((job) => (
-          <ComputationRow key={job.id} job={job} now={now} />
+          <div key={job.id} className="px-4 py-2.5">
+            <ComputationRow job={job} now={now} />
+          </div>
         ))}
       </div>
     </div>
