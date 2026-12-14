@@ -541,7 +541,7 @@ export default function ProcessArea({
   // No padding below the canvas (see AnalysisView): it runs to the card's edge.
   // Filling its container (the Analysis page from md up), the card stretches
   // as a column so the canvas takes the height left under the header.
-  const card = isAnalysis ? `w-full @container/card gap-0 overflow-hidden pb-0${fillContainer ? ' flex flex-col h-full' : ''}` : `@container/card w-full flex flex-col gap-0 py-0 overflow-hidden ${fillContainer ? 'h-full rounded-none' : ''}`;
+  const card = isAnalysis ? `w-full @container/card gap-0 overflow-hidden pt-4 pb-0${fillContainer ? ' flex flex-col h-full' : ''}` : `@container/card w-full flex flex-col gap-0 py-0 overflow-hidden ${fillContainer ? 'h-full rounded-none' : ''}`;
 
   return (
     <Card className={card}>

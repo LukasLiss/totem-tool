@@ -64,7 +64,7 @@ export function DevDashboard() {
         {/* No padding below the canvas: it runs to the card's edge (the card
             clips it at the rounded corners), so the pill sits at the bottom
             of the card and its shadow isn't cut off above an empty strip. */}
-        <Card className="@container/card gap-0 overflow-hidden pb-0" data-testid="overview-dfg-card">
+        <Card className="@container/card gap-0 overflow-hidden pt-4 pb-0" data-testid="overview-dfg-card">
           {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
           <CardHeader className="items-center relative z-10 justify-between px-4">
             <div className="flex flex-wrap items-center gap-2">

@@ -94,7 +94,7 @@ export function AnalysisView() {
         // FILLS_PAGE); on a phone it keeps the capped canvas height.
         return (
           <div className="w-full min-w-0 md:flex md:flex-col">
-            <Card className="relative gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
+            <Card className="relative gap-0 overflow-hidden pt-4 pb-0 md:min-h-0 md:flex-1">
               {/* The animation card sits top right in the header, reaching down over the canvas when expanded. */}
               <div ref={setOcdfgAnimationHost} className="pointer-events-none absolute inset-0 z-20" />
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
@@ -133,7 +133,7 @@ export function AnalysisView() {
         // Fills the page like the OC-DFG (see FILLS_PAGE).
         return (
           <div className="w-full min-w-0 md:flex md:flex-col">
-            <Card className="gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
+            <Card className="gap-0 overflow-hidden pt-4 pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -162,7 +162,7 @@ export function AnalysisView() {
       case "variants":
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card className="@container/card">
+            <Card className="@container/card pt-4">
               <CardHeader className="items-center relative z-10 justify-between">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>Variants Explorer</CardTitle>
@@ -189,7 +189,7 @@ export function AnalysisView() {
         // pb-0 as on the other canvas cards, so the pill sits at the bottom.
         return (
           <div className="w-full min-w-0 md:flex md:flex-col">
-            <Card className="@container/card gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
+            <Card className="@container/card gap-0 overflow-hidden pt-4 pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -223,7 +223,7 @@ export function AnalysisView() {
         // Fills the page like the OC-DFG (see FILLS_PAGE).
         return (
           <div className="w-full min-w-0 md:flex md:flex-col">
-            <Card className="gap-0 overflow-hidden pb-0 md:min-h-0 md:flex-1">
+            <Card className="gap-0 overflow-hidden pt-4 pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">

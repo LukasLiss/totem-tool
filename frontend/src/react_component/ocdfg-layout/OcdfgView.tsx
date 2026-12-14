@@ -762,7 +762,9 @@ export default function OcdfgView({
           }}
         >
           {/* No inset of its own: the title starts at the canvas's 16 px margin
-              like the panels, as tall as their collapsed chips (30 px). */}
+              like on the other cards (top aligned, not centred, so it sits at the
+              same height as a chart card's title); the box keeps the height of
+              the panels' collapsed chips (30 px), so the legend stays put. */}
           {titleShown && (
             <div
               data-testid="ocdfg-title"
@@ -770,7 +772,7 @@ export default function OcdfgView({
                 // As wide as the title (not the column), for the fit.
                 alignSelf: 'flex-start',
                 display: 'flex',
-                alignItems: 'center',
+                alignItems: 'flex-start',
                 minHeight: 30,
                 fontFamily: 'var(--font-primary, Inter, sans-serif)',
                 textAlign: 'left',

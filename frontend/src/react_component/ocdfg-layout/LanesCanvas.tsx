@@ -970,13 +970,14 @@ function NodeShape({
           <rect x={x} y={y} width={n.width} height={n.height} rx={7} fill="#ffffff" />
           <g clipPath={`url(#${clipId})`}>
             {n.typeBands
-              ? n.typeBands.map((b) => {
-                  // On the side the flow enters, each type where its arcs come in.
-                  const len = b.to - b.from + 0.5;
+              ? n.typeBands.map((b, i, bands) => {
+                  // Always on top. Top to bottom: each type above where its arcs come in;
+                  // left to right: the types in their band order, equal stretches (the
+                  // arcs still attach at their bands on the flow side).
                   const r =
                     o.direction === 'LR' || o.direction === 'RL'
-                      ? { x: o.direction === 'LR' ? x : x + n.width - stripe, y: n.y + b.from, width: stripe, height: len }
-                      : { x: n.x + b.from, y: o.direction === 'BT' ? y + n.height - stripe : y, width: len, height: stripe };
+                      ? { x: x + (i * n.width) / bands.length, y, width: n.width / bands.length + 0.5, height: stripe }
+                      : { x: n.x + b.from, y, width: b.to - b.from + 0.5, height: stripe };
                   return <rect key={b.type} {...r} fill={color(b.type)} />;
                 })
               : n.types.map((t, i) => (
