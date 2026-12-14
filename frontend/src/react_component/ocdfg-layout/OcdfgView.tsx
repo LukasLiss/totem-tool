@@ -134,6 +134,12 @@ export interface OcdfgViewProps {
    * e.g. the card header's action slot, as the process areas' source chip.
    */
   styleSwitchHost?: HTMLElement | null;
+  /**
+   * Lanes style only: no Lanes/Metro switch (quick switch or layout panel),
+   * and the lanes style whatever the options say. For views whose drawing
+   * only the lanes canvas knows, e.g. the conformance deviations.
+   */
+  lanesOnly?: boolean;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
 }
@@ -163,6 +169,7 @@ export default function OcdfgView({
   onSizeChange,
   animationHost = null,
   styleSwitchHost = null,
+  lanesOnly = false,
   children,
 }: OcdfgViewProps) {
   const detail = variant === 'detail';
@@ -170,7 +177,11 @@ export default function OcdfgView({
   const canvasRef = useRef<LanesCanvasHandle>(null);
 
   // --- layout options -------------------------------------------------------
-  const { options, update, reset } = useLayoutOptions(layoutDefaults, storedLayout, saveLayout, layoutScope);
+  const { options: chosenOptions, update, reset } = useLayoutOptions(layoutDefaults, storedLayout, saveLayout, layoutScope);
+  const options = useMemo(
+    () => (lanesOnly && chosenOptions.mapStyle !== 'lanes' ? { ...chosenOptions, mapStyle: 'lanes' as const } : chosenOptions),
+    [lanesOnly, chosenOptions],
+  );
   const deferredOptions = useDeferredValue(options);
   const [panelOpen, setPanelOpen] = useState(false);
   const [galleryAspect, setGalleryAspect] = useState<Aspect | null>(null);
@@ -571,7 +582,7 @@ export default function OcdfgView({
 
   // The quick style switch: in its host (a card header) or top right on the
   // canvas, where it is measured for the fit like the title.
-  const styleSwitchShown = editable && graph != null;
+  const styleSwitchShown = editable && graph != null && !lanesOnly;
   const styleSwitchOnCanvas = styleSwitchShown && !styleSwitchHost;
   const styleSwitchRef = useRef<HTMLButtonElement | null>(null);
   const [styleSwitchRect, setStyleSwitchRect] = useState<FitRect | null>(null);
@@ -1043,6 +1054,7 @@ export default function OcdfgView({
           defaults={layoutDefaults}
           onChange={update}
           onReset={reset}
+          showMapStyle={!lanesOnly}
           onClose={() => setPanelOpen(false)}
           onGallery={visibleGraph && !metro ? setGalleryAspect : undefined}
           laneOrder={result?.laneOrder ?? []}

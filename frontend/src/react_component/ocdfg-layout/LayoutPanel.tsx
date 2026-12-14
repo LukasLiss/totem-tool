@@ -27,6 +27,8 @@ interface LayoutPanelProps {
   colors: Record<string, string>;
   metrics?: LayoutMetrics;
   notes: string[];
+  /** The Lanes/Metro switch at the top (off where only lanes are drawn). */
+  showMapStyle?: boolean;
 }
 
 export default function LayoutPanel({
@@ -40,6 +42,7 @@ export default function LayoutPanel({
   colors,
   metrics,
   notes,
+  showMapStyle = true,
 }: LayoutPanelProps) {
   const metro = options.mapStyle === 'metro';
   return (
@@ -60,6 +63,7 @@ export default function LayoutPanel({
           <X className="h-4 w-4" />
         </Button>
       </div>
+      {showMapStyle && (
       <div className="flex flex-col gap-1 border-b border-slate-200 bg-white px-3 py-2" data-testid="layout-map-style">
         <div className="flex rounded-md border border-slate-300 p-0.5" role="radiogroup" aria-label="Map style">
           {MAP_STYLES.map((st) => (
@@ -77,6 +81,7 @@ export default function LayoutPanel({
         </div>
         <p className="text-[10.5px] leading-snug text-slate-500">{MAP_STYLES.find((st) => st.value === options.mapStyle)?.hint}</p>
       </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
         {notes.map((n) => (
           <div key={n} className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">

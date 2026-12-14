@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 
-import { filterGraph } from "../graph";
+import { filterGraph, fromTraces } from "../graph";
 import { computeLayout } from "../layout";
 import { DEFAULT_OPTIONS } from "../options";
 import type { LabArc, LabGraph } from "../types";
@@ -88,6 +88,36 @@ describe("deviation arcs through the layout pipeline", () => {
   it("leaves ordinary model arcs without a deviation", () => {
     const result = computeLayout(graph(MODEL), DEFAULT_OPTIONS);
     expect(result.arcs.every((a) => a.deviation === undefined)).toBe(true);
+  });
+});
+
+describe("deviation arcs and two-way lines (columns)", () => {
+  // pick and pack in either order: pick→pack and pack→pick are parallel arcs
+  // of one type, which the columns draw as one line with a head at each end.
+  const parallel = fromTraces({
+    order: [
+      [["place", "pick", "pack", "ship"], 5],
+      [["place", "pack", "pick", "ship"], 3],
+    ],
+  });
+  const columns = { ...DEFAULT_OPTIONS, crossPlacement: "columns" as const };
+
+  it("never pairs a deviation with the model arc going the other way", () => {
+    const paired = computeLayout(parallel, columns).arcs.filter((a) => a.twoWay);
+    expect(paired.length).toBe(2);
+
+    // The lighter arc of the pair, the one that was hidden, becomes a log move.
+    const hiddenId = paired.find((a) => !a.twoWay!.drawn)!.id;
+    const withDeviation: LabGraph = {
+      ...parallel,
+      arcs: parallel.arcs.map((a) =>
+        a.id === hiddenId ? { ...a, deviation: { kind: "logMove" as const, objects: 3, events: 3 } } : a,
+      ),
+    };
+    const arcs = computeLayout(withDeviation, columns).arcs;
+
+    expect(arcs.some((a) => a.twoWay)).toBe(false);
+    expect(arcs.find((a) => a.id === hiddenId)?.deviation?.kind).toBe("logMove");
   });
 });
 

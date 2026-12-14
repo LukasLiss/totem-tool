@@ -2023,12 +2023,13 @@ export function computeLayout(
 
   // Columns: interleaving arcs a→b and b→a of one type share one line, drawn
   // once (by the heavier one) with a head at each end; the other keeps the
-  // line, reversed, for its tokens and its tooltip.
+  // line, reversed, for its tokens and its tooltip. Conformance deviations
+  // are never paired: each keeps a line of its own, so none is hidden.
   const twoWay = new Map<Group, { partner: Group; drawn: boolean }>();
   if (grid) {
     const byEnds = new Map(
       groups
-        .filter((x) => x.cls === "interleave" && x.members.length === 1)
+        .filter((x) => x.cls === "interleave" && x.members.length === 1 && !x.members[0].deviation)
         .map((x) => [`${x.members[0].type}\u0001${x.s}\u0001${x.t}`, x]),
     );
     for (const grp of byEnds.values()) {
