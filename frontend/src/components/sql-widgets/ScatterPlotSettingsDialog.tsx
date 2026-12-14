@@ -27,6 +27,8 @@ import {
   type ChartSettingsTab,
 } from "./chartSettings";
 import { useDiscoverOnOpen, type CategoryList } from "./chartSettingsUtils";
+import { typeColorsFor } from "./objectTypeChartColors";
+import { useLogObjectTypes } from "@/hooks/useObjectTypeColors";
 import {
   DEFAULT_MAX_SERIES,
   buildScatterSeries,
@@ -119,6 +121,13 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
       needsColumns: !hasSeries,
     }),
     [hasSeries, result.rows, result.columns, result.loading, result.error, draft]
+  );
+  // The log's object types, for the "Object types" colors (with a series column only).
+  const logTypes = useLogObjectTypes(hasSeries ? fileId : null);
+  const sketchTypeColors = typeColorsFor(
+    hasSeries ? colors : undefined,
+    categories.slices.filter((slice) => !slice.other).map((slice) => slice.label),
+    logTypes
   );
 
   return (
@@ -242,6 +251,7 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
               notice: valueNotice,
               categoryColors: false,
             }}
+            objectTypes={{ logTypes }}
           />
           {valueMode && (
             <UnitRow
@@ -265,7 +275,8 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
           // Without numbers to order, the chart falls back to category colors; so does the sketch.
           colors={previewColors(
             valueNotice ? { ...colors, mode: "category" } : colors,
-            categories.slices.map((slice) => slice.label)
+            categories.slices.map((slice) => slice.label),
+            sketchTypeColors
           )}
           gradient={valueMode && !valueNotice ? valueGradient(colors) : undefined}
           className="w-full max-w-xs md:max-w-md"

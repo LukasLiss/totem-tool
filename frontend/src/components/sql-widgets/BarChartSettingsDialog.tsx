@@ -23,6 +23,8 @@ import {
   type ChartSettingsTab,
 } from "./chartSettings";
 import { useCategoryList, useDiscoverOnOpen } from "./chartSettingsUtils";
+import { typeColorsFor } from "./objectTypeChartColors";
+import { useLogObjectTypes } from "@/hooks/useObjectTypeColors";
 import BarChartSketch from "./BarChartSketch";
 
 export interface BarChartSettings {
@@ -79,6 +81,13 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
 
   // Bar charts default to a single color.
   const colors: ChartColors = { mode: "single", ...draft.colors };
+  // The log's object types, for the "Object types" colors (per-category mode only).
+  const logTypes = useLogObjectTypes(fileId);
+  const sketchTypeColors = typeColorsFor(
+    colors.mode === "category" ? colors : undefined,
+    categories.slices.map((slice) => slice.label),
+    logTypes
+  );
 
   return (
     <ChartSettingsLayout
@@ -162,6 +171,7 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
                 "Each bar gets a color between these two by its value: the smallest value the first, the largest the second.",
               categoryColors: true,
             }}
+            objectTypes={{ logTypes }}
           />
         </>
       }
@@ -170,7 +180,7 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
           title={draft.title}
           horizontal={draft.horizontal}
           showValues={draft.showValues}
-          colors={previewColors(colors, categories.slices.map((slice) => slice.label))}
+          colors={previewColors(colors, categories.slices.map((slice) => slice.label), sketchTypeColors)}
           className="w-full max-w-xs md:max-w-md"
         />
       }
