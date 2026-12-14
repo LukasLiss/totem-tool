@@ -20,24 +20,20 @@ import { fmtPlaybackStamp } from '@/components/canvas/playback';
 import { ocdfgExportLegend } from './ocdfgExportLegend';
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { ExportPanel } from '@/components/canvas/ExportPanel';
+import { CANVAS_PANEL_SHELL } from '@/components/canvas/panelHeader';
 import { PillToggle } from '@/components/canvas/PillToggle';
 import { useFadeIn } from '@/components/canvas/fadeIn';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import SaveModelAssetButton from '@/components/SaveModelAssetDialog';
 import { ControlPill, type PillRegion, type PillSpot } from '@/components/canvas/ControlPill';
-import { roomBelowForPill } from '@/components/canvas/pillSpots';
+import { panelAtPill, roomBelowForPill } from '@/components/canvas/pillSpots';
 import { FIT_GAP, pillRect, TITLE_LEGEND_GAP, type FitRect } from './fitMargins';
 import { ObjectTypePanel } from '@/components/canvas/ObjectTypePanel';
 import { useLegendCollapsed } from '@/components/canvas/legendStart';
@@ -76,8 +72,12 @@ const HELD_CARD_BOX = { width: 280, height: 150 };
  * pixels the host takes as is (the held graph's card).
  */
 export type OcdfgBoxSize = { width: number; height: number; screen?: boolean };
-/** Frame rates of the video export, as the handover's. */
-const VIDEO_FPS_OPTIONS = [15, 24, 30, 60];
+/** What the DFG's exports carry below the map: nothing, or the legend (the handover also has settings). */
+type OcdfgExportDetail = 'graph' | 'legend';
+const OCDFG_EXPORT_DETAILS: ReadonlyArray<{ value: OcdfgExportDetail; label: string }> = [
+  { value: 'graph', label: 'Graph only' },
+  { value: 'legend', label: 'Legend' },
+];
 /** Longest video the export records (at the playback's speed). */
 const MAX_VIDEO_SECONDS = 600;
 function fmtVideoLength(seconds: number) {
@@ -403,6 +403,9 @@ export default function OcdfgView({
   const animationControl = useRef<AnimationControl | null>(null);
   const [recording, setRecording] = useState(false);
   const [videoFps, setVideoFps] = useState(30);
+  /** The download panel (ExportPanel) and what its exports carry. */
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportDetail, setExportDetail] = useState<OcdfgExportDetail>('legend');
   /** The video's length at the playback's speed, read when the download menu opens. */
   const [videoSeconds, setVideoSeconds] = useState<number | null>(null);
   const canRecord = dimForTokens;
@@ -923,64 +926,27 @@ export default function OcdfgView({
               </Button>
             )}
             {graphShown && (
-              // What the canvas shows, as a PNG or (the animation) a video; with the legend in a strip below.
-              <DropdownMenu
-                onOpenChange={(open) => {
-                  const control = animationControl.current;
-                  if (open) setVideoSeconds(control ? videoLengthOf(control) : null);
+              // What the canvas shows, as a PNG or (the animation) a video; with the legend in a
+              // strip below. The download panel the handover has too (ExportPanel).
+              <Button
+                type="button"
+                variant={exportOpen ? 'secondary' : 'outline'}
+                size="icon"
+                className="rounded-full h-9 w-9"
+                disabled={recording}
+                onClick={() => {
+                  if (!exportOpen) {
+                    const control = animationControl.current;
+                    setVideoSeconds(control ? videoLengthOf(control) : null);
+                  }
+                  setExportOpen(!exportOpen);
                 }}
+                title={recording ? 'Recording the video…' : 'Download the view'}
+                aria-label="Download the view"
+                aria-expanded={exportOpen}
               >
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    className="rounded-full h-9 w-9"
-                    disabled={recording}
-                    title={recording ? 'Recording the video…' : 'Download the view'}
-                    aria-label="Download the view"
-                  >
-                    {recording ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuItem onSelect={() => downloadView(false)}>PNG – graph only</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => downloadView(true)}>PNG – with legend</DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger disabled={!canRecord}>Frame rate: {videoFps} fps</DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent>
-                      <DropdownMenuRadioGroup value={String(videoFps)} onValueChange={(v) => setVideoFps(Number(v))}>
-                        {VIDEO_FPS_OPTIONS.map((f) => (
-                          <DropdownMenuRadioItem key={f} value={String(f)}>
-                            {f} fps
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                  <DropdownMenuItem disabled={!canRecord} onSelect={() => void recordVideo(false)}>
-                    Video – graph only
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={!canRecord} onSelect={() => void recordVideo(true)}>
-                    Video – with legend
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuCheckboxItem
-                    checked={includeTimestamp}
-                    disabled={!canRecord}
-                    onCheckedChange={(v) => setIncludeTimestamp(v === true)}
-                    onSelect={(e) => e.preventDefault()}
-                  >
-                    Include timestamp
-                  </DropdownMenuCheckboxItem>
-                  <p className="max-w-56 px-2 py-1 text-[11px] leading-snug text-muted-foreground">
-                    {canRecord && videoSeconds != null
-                      ? `${fmtVideoLength(videoSeconds)} at the current playback speed, recorded in real time (keep the tab visible). Change the speed to change the length.`
-                      : 'Start the animation to record it or to stamp its time.'}
-                  </p>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                {recording ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              </Button>
             )}
             {canSaveAsset && fileId != null && (
               <SaveModelAssetButton
@@ -993,6 +959,56 @@ export default function OcdfgView({
               />
             )}
         </ControlPill>
+      )}
+
+      {/* The download panel opens at the pill, as the handover's (panelAtPill); a click beside it closes it. */}
+      {chrome && graph && graphShown && exportOpen && (
+        <>
+          <div style={{ position: 'absolute', inset: 0, zIndex: 19 }} onClick={() => setExportOpen(false)} />
+          <div
+            style={{
+              position: 'absolute',
+              ...panelAtPill(pillRegion),
+              width: 272,
+              zIndex: 20,
+              ...CANVAS_PANEL_SHELL,
+              border: '1px solid #E2E8F0',
+              boxShadow: '0 10px 24px rgba(15,23,42,0.14)',
+              overflow: 'hidden',
+              overflowY: 'auto',
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <ExportPanel<OcdfgExportDetail>
+              idPrefix="ocdfg"
+              details={OCDFG_EXPORT_DETAILS}
+              detail={exportDetail}
+              onDetailChange={setExportDetail}
+              timestamp={includeTimestamp}
+              onTimestampChange={setIncludeTimestamp}
+              // Each download closes the panel, as the menu it replaced did.
+              onImage={() => {
+                setExportOpen(false);
+                downloadView(exportDetail === 'legend');
+              }}
+              fps={videoFps}
+              onFpsChange={setVideoFps}
+              onVideo={() => {
+                setExportOpen(false);
+                void recordVideo(exportDetail === 'legend');
+              }}
+              canRecord={canRecord}
+              recording={recording}
+              hint={
+                canRecord && videoSeconds != null
+                  ? `${fmtVideoLength(videoSeconds)} at the current playback speed, recorded in real time. Change the speed to change the length.`
+                  : 'Start the animation to record it or to stamp its time.'
+              }
+              onClose={() => setExportOpen(false)}
+            />
+          </div>
+        </>
       )}
 
       {canAnimateTokens && (

@@ -14,8 +14,10 @@ import {
 } from "@/react_component/orgamining/settings";
 import TooltipBox from "@/react_component/ResourceTooltip";
 import { toast } from "sonner";
-import { captureSvg, pageFontFamily, snapshotImage } from "@/components/canvas/exportImage";
-import { pickRecordingFormat } from "@/components/canvas/exportVideo";
+import { downloadBlob, downloadSvgView, exportFileName } from "@/components/canvas/exportImage";
+import { pickRecordingFormat, recordSvgAnimation } from "@/components/canvas/exportVideo";
+import { handoverExportLegend, type HandoverExportDetail } from "./handoverExportLegend";
+import { ExportPanel } from "@/components/canvas/ExportPanel";
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, Download, Info, Loader2, LockIcon, MinusIcon, Network, Pause, Play, PlusIcon, ScanIcon, Search, SlidersHorizontal, Square, Timer, UnlockIcon, Users, Waypoints, X } from "lucide-react";
 import {
   forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, forceRadial,
@@ -49,7 +51,7 @@ import { ObjectTypePanel } from "@/components/canvas/ObjectTypePanel";
 import { ActivityChart as PlaybackChart } from "@/components/canvas/ActivityChart";
 import { PillToggle } from "@/components/canvas/PillToggle";
 import { PlaybackPanel, type PlaybackStatus } from "@/components/canvas/PlaybackPanel";
-import { activityStrip, defaultSpeed, fmtPlaybackTime } from "@/components/canvas/playback";
+import { activityStrip, defaultSpeed, fmtPlaybackStamp, fmtPlaybackTime } from "@/components/canvas/playback";
 import { panelAtPill, roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
 import { FIT_GAP, bestFit, pillRect, type FitRect } from "@/components/canvas/canvasFit";
 import { useCanvasGestures } from "@/components/canvas/useCanvasGestures";
@@ -543,6 +545,8 @@ export default function OCHandoverExplorer({
   // The dashboard's animation panel (opened from the pill) and its chart's playhead mover.
   const [animationOpen, setAnimationOpen] = useState(false);
   const playheadMover = useRef<((time: number) => void) | null>(null);
+  /** A video of the animation is being recorded: the playback controls show REC and take no input. */
+  const [animRecording, setAnimRecording] = useState(false);
   const [connectorMode, setConnectorMode] = useState<"fade" | "persist" | "none">("persist");
   const animPlayRef = useRef<(() => void) | null>(null);
   const animPauseRef = useRef<(() => void) | null>(null);
@@ -1189,14 +1193,17 @@ export default function OCHandoverExplorer({
                 legendTop={title ? UNDER_TITLE : CHROME_INSET}
                 onPillRegionChange={setPillRegion}
                 frameRef={playheadMover}
+                onRecordingChange={setAnimRecording}
                 pillLeading={
                   <>
                     {/* The animation's panel (top right), as on the DFG: opening it
                         starts the animation, closing it leaves it running. */}
                     <PillToggle
                       label="Animation"
-                      open={animationOpen}
+                      open={animationOpen || animRecording}
                       onToggle={() => {
+                        // While recording the card is the recorder: it stays open.
+                        if (animRecording) return;
                         if (!animationOpen && !flowsData && flowsStatus !== "loading") fetchFlows();
                         setAnimationOpen(o => !o);
                       }}
@@ -1212,7 +1219,7 @@ export default function OCHandoverExplorer({
                         size="icon"
                         className="rounded-full h-9 w-9"
                         title={bindingsData ? "Hide bindings" : "Show bindings"}
-                        disabled={bindingsStatus === "loading"}
+                        disabled={bindingsStatus === "loading" || animRecording}
                         onClick={bindingsData
                           ? () => { setBindingsData(null); setBindingsStatus("idle"); }
                           : fetchBindings}
@@ -1278,7 +1285,9 @@ export default function OCHandoverExplorer({
                 {viewSelect}
               </div>
               <PlaybackPanel
-                open={animationOpen}
+                // While recording the card is the recorder (as on the DFG): open, REC, controls off.
+                open={animationOpen || animRecording}
+                recording={animRecording}
                 onClose={() => setAnimationOpen(false)}
                 status={playbackStatus}
                 timeline={flowsData?.timeline ?? null}
@@ -1634,14 +1643,19 @@ export default function OCHandoverExplorer({
                 <div className="w-px h-5 bg-border self-center shrink-0" />
               )}
               {viewMode === "graph" && !selectedNode && (
-                <div className={`flex items-center border rounded-md overflow-hidden transition-all${flowsData && !selectedNode ? " flex-1 min-w-0" : ""}`}>
+                <div
+                  className={`flex items-center border rounded-md overflow-hidden transition-all${flowsData && !selectedNode ? " flex-1 min-w-0" : ""}`}
+                  // Recording: framed in red, as the DFG's recorder card.
+                  style={animRecording ? { outline: "2px solid #dc2626", outlineOffset: -1 } : undefined}
+                  aria-label={animRecording ? "Animation, recording a video" : undefined}
+                >
                   {/* Animate / Stop button */}
                   <button
                     className="flex items-center gap-1.5 h-8 px-3 text-sm font-medium hover:bg-accent transition-colors shrink-0 disabled:opacity-50"
                     onClick={flowsData
                       ? () => { setFlowsData(null); setFlowsStatus("idle"); }
                       : fetchFlows}
-                    disabled={flowsStatus === "loading"}
+                    disabled={flowsStatus === "loading" || animRecording}
                   >
                     {flowsStatus === "loading"
                       ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1653,13 +1667,31 @@ export default function OCHandoverExplorer({
                   {flowsData && !selectedNode && (
                     <>
                       <div className="w-px h-5 bg-border self-center shrink-0" />
-                      <button
-                        className="flex items-center justify-center h-8 w-8 hover:bg-accent transition-colors shrink-0"
-                        onClick={animIsPlaying ? () => animPauseRef.current?.() : () => animPlayRef.current?.()}
-                        title={animIsPlaying ? "Pause" : "Play"}
-                      >
-                        {animIsPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      </button>
+                      {animRecording ? (
+                        // Recording: the red record mark, as on the DFG's playback card.
+                        <div className="flex items-center justify-center h-8 px-1.5 shrink-0">
+                          <div
+                            className="flex h-6 items-center gap-1.5 rounded-full bg-red-600 px-2.5 text-[11px] font-semibold tracking-wide text-white"
+                            title="Recording the video"
+                            role="status"
+                            aria-label="Recording the video"
+                            data-testid="handover-bar-recording"
+                          >
+                            <span className="h-2 w-2 animate-pulse rounded-full bg-white" aria-hidden />
+                            REC
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          className="flex items-center justify-center h-8 w-8 hover:bg-accent transition-colors shrink-0"
+                          onClick={animIsPlaying ? () => animPauseRef.current?.() : () => animPlayRef.current?.()}
+                          title={animIsPlaying ? "Pause" : "Play"}
+                        >
+                          {animIsPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                      {/* While recording, speed, connectors and the slider take no input. */}
+                      <div className={`contents${animRecording ? " [&>*]:opacity-40" : ""}`} inert={animRecording}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button className="flex items-center text-xs border-l border-r w-20 pl-2 pr-1.5 h-8 hover:bg-accent transition-colors shrink-0 tabular-nums">
@@ -1693,7 +1725,9 @@ export default function OCHandoverExplorer({
                           </DropdownMenuRadioGroup>
                         </DropdownMenuContent>
                       </DropdownMenu>
-                      <div className="flex-1 min-w-0 px-2 flex items-center">
+                      </div>
+                      {/* While recording the slider only shows how far the recording is. */}
+                      <div className="flex-1 min-w-0 px-2 flex items-center" inert={animRecording}>
                         <Slider
                           min={flowsData.timeline.start}
                           max={flowsData.timeline.end}
@@ -1720,7 +1754,7 @@ export default function OCHandoverExplorer({
                   onClick={bindingsData
                     ? () => { setBindingsData(null); setBindingsStatus("idle"); }
                     : fetchBindings}
-                  disabled={bindingsStatus === "loading"}
+                  disabled={bindingsStatus === "loading" || animRecording}
                   title="Show C-net bindings"
                 >
                   {bindingsStatus === "loading"
@@ -1768,6 +1802,7 @@ export default function OCHandoverExplorer({
                     pauseRef={animPauseRef}
                     scrubRef={animScrubRef}
                     bindingsData={bindingsData}
+                    onRecordingChange={setAnimRecording}
                   />
                 </div>
                 {selectedNode && (
@@ -2300,40 +2335,8 @@ function updateDotLayer(
   }
 }
 
-/** Paint a frame onto a canvas, mapping node coordinates into `rect`. */
-function drawDotFrame(
-  ctx: CanvasRenderingContext2D,
-  frame: DotFrame,
-  vb: { x: number; y: number; w: number; h: number },
-  rect: { x: number; y: number; width: number; height: number },
-) {
-  const scale = rect.width / vb.w;
-  const toX = (x: number) => rect.x + (x - vb.x) * scale;
-  const toY = (y: number) => rect.y + (y - vb.y) * scale;
-
-  ctx.save();
-  ctx.lineWidth = 1.5 * scale;
-  for (const { points, color, opacity } of frame.connectors) {
-    ctx.globalAlpha = opacity;
-    ctx.strokeStyle = color;
-    ctx.beginPath();
-    points.forEach((p, k) => (k === 0 ? ctx.moveTo(toX(p.x), toY(p.y)) : ctx.lineTo(toX(p.x), toY(p.y))));
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = "white";
-  for (const { px, py, color } of frame.dots) {
-    ctx.beginPath();
-    ctx.arc(toX(px), toY(py), DOT_R * scale, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 /** How much explanatory chrome an export carries alongside the graph. */
-type ExportDetail = "graph" | "legend" | "full";
+type ExportDetail = HandoverExportDetail;
 const EXPORT_DETAIL_OPTIONS: { value: ExportDetail; label: string }[] = [
   { value: "graph", label: "Graph only" },
   { value: "legend", label: "Legend" },
@@ -2349,24 +2352,11 @@ const EXPORT_DETAIL_OPTIONS: { value: ExportDetail; label: string }[] = [
  */
 const TOOLTIP_Z = 40;
 
-/** Frame rates offered for the recording. Higher is smoother but slower to record. */
-const EXPORT_FPS_OPTIONS = [15, 24, 30, 60];
 function formatSeconds(total: number) {
   const s = Math.round(total);
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
   return s % 60 === 0 ? `${m} min` : `${m} min ${s % 60} s`;
-}
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2403,6 +2393,7 @@ function HandoverGraph({
   frameRef,
   fade,
   fadeKey,
+  onRecordingChange,
 }: {
   /** The fade-in, owned by the explorer (fadeIn): the first time per log. */
   fade?: FadeIn;
@@ -2444,6 +2435,8 @@ function HandoverGraph({
   onPillRegionChange?: (region: PillRegion | null) => void;
   /** Called with the playhead on every animation frame (e.g. the chart's playhead, without a render). */
   frameRef?: React.RefObject<((time: number) => void) | null>;
+  /** A video of the animation starts (true) or ends (false) being recorded, for the playback controls. */
+  onRecordingChange?: (recording: boolean) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -2494,6 +2487,8 @@ function HandoverGraph({
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [exportDetail, setExportDetail] = useState<ExportDetail>("legend");
   const [exportFps, setExportFps] = useState(30);
+  /** Stamp exports with the animation's moment (bottom right; in the legend strip when there is one). */
+  const [exportTimestamp, setExportTimestamp] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   /**
    * How long the recording runs.
@@ -3517,254 +3512,36 @@ function HandoverGraph({
   const handleMouseUp = () => { endPan(); setDragId(null); };
 
   /**
-   * Render the graph at `detail` onto a canvas.
-   *
-   * Shared by the PNG export and the video recorder: the recorder paints the
-   * moving dots over the canvas this returns, so both show the same chrome.
+   * What an export shows: the current view, 1600 px wide, on white (as the
+   * handover's export always was). Shared by the image and the video.
    */
-  const renderExportCanvas = async (detail: ExportDetail) => {
-    const svg = svgRef.current;
-    if (!svg) return null;
-    const EXPORT_W = 1600;
-    const DPR = 2;
+  const exportFrame = () => {
     const vb = viewBoxRef.current;
-    const GRAPH_H = Math.round(EXPORT_W * (vb.h / vb.w));
+    const width = 1600;
+    return { viewBox: vb, width, height: Math.round(width * (vb.h / vb.w)) };
+  };
 
-    const PAD = 28;
-    const ROW_H = 20;
-    const HEADER_H = 32;
-
-    // Three-column boundaries
-    const LEG_END = Math.round(EXPORT_W * 0.37);
-    const SET_X   = LEG_END + 24;
-    const SET_END  = Math.round(EXPORT_W * 0.60);
-    const FILT_X   = SET_END + 24;
-
-    // Dynamic panel height
-    const scaleRows = normalizationScope === "per_bo_type" ? boTypes.length : 1;
-    const LEGEND_ROWS = 1 + nodeTypes.length + 0.5 + 1 + boTypes.length + 0.5 + 1 + scaleRows;
-    const SETTINGS_ROWS = 5;
-    const FILTER_ROWS   = 9;
-    const CONTENT_ROWS  = Math.ceil(Math.max(LEGEND_ROWS, SETTINGS_ROWS, FILTER_ROWS));
-    const PANEL_H = HEADER_H + PAD + CONTENT_ROWS * ROW_H + PAD;
-    const TOTAL_H = GRAPH_H + PANEL_H;
-
-    // Render SVG to image (shared by both canvases), with the page's font.
-    const img = await snapshotImage(captureSvg(svg, {
-      frame: { viewBox: vb, width: EXPORT_W, height: GRAPH_H },
-      background: "white",
-    }));
-
-    // The graph area is the same in every detail level; only what sits under
-    // it differs, so the recorder can always paint dots into this rectangle.
-    const graphRect = { x: 0, y: 0, width: EXPORT_W, height: GRAPH_H };
-
-    if (detail === "graph") {
-      const bare = document.createElement("canvas");
-      bare.width = EXPORT_W * DPR; bare.height = GRAPH_H * DPR;
-      const bctx = bare.getContext("2d")!;
-      bctx.scale(DPR, DPR);
-      bctx.fillStyle = "white"; bctx.fillRect(0, 0, EXPORT_W, GRAPH_H);
-      bctx.drawImage(img, 0, 0, EXPORT_W, GRAPH_H);
-      return { canvas: bare, ctx: bctx, graphRect, vb, dpr: DPR };
-    }
-
-    // ── Graph-only canvas (graph + compact color legend, three columns) ──
-    const FONT = pageFontFamily(svg);
-    const COLOR_ROWS = 1 + Math.max(nodeTypes.length, boTypes.length, scaleRows);
-    const COLOR_PANEL_H = PAD + Math.ceil(COLOR_ROWS) * ROW_H + PAD;
-    const GRAPH_ONLY_H = GRAPH_H + COLOR_PANEL_H;
-    const graphCanvas = document.createElement("canvas");
-    graphCanvas.width = EXPORT_W * DPR; graphCanvas.height = GRAPH_ONLY_H * DPR;
-    const gCtx = graphCanvas.getContext("2d")!;
-    gCtx.scale(DPR, DPR);
-    gCtx.fillStyle = "white"; gCtx.fillRect(0, 0, EXPORT_W, GRAPH_ONLY_H);
-    gCtx.drawImage(img, 0, 0, EXPORT_W, GRAPH_H);
-
-    // Color legend panel
-    gCtx.fillStyle = "#F8FAFC";
-    gCtx.fillRect(0, GRAPH_H, EXPORT_W, COLOR_PANEL_H);
-    gCtx.strokeStyle = "#E2E8F0"; gCtx.lineWidth = 1;
-    gCtx.beginPath(); gCtx.moveTo(0, GRAPH_H); gCtx.lineTo(EXPORT_W, GRAPH_H); gCtx.stroke();
-
-    const colW = EXPORT_W / 3;
-    const gTop = GRAPH_H + PAD;
-
-    // Left column: Resources
-    let gly = gTop;
-    gCtx.font = `bold 10px ${FONT}`; gCtx.fillStyle = "#94a3b8";
-    gCtx.fillText("RESOURCES", PAD, gly + 9); gly += ROW_H;
-    nodeTypes.forEach(ot => {
-      const cy = gly + ROW_H / 2 - 2;
-      gCtx.beginPath(); gCtx.arc(PAD + 6, cy, 6, 0, Math.PI * 2);
-      gCtx.fillStyle = typeColorMap[ot] ?? "#94a3b8"; gCtx.fill();
-      gCtx.font = `13px ${FONT}`; gCtx.fillStyle = "#0F172A";
-      gCtx.fillText(ot, PAD + 18, cy + 4);
-      gly += ROW_H;
-    });
-
-    // Middle column: Handover Object Types
-    const RX = colW + PAD;
-    let bly = gTop;
-    gCtx.font = `bold 10px ${FONT}`; gCtx.fillStyle = "#94a3b8";
-    gCtx.fillText("HANDOVER OBJECT TYPE", RX, bly + 9); bly += ROW_H;
-    boTypes.forEach(bt => {
-      const cy = bly + ROW_H / 2 - 2;
-      gCtx.fillStyle = typeColorMap[bt] ?? "#94a3b8";
-      gCtx.fillRect(RX, cy - 4, 16, 8);
-      gCtx.font = `13px ${FONT}`; gCtx.fillStyle = "#0F172A";
-      gCtx.fillText(bt, RX + 22, cy + 4);
-      bly += ROW_H;
-    });
-
-    // Right column: Scale
-    const SX = colW * 2 + PAD;
-    let sly = gTop;
-    gCtx.font = `bold 10px ${FONT}`; gCtx.fillStyle = "#94a3b8";
-    gCtx.fillText("SCALE (WEIGHT OF THICKEST ARC)", SX, sly + 9); sly += ROW_H;
-    if (normalizationScope === "per_bo_type") {
-      boTypes.forEach(bt => {
-        const cy = sly + ROW_H / 2 - 2;
-        gCtx.save();
-        gCtx.strokeStyle = typeColorMap[bt] ?? "#94a3b8"; gCtx.lineWidth = 6; gCtx.lineCap = "round";
-        gCtx.beginPath(); gCtx.moveTo(SX, cy); gCtx.lineTo(SX + 30, cy); gCtx.stroke();
-        gCtx.restore();
-        gCtx.font = `13px ${FONT}`; gCtx.fillStyle = "#0F172A";
-        gCtx.fillText(`${bt}  = ${(maxWeightPerType[bt] ?? 0).toFixed(4)}`, SX + 38, cy + 4);
-        sly += ROW_H;
-      });
-    } else {
-      const cy = sly + ROW_H / 2 - 2;
-      gCtx.save();
-      gCtx.strokeStyle = "#374151"; gCtx.lineWidth = 6; gCtx.lineCap = "round";
-      gCtx.beginPath(); gCtx.moveTo(SX, cy); gCtx.lineTo(SX + 30, cy); gCtx.stroke();
-      gCtx.restore();
-      gCtx.font = `13px ${FONT}`; gCtx.fillStyle = "#0F172A";
-      gCtx.fillText(`= ${maxWeight.toFixed(4)}`, SX + 38, cy + 4);
-    }
-
-    if (detail === "legend") {
-      return { canvas: graphCanvas, ctx: gCtx, graphRect, vb, dpr: DPR };
-    }
-
-    // ── Full canvas (graph + legend panel) ──
-    const canvas = document.createElement("canvas");
-    canvas.width = EXPORT_W * DPR; canvas.height = TOTAL_H * DPR;
-    const ctx = canvas.getContext("2d")!;
-    ctx.scale(DPR, DPR);
-
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, EXPORT_W, TOTAL_H);
-    ctx.drawImage(img, 0, 0, EXPORT_W, GRAPH_H);
-
-      // ── Header strip ──
-      ctx.fillStyle = "#F1F5F9";
-      ctx.fillRect(0, GRAPH_H, EXPORT_W, HEADER_H);
-      ctx.strokeStyle = "#E2E8F0"; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(0, GRAPH_H); ctx.lineTo(EXPORT_W, GRAPH_H); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, GRAPH_H + HEADER_H); ctx.lineTo(EXPORT_W, GRAPH_H + HEADER_H); ctx.stroke();
-
-      const hMid = GRAPH_H + HEADER_H / 2 + 4;
-      if (fileName) {
-        ctx.font = `bold 13px ${FONT}`; ctx.fillStyle = "#0F172A";
-        ctx.fillText(fileName, PAD, hMid);
-      }
-      ctx.font = `12px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      const dateStr = `Exported: ${new Date().toLocaleDateString()}`;
-      ctx.fillText(dateStr, EXPORT_W - PAD - ctx.measureText(dateStr).width, hMid);
-
-      // ── Content panel ──
-      ctx.fillStyle = "#F8FAFC";
-      ctx.fillRect(0, GRAPH_H + HEADER_H, EXPORT_W, PANEL_H - HEADER_H);
-
-      // Vertical dividers
-      const divTop = GRAPH_H + HEADER_H + 8;
-      const divBot = GRAPH_H + PANEL_H - 8;
-      ctx.strokeStyle = "#E2E8F0"; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(LEG_END + 12, divTop); ctx.lineTo(LEG_END + 12, divBot); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(SET_END + 12, divTop); ctx.lineTo(SET_END + 12, divBot); ctx.stroke();
-
-      const pTop = GRAPH_H + HEADER_H + PAD;
-
-      // ── LEGEND ──
-      let ly = pTop;
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("RESOURCES", PAD, ly + 9); ly += ROW_H;
-      nodeTypes.forEach(ot => {
-        const cy = ly + ROW_H / 2 - 2;
-        ctx.beginPath(); ctx.arc(PAD + 6, cy, 6, 0, Math.PI * 2);
-        ctx.fillStyle = typeColorMap[ot] ?? "#94a3b8"; ctx.fill();
-        ctx.font = `13px ${FONT}`; ctx.fillStyle = "#0F172A";
-        ctx.fillText(ot, PAD + 18, cy + 4);
-        ly += ROW_H;
-      });
-      ly += ROW_H * 0.5;
-
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("HANDOVER OBJECT TYPE", PAD, ly + 9); ly += ROW_H;
-      boTypes.forEach(bt => {
-        const cy = ly + ROW_H / 2 - 2;
-        ctx.fillStyle = typeColorMap[bt] ?? "#94a3b8";
-        ctx.fillRect(PAD, cy - 4, 16, 8);
-        ctx.font = `13px ${FONT}`; ctx.fillStyle = "#0F172A";
-        ctx.fillText(bt, PAD + 22, cy + 4);
-        ly += ROW_H;
-      });
-      ly += ROW_H * 0.5;
-
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("SCALE (WEIGHT OF THICKEST ARC)", PAD, ly + 9); ly += ROW_H;
-      if (normalizationScope === "per_bo_type") {
-        boTypes.forEach(bt => {
-          const scaleCy = ly + ROW_H / 2 - 2;
-          ctx.save();
-          ctx.strokeStyle = typeColorMap[bt] ?? "#94a3b8"; ctx.lineWidth = 6; ctx.lineCap = "round";
-          ctx.beginPath(); ctx.moveTo(PAD, scaleCy); ctx.lineTo(PAD + 30, scaleCy); ctx.stroke();
-          ctx.restore();
-          ctx.font = `13px ${FONT}`; ctx.fillStyle = "#0F172A";
-          ctx.fillText(`${bt}  = ${(maxWeightPerType[bt] ?? 0).toFixed(4)}`, PAD + 38, scaleCy + 4);
-          ly += ROW_H;
-        });
-      } else {
-        const scaleCy = ly + ROW_H / 2 - 2;
-        ctx.save();
-        ctx.strokeStyle = "#374151"; ctx.lineWidth = 6; ctx.lineCap = "round";
-        ctx.beginPath(); ctx.moveTo(PAD, scaleCy); ctx.lineTo(PAD + 30, scaleCy); ctx.stroke();
-        ctx.restore();
-        ctx.font = `13px ${FONT}`; ctx.fillStyle = "#0F172A";
-        ctx.fillText(`= ${maxWeight.toFixed(4)}`, PAD + 38, scaleCy + 4);
-        ly += ROW_H;
-      }
-
-      // ── GRAPH SETTINGS ──
-      const normLabel = normalization ? (NORMALIZATION_LABELS[normalization] ?? normalization) : "—";
-      const settingsItems: Array<{ label: string; value: string }> = [
+  /** The legend strip below the graph at `detail` (handoverExportLegend); none for the graph alone. */
+  const exportLegend = (detail: ExportDetail) => {
+    if (detail === "graph") return null;
+    const normLabel = normalization ? (NORMALIZATION_LABELS[normalization] ?? normalization) : "—";
+    const centralityLabels: Record<string, string> = { "in-degree": "In-Degree", "out-degree": "Out-Degree", "both-degree": "Degree", closeness: "Closeness", betweenness: "Betweenness" };
+    const timeLabels: Record<string, string> = { max: "Max Time", min: "Min Time", avg: "Avg Time", range: "Range" };
+    const activePerc = Object.entries(typePercentages).filter(([, v]) => v < 100);
+    const minW = parseFloat(minWeightStr.replace(",", "."));
+    return handoverExportLegend({
+      detail,
+      resources: nodeTypes,
+      objectTypes: boTypes,
+      colors: typeColorMap,
+      scale: normalizationScope === "per_bo_type" ? { perType: maxWeightPerType } : { overall: maxWeight },
+      header: { fileName: fileName || undefined, exported: new Date().toLocaleDateString() },
+      settings: [
         { label: "Norm method",     value: normLabel },
         { label: "Per object type", value: normalizationScope === "per_bo_type" ? "Yes" : "No" },
         { label: "Max gap",         value: maxGap != null ? String(maxGap) : "None" },
-      ];
-
-      let sy = pTop;
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("GRAPH SETTINGS", SET_X, sy + 9); sy += ROW_H;
-      settingsItems.forEach(({ label, value }) => {
-        const cy = sy + ROW_H / 2 - 2;
-        ctx.font = `bold 12px ${FONT}`; ctx.fillStyle = "#64748b";
-        ctx.fillText(`${label}:`, SET_X, cy + 4);
-        const lw = ctx.measureText(`${label}:  `).width;
-        const isNone = value === "None" || value === "—";
-        ctx.font = `12px ${FONT}`; ctx.fillStyle = isNone ? "#94a3b8" : "#0F172A";
-        ctx.fillText(value, SET_X + lw, cy + 4);
-        sy += ROW_H;
-      });
-
-      // ── FILTERS ──
-      const centralityLabels: Record<string, string> = { "in-degree": "In-Degree", "out-degree": "Out-Degree", "both-degree": "Degree", closeness: "Closeness", betweenness: "Betweenness" };
-      const timeLabels: Record<string, string> = { max: "Max Time", min: "Min Time", avg: "Avg Time", range: "Range" };
-      const activePerc = Object.entries(typePercentages).filter(([, v]) => v < 100);
-      const minW = parseFloat(minWeightStr.replace(",", "."));
-
-      const filterItems: Array<{ label: string; value: string | null }> = [
+      ],
+      filters: [
         { label: "Hidden nodes",    value: hiddenCount > 0 ? `${hiddenCount} of ${nodes.length} hidden` : null },
         { label: "Type percentage", value: activePerc.length > 0 ? activePerc.map(([ot, v]) => `${ot}: top ${v}%`).join(", ") : null },
         { label: "Min edge weight", value: minW > 0 ? minWeightStr : null },
@@ -3773,96 +3550,113 @@ function HandoverGraph({
         { label: "Time metric",     value: selectedTimeMetric ? (timeLabels[selectedTimeMetric] ?? selectedTimeMetric) : null },
         { label: "Highlighted type",value: highlightedObjectType ?? null },
         { label: "Clustering",      value: clustered ? "Active" : null },
-      ];
-
-      let fy = pTop;
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("FILTERS", FILT_X, fy + 9); fy += ROW_H;
-      filterItems.forEach(({ label, value }) => {
-        const cy = fy + ROW_H / 2 - 2;
-        ctx.font = `bold 12px ${FONT}`; ctx.fillStyle = "#64748b";
-        ctx.fillText(`${label}:`, FILT_X, cy + 4);
-        const lw = ctx.measureText(`${label}:  `).width;
-        ctx.font = `12px ${FONT}`; ctx.fillStyle = value ? "#0F172A" : "#94a3b8";
-        ctx.fillText(value ?? "None", FILT_X + lw, cy + 4);
-        fy += ROW_H;
-      });
-
-    return { canvas, ctx, graphRect, vb, dpr: DPR };
+      ],
+    });
   };
 
-  const exportFileName = (ext: string) =>
-    `handover-graph-${new Date().toISOString().slice(0, 10)}.${ext}`;
-
-  const downloadImage = async (detail: ExportDetail) => {
-    const rendered = await renderExportCanvas(detail);
-    if (!rendered) return;
-    rendered.canvas.toBlob(blob => {
-      if (!blob) { toast.error("Export failed"); return; }
-      downloadBlob(blob, exportFileName("png"));
-    }, "image/png");
+  /** The view as a PNG, with the legend strip for `detail` (the shared image export). */
+  const downloadImage = (detail: ExportDetail) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    downloadSvgView(svg, "handover-graph", "png", {
+      frame: exportFrame(),
+      background: "white",
+      legend: exportLegend(detail),
+      // The moment the playback shows, once the animation is loaded.
+      timestamp: exportTimestamp && flowsData ? fmtPlaybackStamp(playheadTimeRef.current) : null,
+    }).catch(err => {
+      console.error(err);
+      toast.error("Export failed");
+    });
   };
 
   /**
-   * Record the flow animation as a video.
+   * Record the flow animation as a video (the shared recorder).
    *
-   * The static graph is rendered once and re-blitted each frame, with only
-   * the dots repainted on top — serialising the SVG per frame would cost an
-   * encode and a decode for every one of them. Frames are stepped through
-   * the timeline explicitly rather than played, because `computeDotFrame`
-   * renders any timestamp on demand.
+   * The recorder steps through the timeline itself and draws every frame into
+   * the on-screen dots layer (`data-export="live"`), so the playback is paused
+   * meanwhile; afterwards the layer shows again what it showed before. Its
+   * length follows the playback speed (recordingSeconds), as before.
    */
   const downloadAnimation = async (detail: ExportDetail) => {
-    if (!flowsData || flowsData.flows.length === 0) return;
-    const format = pickRecordingFormat();
-    if (!format) { toast.error("This browser cannot record video"); return; }
+    const svg = svgRef.current;
+    const layer = dotsLayerRef.current;
+    if (!svg || !layer || !flowsData || flowsData.flows.length === 0 || isRecording) return;
+    if (!pickRecordingFormat()) { toast.error("This browser cannot record video"); return; }
 
-    const rendered = await renderExportCanvas(detail);
-    if (!rendered) return;
-    const { canvas, ctx, graphRect, vb } = rendered;
+    const fd = flowsData;
+    const colors = typeColorMap;
+    const { start, end } = fd.timeline;
+    const fps = exportFps;
+    const frames = Math.max(2, Math.round(fps * recordingSeconds) + 1);
+    const timeAt = (i: number) => start + ((end - start) * i) / (frames - 1);
 
-    // The static graph, kept so each frame can start from a clean copy.
-    const base = document.createElement("canvas");
-    base.width = canvas.width; base.height = canvas.height;
-    base.getContext("2d")!.drawImage(canvas, 0, 0);
-
-    const FPS = exportFps;
-    const totalFrames = Math.round(FPS * recordingSeconds);
-    const { start, end } = flowsData.timeline;
-    const step = (end - start) / totalFrames;
-
-    const stream = canvas.captureStream(FPS);
-    const recorder = new MediaRecorder(stream, { mimeType: format.mimeType });
-    const chunks: BlobPart[] = [];
-    recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
-    const finished = new Promise<void>(resolve => { recorder.onstop = () => resolve(); });
-
+    pauseAnimation();
+    const before = Array.from(layer.childNodes, node => node.cloneNode(true));
+    const abort = new AbortController();
+    const id = "handover-video";
+    // Once Cancel is clicked the toast says so until the recording has stopped.
+    let cancelling = false;
+    const progress = (pct: number) => {
+      if (cancelling) return;
+      toast.loading(`Recording a ${formatSeconds(recordingSeconds)} video… ${pct} %`, {
+        id,
+        duration: Infinity,
+        action: {
+          label: "Cancel",
+          onClick: (e) => {
+            // The toast stays open (it closes on its action otherwise).
+            e.preventDefault();
+            cancelling = true;
+            toast.loading("Cancelling the recording…", { id, duration: Infinity, action: undefined });
+            abort.abort();
+          },
+        },
+      });
+    };
+    progress(0);
     setIsRecording(true);
-    recorder.start();
+    onRecordingChange?.(true);
+    let lastPct = 0;
     try {
-      for (let i = 0; i <= totalFrames; i++) {
-        const frame = computeDotFrame(
-          pathMapRef.current,
-          flowsData.flows,
-          start + i * step,
-          typeColorMap,
-          connectorModeRef.current,
-        );
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(base, 0, 0);
-        ctx.restore();
-        drawDotFrame(ctx, frame, vb, graphRect);
-        // Yield so the stream samples this frame before the next is drawn.
-        await new Promise(r => setTimeout(r, 1000 / FPS));
+      const { blob, ext } = await recordSvgAnimation(svg, {
+        frames,
+        fps,
+        frame: exportFrame(),
+        background: "white",
+        drawFrame: (i) => {
+          const t = timeAt(i);
+          updateDotLayer(layer, pathMapRef.current, fd.flows, t, colors, connectorModeRef.current);
+          // The playback controls follow the recording, as they follow the playback.
+          frameRef?.current?.(t);
+          if (i % 4 === 0 || i === frames - 1) setSliderTime(t);
+        },
+        legend: exportLegend(detail),
+        timestamp: exportTimestamp ? (i) => fmtPlaybackStamp(timeAt(i)) : null,
+        signal: abort.signal,
+        onProgress: (f) => {
+          const pct = Math.floor(f * 100);
+          if (pct !== lastPct) progress((lastPct = pct));
+        },
+      });
+      downloadBlob(blob, exportFileName("handover-graph", ext));
+      toast.success("Video saved", { id, duration: 3000, action: undefined });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        // A success toast: a plain one replacing the loading toast kept its spinner.
+        toast.success("Recording cancelled", { id, duration: 3000, action: undefined });
+      } else {
+        console.error(err);
+        toast.error(err instanceof Error ? err.message : "Video export failed", { id, duration: 5000, action: undefined });
       }
     } finally {
-      recorder.stop();
-      await finished;
-      stream.getTracks().forEach(t => t.stop());
       setIsRecording(false);
+      onRecordingChange?.(false);
+      layer.replaceChildren(...before);
+      // The controls back at the moment the playback was at.
+      frameRef?.current?.(playheadTimeRef.current);
+      setSliderTime(playheadTimeRef.current);
     }
-    downloadBlob(new Blob(chunks, { type: format.mimeType }), exportFileName(format.ext));
   };
 
   return (
@@ -3895,6 +3689,9 @@ function HandoverGraph({
           style={{
             cursor: dragId || isPanning ? "grabbing" : interactionLocked ? "default" : "grab",
             display: "block",
+            // While recording a video, the graph takes no input: a dragged node
+            // would move the dots off the arcs the video already shows.
+            ...(isRecording ? { pointerEvents: "none" as const } : {}),
             ...fadeInStyle(awaitingFit),
           }}
         >
@@ -4048,8 +3845,9 @@ function HandoverGraph({
 
           {/* C-net binding overlay — populated imperatively */}
           <g ref={bindingsLayerRef} />
-          {/* Animation dots layer — populated imperatively by updateDotLayer */}
-          <g ref={dotsLayerRef} />
+          {/* Animation dots layer — populated imperatively by updateDotLayer;
+              the video export redraws it per frame (data-export="live"). */}
+          <g ref={dotsLayerRef} data-export="live" />
         </svg>
 
         {suppressedBindingCount > 0 && bindingsData && (
@@ -4250,91 +4048,24 @@ function HandoverGraph({
             }}
             onMouseDown={e => e.stopPropagation()}
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px 8px", borderBottom: "1px solid #F1F5F9" }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>Download</span>
-              <button
-                type="button"
-                onClick={() => setDownloadOpen(false)}
-                style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#64748b", display: "flex", alignItems: "center" }}
-              >
-                <X style={{ width: 14, height: 14 }} />
-              </button>
-            </div>
-
-            <div style={{ padding: "10px 14px", borderBottom: "1px solid #F1F5F9" }}>
-              <span style={{ fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Detail</span>
-              <div style={{ marginTop: 8 }}>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="w-full justify-between font-normal h-8 text-xs">
-                      {EXPORT_DETAIL_OPTIONS.find(o => o.value === exportDetail)?.label}
-                      <ChevronDown className="h-3 w-3 opacity-50" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-[244px]">
-                    <DropdownMenuRadioGroup value={exportDetail} onValueChange={v => setExportDetail(v as ExportDetail)}>
-                      {EXPORT_DETAIL_OPTIONS.map(o => (
-                        <DropdownMenuRadioItem key={o.value} value={o.value}>{o.label}</DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
-
-            <div style={{ padding: "4px 14px 10px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0" }}>
-                <span style={{ fontSize: 12, color: "#0F172A" }}>Image</span>
-                <Button
-                  type="button" variant="outline" size="icon" className="h-8 w-8"
-                  title="Download PNG"
-                  disabled={isRecording}
-                  onClick={() => { void downloadImage(exportDetail); }}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderTop: "1px solid #F1F5F9" }}>
-                <span style={{ fontSize: 12, color: flowsData ? "#0F172A" : "#94a3b8", flex: 1 }}>Animation</span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild disabled={!flowsData || isRecording}>
-                    <Button
-                      variant="outline"
-                      className="h-8 px-2 text-xs font-normal tabular-nums"
-                      disabled={!flowsData || isRecording}
-                      title="Frames per second"
-                    >
-                      {exportFps} fps
-                      <ChevronDown className="h-3 w-3 opacity-50" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuRadioGroup value={String(exportFps)} onValueChange={v => setExportFps(Number(v))}>
-                      {EXPORT_FPS_OPTIONS.map(f => (
-                        <DropdownMenuRadioItem key={f} value={String(f)}>{f} fps</DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <Button
-                  type="button" variant="outline" size="icon" className="h-8 w-8"
-                  title={flowsData ? "Record the flow animation" : "Load the animation first"}
-                  disabled={!flowsData || isRecording}
-                  onClick={() => { void downloadAnimation(exportDetail); }}
-                >
-                  {isRecording
-                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    : <Download className="h-3.5 w-3.5" />}
-                </Button>
-              </div>
-              <p style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>
-                {isRecording
-                  ? "Recording — keep this tab in the foreground."
-                  : flowsData
-                    ? `${formatSeconds(recordingSeconds)} at the current playback speed, recorded in real time. Change the speed to change the length.`
-                    : "Press Animate to load the object flows first."}
-              </p>
-            </div>
+            <ExportPanel<ExportDetail>
+              idPrefix="handover"
+              details={EXPORT_DETAIL_OPTIONS}
+              detail={exportDetail}
+              onDetailChange={setExportDetail}
+              timestamp={exportTimestamp}
+              onTimestampChange={setExportTimestamp}
+              onImage={() => downloadImage(exportDetail)}
+              fps={exportFps}
+              onFpsChange={setExportFps}
+              onVideo={() => { void downloadAnimation(exportDetail); }}
+              canRecord={Boolean(flowsData)}
+              recording={isRecording}
+              hint={flowsData
+                ? `${formatSeconds(recordingSeconds)} at the current playback speed, recorded in real time. Change the speed to change the length.`
+                : "Press Animate to load the object flows first."}
+              onClose={() => setDownloadOpen(false)}
+            />
           </div>
         )}
 
