@@ -38,11 +38,12 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODELS = {
     "anthropic": "claude-opus-5-5",
-    "gemini": "gemini-3.5-flash",
+    "gemini": "gemini-4-hydrogen",
     "openai": "gpt-5.6-luna",
 }
 
 MAX_OUTPUT_TOKENS = 32000
+GEMINI_MAX_OUTPUT_TOKENS = 65536
 
 
 class ProviderError(Exception):
@@ -363,7 +364,7 @@ class GeminiProvider(Provider):
         payload: Dict[str, Any] = {
             "contents": self._to_native(messages),
             "systemInstruction": {"parts": [{"text": system}]},
-            "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS},
+            "generationConfig": {"maxOutputTokens": GEMINI_MAX_OUTPUT_TOKENS},
         }
         if tools:
             payload["tools"] = [

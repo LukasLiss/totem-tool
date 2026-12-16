@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import axios from "axios";
-import { streamChat, confirmAction, cancelTurn, usesClaude, modelsFor, OPENAI_MODELS, AssistantEvent, STORAGE_KEY_API_KEY, STORAGE_KEY_MODEL, STORAGE_KEY_PROVIDER } from "../assistantApi";
+import { streamChat, confirmAction, cancelTurn, usesClaude, modelsFor, GEMINI_MODELS, OPENAI_MODELS, AssistantEvent, STORAGE_KEY_API_KEY, STORAGE_KEY_MODEL, STORAGE_KEY_PROVIDER } from "../assistantApi";
 
 vi.mock("axios");
 const refreshAccessToken = vi.fn();
@@ -87,19 +87,23 @@ describe("assistantApi.streamChat", () => {
     body = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body));
     expect(body.model).toBeUndefined();
     expect(usesClaude("", "sk-ant-x")).toBe(true);
+    localStorage.setItem(STORAGE_KEY_MODEL, GEMINI_MODELS[1].id);
+    fetchSpy.mockResolvedValue(sseResponse(['data: {"type":"done"}\n\n']));
+    await collect(streamChat(turn));
+    expect(JSON.parse(String(fetchSpy.mock.calls[2][1]?.body)).model).toBe(GEMINI_MODELS[1].id);
+    expect(modelsFor("gemini", "AIza")).toBe(GEMINI_MODELS);
 
-    // An OpenAI key gets its own models; a leftover Claude choice is not sent to OpenAI.
+    // An OpenAI key gets its own models; a leftover Gemini/Claude choice is not sent to OpenAI.
     localStorage.setItem(STORAGE_KEY_PROVIDER, "openai");
     localStorage.setItem(STORAGE_KEY_API_KEY, "sk-proj-key");
     fetchSpy.mockResolvedValue(sseResponse(['data: {"type":"done"}\n\n']));
     await collect(streamChat(turn));
-    expect(JSON.parse(String(fetchSpy.mock.calls[2][1]?.body)).model).toBeUndefined();
+    expect(JSON.parse(String(fetchSpy.mock.calls[3][1]?.body)).model).toBeUndefined();
     localStorage.setItem(STORAGE_KEY_MODEL, OPENAI_MODELS[1].id);
     fetchSpy.mockResolvedValue(sseResponse(['data: {"type":"done"}\n\n']));
     await collect(streamChat(turn));
-    expect(JSON.parse(String(fetchSpy.mock.calls[3][1]?.body)).model).toBe(OPENAI_MODELS[1].id);
+    expect(JSON.parse(String(fetchSpy.mock.calls[4][1]?.body)).model).toBe(OPENAI_MODELS[1].id);
     expect(modelsFor("", "sk-proj-x")).toBe(OPENAI_MODELS);
-    expect(modelsFor("gemini", "AIza")).toEqual([]);
   });
 
   it("parses frames split across reads, CRLF line endings and multi-byte characters", async () => {

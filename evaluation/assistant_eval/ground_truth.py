@@ -100,7 +100,8 @@ def compute(paths: Dict[str, Path]) -> Truth:
             truth.logs[key] = info
         finally:
             conn.close()
-    truth.logs["container"]["customer_order_top_variant"] = _top_variant_share(paths["container"], "CustomerOrder")
+    if "container" in paths:
+        truth.logs["container"]["customer_order_top_variant"] = _top_variant_share(paths["container"], "CustomerOrder")
     return truth
 
 

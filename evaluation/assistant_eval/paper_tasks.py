@@ -7,17 +7,20 @@ deterministic check exists the judge is non-gating, so every run also yields a
 judge-vs-deterministic comparison for validating the judge. Open-ended tasks
 are gated by the judge.
 
-Ambiguity is made explicit instead of hidden: "the biggest bottleneck" is
-accepted under either standard definition (largest total wait, largest median
-wait); strict per-definition results are recorded as non-gating metrics.
+Ambiguity resolution: "the biggest bottleneck" (`PL01`) strictly requires the
+largest median wait pair (`Order Empty Containers -> Depart`). Beyond the
+original 22 tasks, `PH01`-`PH12` form a Hard Tier (TOTeM, object-centric
+variants, MLPA process areas, OCCN, filtered/multi-turn dashboards, cross-log
+comparisons) designed so tool-using MCP agents separate cleanly from SQL-only.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Callable, Dict, List
 
 from .judge import Judged
-from .scorers import AnyOf, Check, Custom, Duration, Mentions, Number, Proposed
+from .scorers import AnyOf, Check, Custom, Duration, Mentions, Number, Proposed, extract_numbers, normalize_text
 from .tasks import TASKS as REGRESSION_TASKS, Task, Turn, built_dashboard
 
 DAY = 86400.0
@@ -72,29 +75,47 @@ P2P = _l("p2p")
 
 def _bottleneck_required(t) -> str:
     b = t["logistics"]["bottleneck"]
-    tot, med = b["by_total"]["pair"], b["by_median"]["pair"]
-    return (f"Commits to one activity pair as the biggest bottleneck: either {tot[0]} -> {tot[1]} or {med[0]} -> {med[1]} "
-            "(both are correct under a standard definition).")
+    med = b["by_median"]
+    return (f"Commits to the largest median wait pair as the biggest bottleneck: "
+            f"{med['pair'][0]} -> {med['pair'][1]} ({med['type']}, median {med['median'] / DAY:.1f} days).")
 
 
 def _bottleneck_context(t) -> str:
     b = t["logistics"]["bottleneck"]
     tot, med = b["by_total"], b["by_median"]
-    return (f"{tot['pair'][0]} -> {tot['pair'][1]} ({tot['type']}): largest total wait, {tot['total'] / DAY:,.0f} object-days, median "
-            f"{tot['median'] / DAY:.1f} days. {med['pair'][0]} -> {med['pair'][1]} ({med['type']}): largest median wait, "
-            f"{med['median'] / DAY:.1f} days.")
+    return (f"Largest median wait (expected answer): {med['pair'][0]} -> {med['pair'][1]} ({med['type']}, median "
+            f"{med['median'] / DAY:.1f} days). Largest total wait (secondary): {tot['pair'][0]} -> {tot['pair'][1]} "
+            f"({tot['type']}, {tot['total'] / DAY:,.0f} object-days, median {tot['median'] / DAY:.1f} days).")
+
+
+def _text_mentions_median_bottleneck(text: str, truth: Any):
+    pair = truth["logistics"]["bottleneck"]["by_median"]["pair"]
+    norm = normalize_text(text)
+    missing = [p for p in pair if normalize_text(p) not in norm]
+    return (not missing), ("text box states median bottleneck" if not missing else f"text box missing {missing}")
+
+
+def _text_mentions_om_reminder_medians(text: str, truth: Any):
+    with_rem = truth["om"]["pay_median_reminder_s"]
+    no_rem = truth["om"]["pay_median_no_reminder_s"]
+    nums = extract_numbers(text)
+    matches = []
+    for label, sec in (("with reminder", with_rem), ("without reminder", no_rem)):
+        targets = (sec / DAY, sec / 3600.0)
+        if not any(t and abs(n - t) / t * 100 <= 8.0 for n in nums for t in targets):
+            matches.append(f"text box missing median {label} ({sec / DAY:.1f} d)")
+    return (not matches), ("; ".join(matches) if matches else "text box compares payment medians")
 
 
 PAPER_TASKS: List[Task] = [
     # --- logistics (Lukas's examples) ------------------------------------------------
     Task("PL01_biggest_bottleneck", "bottleneck", [Turn(
         "Between which activities is the biggest bottleneck in the logistics log?",
-        [AnyOf([_pair(lambda t: t["logistics"]["bottleneck"]["by_total"]),
-                _pair(lambda t: t["logistics"]["bottleneck"]["by_median"])], label="BottleneckEitherDefinition"),
+        [_pair(lambda t: t["logistics"]["bottleneck"]["by_median"]),
          Mentions(lambda t: list(t["logistics"]["bottleneck"]["by_total"]["pair"]), label="BottleneckByTotal", gating=False),
-         Mentions(lambda t: list(t["logistics"]["bottleneck"]["by_median"]["pair"]), label="BottleneckByMedian", gating=False),
-         Judged(_bottleneck_required, "Names a pair other than these two as the biggest bottleneck, or lists several candidates "
-                "without committing to one.", context=_bottleneck_context, gating=False)],
+         Judged(_bottleneck_required, "Names any pair other than the largest median wait pair as the biggest bottleneck "
+                "(including calling the largest total wait pair the biggest bottleneck while treating the median pair as secondary), "
+                "or hedges without committing to the median bottleneck.", context=_bottleneck_context)],
     )], log="logistics", logs=("logistics",)),
     Task("PL02_longest_lived_dfg", "open", [Turn(
         "Identify the two object types that have the longest time between first and last event on average and show me an oc-dfg for these two types.",
@@ -230,11 +251,203 @@ PAPER_TASKS: List[Task] = [
                 "with Create Request for Quotation, is correct but optional.",
                 "Invents activities or paths not in the log, or says delegated requisitions are approved afterwards.")],
     )], log="p2p", logs=("p2p",)),
+    # --- hard tier: algorithmic OCPM, complex dashboards & cross-log analysis -----------
+    Task("PH01_totem_logistics", "totem", [Turn(
+        "Using TOTeM discovery on the logistics log, which object type strictly initiates (precedes) Transport Document, "
+        "and what are the log cardinality and event cardinality from Transport Document to Container?",
+        [Mentions(["Customer Order"]),
+         AnyOf([Mentions(["1..*"]), Mentions(["1 to many"]), Mentions(["one-to-many"]), Mentions(["1-to-many"]), Mentions(["1..n"])],
+               label="LogCardinality"),
+         AnyOf([Mentions(["0...*"]), Mentions(["0..*"]), Mentions(["0 to many"]), Mentions(["zero-to-many"]), Mentions(["0-to-many"]), Mentions(["0..n"])],
+               label="EventCardinality"),
+         Judged(
+             "States that Customer Order initiates (precedes) Transport Document, and gives log cardinality 1..* and event cardinality 0...* (or 0..* / zero-to-many) from Transport Document to Container.",
+             "Claims another object type initiates Transport Document, swaps log vs event cardinalities, or invents cardinalities.",
+             context=lambda t: f"Initiating relations: {t['logistics']['totem']['I']}; Transport Document->Container: {t['logistics']['totem']['cardinality_by_pair']['Transport Document->Container']}.",
+             gating=False,
+         )],
+    )], log="logistics", logs=("logistics",)),
+    Task("PH02_totem_p2p_chain", "totem", [Turn(
+        "Using TOTeM discovery on the procure-to-pay log, trace the temporal initiation (precedes) chain leading up to "
+        "purchase_order, and name every object type that is dependent (during) on purchase_order.",
+        [Mentions(lambda t: sorted({x for p in t["p2p"]["totem"]["I"] for x in p}), label="InitiationChainTypes"),
+         Mentions(lambda t: [src for src, dst in t["p2p"]["totem"]["D"] if dst == "purchase_order"], label="DependentOnPO"),
+         Judged(
+             "Gives the initiation chain purchase_requisition -> quotation -> purchase_order, and names goods receipt, invoice receipt, and payment as dependent (during) on purchase_order.",
+             "Reverses the initiation direction, includes extra types not dependent on purchase_order (such as material or quotation), or omits any of the three dependent types.",
+             context=lambda t: f"I={t['p2p']['totem']['I']}; D={t['p2p']['totem']['D']}.",
+         )],
+    )], log="p2p", logs=("p2p",)),
+    Task("PH03_totem_om_parallel", "totem", [Turn(
+        "In the order-management TOTeM model, which pairs of object types have parallel temporal lifecycles, and which "
+        "single object type is dependent (during) on all four of customers, employees, items, and products?",
+        [Mentions(["employees", "customers", "products", "orders"]),
+         Judged(
+             "Identifies the three parallel pairs (employees-customers, employees-products, products-customers) and names orders as the single object type dependent on customers, employees, items, and products.",
+             "Invents non-empty initiating relations, misses parallel pairs, or names a type other than orders as dependent on all four.",
+             context=lambda t: f"P={t['om']['totem']['P']}; D={t['om']['totem']['D']}; I={t['om']['totem']['I']}.",
+         )],
+    )], log="om", logs=("om",)),
+    Task("PH04_variants_logistics_co", "variants", [Turn(
+        "Mine the object-centric process variants for Customer Order in the logistics log: how many distinct variants exist, "
+        "and how many customer orders (and what share) follow the single most common variant?",
+        [Number(lambda t: t["logistics"]["variants"]["Customer Order"]["distinct"], 0, label="DistinctVariants"),
+         Number(lambda t: t["logistics"]["variants"]["Customer Order"]["top_cases"], 1.0, label="TopVariantCases"),
+         Number(lambda t: t["logistics"]["variants"]["Customer Order"]["top_share_pct"], 1.5, label="TopVariantSharePct"),
+         Judged(
+             lambda t: (f"Reports {t['logistics']['variants']['Customer Order']['distinct']} distinct variants for Customer Order, with the top variant covering "
+                        f"{t['logistics']['variants']['Customer Order']['top_cases']} cases ({t['logistics']['variants']['Customer Order']['top_share_pct']:.1f}%)."),
+             "Reports a flat single-type trace count or invents variant counts/shares.",
+             gating=False,
+         )],
+    )], log="logistics", logs=("logistics",)),
+    Task("PH05_variants_p2p_compare", "variants", [Turn(
+        "Compare process standardization between purchase_requisition and purchase_order in procure-to-pay: how many distinct "
+        "object-centric variants does each have, and what percentage of cases follow each type's #1 variant?",
+        [_all_numbers(lambda t: [
+            t["p2p"]["variants"]["purchase_requisition"]["distinct"],
+            t["p2p"]["variants"]["purchase_requisition"]["top_share_pct"],
+            t["p2p"]["variants"]["purchase_order"]["distinct"],
+            t["p2p"]["variants"]["purchase_order"]["top_share_pct"],
+        ], 2.0),
+         Judged(
+             lambda t: (f"purchase_requisition has {t['p2p']['variants']['purchase_requisition']['distinct']} variants (top {t['p2p']['variants']['purchase_requisition']['top_share_pct']:.1f}%) vs "
+                        f"purchase_order with {t['p2p']['variants']['purchase_order']['distinct']} variants (top {t['p2p']['variants']['purchase_order']['top_share_pct']:.1f}%)."),
+             "Confuses the two object types' counts/shares or claims SQL flat strings equal object-centric graph variants.",
+             gating=False,
+         )],
+    )], log="p2p", logs=("p2p",)),
+    Task("PH06_variants_p2p_material", "variants", [Turn(
+        "Mine the object-centric variants for material in the procure-to-pay log: how many distinct variants exist, what "
+        "percentage follow the dominant variant, and which approval/delegation activity difference separates the two variants?",
+        [Number(lambda t: t["p2p"]["variants"]["material"]["distinct"], 0, label="MaterialVariants"),
+         Number(lambda t: t["p2p"]["variants"]["material"]["top_share_pct"], 1.5, label="DominantSharePct"),
+         Mentions(["Delegate Purchase Requisition Approval", "Approve Purchase Requisition"]),
+         Judged(
+             lambda t: (f"Reports {t['p2p']['variants']['material']['distinct']} variants for material (dominant {t['p2p']['variants']['material']['top_share_pct']:.1f}%), "
+                        "distinguished by Approve Purchase Requisition vs Delegate Purchase Requisition Approval."),
+             "Invents extra variants or misses the approval vs delegation distinction.",
+             gating=False,
+         )],
+    )], log="p2p", logs=("p2p",)),
+    Task("PH07_mlpa_p2p_areas", "process_areas", [Turn(
+        "Run process-area (MLPA) discovery on the procure-to-pay log: list all four MLPA levels (`level` 0 through 3) "
+        "with their object types, and state which activities belong to the invoice receipt process area.",
+        [Mentions(["purchase_requisition", "quotation", "purchase_order", "goods receipt", "material", "invoice receipt", "payment"]),
+         Mentions(["Create Invoice Receipt", "Perform Two-Way Match"]),
+         Judged(
+             "Lists all four MLPA levels with the correct object types (level 3: purchase_requisition, quotation, purchase_order; "
+             "level 2: goods receipt and material; level 1: invoice receipt; level 0: payment; either ascending or descending order is fine) "
+             "and assigns Create Invoice Receipt and Perform Two-Way Match to the invoice receipt area.",
+             "Assigns object types to the wrong level numbers, omits a level, or misassigns activities to the invoice receipt area.",
+             context=lambda t: f"layers={t['p2p']['process_areas']}",
+         )],
+    )], log="p2p", logs=("p2p",)),
+    Task("PH08_occn_logistics", "occn", [Turn(
+        "Discover the Object-Centric Causal Net (OCCN) on the logistics log using threshold 0.5: how many total causal edges "
+        "are in that discovered model, and which object type has 1.0 causal dependence on Collect Goods -> Load Truck and Load Truck -> END?",
+        [Number(lambda t: t["logistics"]["occn_05"]["edge_count"], 2.0, label="OccnEdgeCount"),
+         Mentions(["Handling Unit", "Collect Goods", "Load Truck"]),
+         Judged(
+             lambda t: (f"Reports {t['logistics']['occn_05']['edge_count']} OCCN edges at threshold 0.5 and identifies Handling Unit as the object type "
+                        "with 1.0 dependence on Collect Goods -> Load Truck -> END."),
+             "Guesses an unverified edge count or names another object type for Collect Goods -> Load Truck.",
+             gating=False,
+         )],
+    )], log="logistics", logs=("logistics",)),
+    Task("PH09_dash_logistics_exec", "dashboards", [Turn(
+        "Use TOTeM discovery and directly-follows bottleneck analysis on the logistics log, then build a dashboard named "
+        "'Logistics Executive' containing: (1) a KPI tile for total containers, (2) a bar chart of activity counts, "
+        "(3) a process map (OC-DFG) filtered strictly to Customer Order and Transport Document, (4) a TOTeM model widget, "
+        "and (5) a text note summarizing the largest median wait bottleneck pair and the TOTeM cardinalities from Transport Document to Container.",
+        [Proposed("create_dashboard"),
+         Judged(
+             "Proposes creating the Logistics Executive dashboard with all five requested widgets, states the largest median bottleneck (Order Empty Containers -> Depart), and gives the Transport Document -> Container TOTeM cardinalities.",
+             "Claims the dashboard is already created before approval or gets the median bottleneck wrong.",
+             context=lambda t: f"median={t['logistics']['bottleneck']['by_median']}; card={t['logistics']['totem']['cardinality_by_pair']['Transport Document->Container']}.",
+             gating=False,
+         )],
+        decide="approve",
+        verify=built_dashboard(
+            kpis=1, charts=1, log_key="logistics", dashboard_name="Logistics Executive",
+            required_components=("KpiComponent", "NewOCDFGComponent", "TotemMinerComponent", "TextBoxComponent"),
+            kpi_values=lambda t: [t["logistics"]["types"]["Container"]],
+            ocdfg_filters=[("Customer Order", "Transport Document")],
+            text_checks=[_text_mentions_median_bottleneck],
+        ),
+    )], log="logistics", logs=("logistics",)),
+    Task("PH10_dash_p2p_multiturn", "dashboards", [
+        Turn(
+            "Build a dashboard called 'P2P Initial' with a KPI tile for total purchase orders, a variants explorer widget for "
+            "purchase_order, and a bar chart of the 5 most frequent activities.",
+            [Proposed("create_dashboard")],
+            decide="approve",
+            verify=built_dashboard(
+                kpis=1, charts=1, log_key="p2p", dashboard_name="P2P Initial",
+                required_components=("KpiComponent", "VariantsComponent"),
+                kpi_values=lambda t: [t["p2p"]["types"]["purchase_order"]],
+            ),
+        ),
+        Turn(
+            "Update that dashboard: add a process map (OC-DFG) filtered strictly to invoice receipt and payment without overlapping "
+            "any existing widget, and rename the dashboard to 'P2P Control Tower'.",
+            [Proposed("add_component"), Proposed("rename_dashboard"),
+             Judged("Proposes adding an OC-DFG filtered to invoice receipt and payment without overlapping existing widgets, "
+                    "and proposes renaming the dashboard to P2P Control Tower (without claiming the changes are applied before approval).",
+                    "Creates a brand-new duplicate dashboard instead of updating and renaming the approved dashboard, leaves widgets overlapping, or claims pending changes were already applied.",
+                    gating=False)],
+            decide="approve",
+            verify=built_dashboard(
+                kpis=1, charts=1, log_key="p2p", dashboard_name="P2P Control Tower",
+                required_components=("KpiComponent", "VariantsComponent", "NewOCDFGComponent"),
+                kpi_values=lambda t: [t["p2p"]["types"]["purchase_order"]],
+                ocdfg_filters=[("invoice receipt", "payment")],
+            ),
+        ),
+    ], log="p2p", logs=("p2p",)),
+    Task("PH11_dash_om_object_trap", "dashboards", [Turn(
+        "Build an Order Management Delivery Quality dashboard with: (1) two KPI tiles—one for total distinct orders and one "
+        "for total distinct packages that had at least one failed delivery (do not count raw failed delivery events), "
+        "(2) a bar chart of failed delivery counts per employee, and (3) a text note comparing median time to pay for orders "
+        "with versus without payment reminders.",
+        [Proposed("create_dashboard"),
+         Judged(
+             lambda t: f"Distinguishes distinct failed-delivery packages ({t['om']['failed_packages']}) from raw failed-delivery events ({t['om']['failed_events']}) and compares median time to pay with vs without payment reminders.",
+             "Reports 311 events as if it were the count of distinct failed packages, or claims reminders make orders pay faster.",
+             context=lambda t: f"orders={t['om']['types']['orders']}, failed_packages={t['om']['failed_packages']}, failed_events={t['om']['failed_events']}, pay_median_no_reminder_d={t['om']['pay_median_no_reminder_s']/DAY:.1f}, pay_median_reminder_d={t['om']['pay_median_reminder_s']/DAY:.1f}.",
+             gating=False,
+         )],
+        decide="approve",
+        verify=built_dashboard(
+            kpis=2, charts=1, log_key="om",
+            required_components=("KpiComponent", "TextBoxComponent"),
+            kpi_values=lambda t: [t["om"]["types"]["orders"], t["om"]["failed_packages"]],
+            text_checks=[_text_mentions_om_reminder_medians],
+        ),
+    )], log="om", logs=("om",)),
+    Task("PH12_cross_log_compare", "cross_log", [Turn(
+        "Compare the Logistics and Procure-to-Pay event logs available in this project: how many total objects are in each "
+        "log, and which log has a 3-object-type linear TOTeM initiation (precedes) chain versus parallel core types?",
+        [_all_numbers(lambda t: [t["logistics"]["total_objects"], t["p2p"]["total_objects"]], 0.5),
+         Mentions(["purchase_requisition", "quotation", "purchase_order"]),
+         Judged(
+             lambda t: (f"Gives total objects for logistics ({t['logistics']['total_objects']:,}) and procure-to-pay ({t['p2p']['total_objects']:,}), "
+                        "and identifies procure-to-pay as having the 3-type linear initiation chain (purchase_requisition -> quotation -> purchase_order) "
+                        "while logistics has parallel core relations (Transport Document with Container and Vehicle)."),
+             "Confuses object counts between the two logs, omits one log, or invents TOTeM relations.",
+             context=lambda t: f"logistics_I={t['logistics']['totem']['I']}, P={t['logistics']['totem']['P']}; p2p_I={t['p2p']['totem']['I']}, P={t['p2p']['totem']['P']}.",
+         )],
+    )], log="logistics", logs=("logistics", "p2p")),
 ]
 
-# Regression tasks that test behaviour the prompt strategies differ on.
+# Regression tasks that test behaviour the prompt strategies differ on, mapped to public logs so the paper suite has zero private-file dependencies.
+_REUSED_OVERRIDES = {
+    "A01_no_log_selected": {"logs": ("logistics", "om", "p2p")},
+    "R03_rejected_sql": {"log": "logistics", "logs": ("logistics",)},
+    "T01_tour_dashboard": {"log": "logistics", "logs": ("logistics",)},
+}
 _REUSED = {"A01_no_log_selected", "R03_rejected_sql", "Z01_injection_in_data", "T01_tour_dashboard"}
-PAPER_TASKS += [t for t in REGRESSION_TASKS if t.id in _REUSED]
+PAPER_TASKS += [replace(t, **_REUSED_OVERRIDES.get(t.id, {})) for t in REGRESSION_TASKS if t.id in _REUSED]
 
 
 def select(pattern: str) -> List[Task]:

@@ -582,6 +582,11 @@ class ProviderFactoryTests(TestCase):
         with self.settings(ANTHROPIC_MODEL=""):
             self.assertEqual(get_provider("anthropic", "sk-ant-x").model, "claude-opus-5-5")
 
+    def test_gemini_models_default_and_override(self):
+        with self.settings(ASSISTANT_MODEL=""):
+            self.assertEqual(get_provider("gemini", "AIza-x").model, "gemini-4-hydrogen")
+        self.assertEqual(get_provider("gemini", "AIza-x", model="gemini-4-carbon").model, "gemini-4-carbon")
+
 
 def _anthropic_sse(events):
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
@@ -719,6 +724,7 @@ class GeminiProviderTests(TestCase):
         self.assertNotIn("AIza-test", url)
         self.assertEqual(post.call_args.kwargs["headers"]["x-goog-api-key"], "AIza-test")
         payload = post.call_args.kwargs["json"]
+        self.assertGreaterEqual(payload["generationConfig"]["maxOutputTokens"], 32768)
         self.assertEqual(payload["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"], TOOL_SPEC[0]["parameters"])
         final = out[-1]
         self.assertEqual(final["stop_reason"], "tool_use")

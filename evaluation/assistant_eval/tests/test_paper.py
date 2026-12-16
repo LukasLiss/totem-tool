@@ -42,6 +42,17 @@ def test_ground_truth_on_public_logs(public_facts):
     assert p2p["delegated_requisitions"] == 122 and p2p["top_lifecycle_type"] == "purchase_order"
     # Unambiguous bottleneck for purchase orders: total and median agree.
     assert p2p["po_bottleneck"]["by_total"]["pair"] == p2p["po_bottleneck"]["by_median"]["pair"]
+    # Hard-tier algorithmic ground truth.
+    assert ["Customer Order", "Transport Document"] in lg["totem"]["I"]
+    assert lg["variants"]["Customer Order"]["distinct"] == 16
+    assert lg["variants"]["Customer Order"]["top_cases"] == 396
+    assert lg["occn_05"]["edge_count"] > 0
+    assert ["purchase_requisition", "quotation"] in p2p["totem"]["I"]
+    assert ["quotation", "purchase_order"] in p2p["totem"]["I"]
+    assert p2p["variants"]["material"]["distinct"] == 2
+    assert p2p["variants"]["purchase_order"]["distinct"] == 444
+    assert len(p2p["process_areas"]) == 4
+    assert {frozenset(p) for p in om["totem"]["P"]} >= {frozenset(("employees", "customers"))}
 
 
 def test_prompt_variants_build_and_differ():
@@ -122,3 +133,37 @@ def test_verdict_parsing_and_agreement():
             {"judge": 0, "deterministic": 0, "category": "b"}]
     a = agreement(rows, "deterministic")
     assert a["n"] == 3 and abs(a["agreement"] - 2 / 3) < 1e-9 and a["confusion"]["judge0_ref1"] == 1
+
+
+def test_pl01_strictly_requires_median_and_hard_tier_present(public_facts):
+    by_id = {t.id: t for t in paper_tasks.PAPER_TASKS}
+    assert len(paper_tasks.PAPER_TASKS) == 35
+    for i in range(1, 13):
+        assert f"PH{i:02d}_" in "|".join(by_id)
+
+    pl01 = by_id["PL01_biggest_bottleneck"]
+    turn_total = {"text": "Place in Stock to Bring to Loading Bay.", "prompt": pl01.turns[0].prompt,
+                  "pending": [], "client_actions": [], "tools": [], "notices": [], "errors": []}
+    turn_median = {"text": "Order Empty Containers to Depart.", "prompt": pl01.turns[0].prompt,
+                   "pending": [], "client_actions": [], "tools": [], "notices": [], "errors": []}
+    assert not score_turn(turn_total, pl01.turns[0].checks, truth=public_facts)["passed"]
+    assert score_turn(turn_median, pl01.turns[0].checks, truth=public_facts)["passed"]
+
+    # Sample hard-tier deterministic scorer checks against computed truth.
+    ph04 = by_id["PH04_variants_logistics_co"]
+    t_ph04 = {"text": "There are 16 distinct variants; the top variant covers 396 cases (66.7%).",
+              "prompt": ph04.turns[0].prompt, "pending": [], "client_actions": [], "tools": [], "notices": [], "errors": []}
+    assert score_turn(t_ph04, ph04.turns[0].checks, truth=public_facts)["passed"]
+
+    ph08 = by_id["PH08_occn_logistics"]
+    n_edges = public_facts["logistics"]["occn_05"]["edge_count"]
+    t_ph08 = {"text": f"{n_edges} edges pass 0.5; Handling Unit has 1.0 dependence on Collect Goods -> Load Truck.",
+              "prompt": ph08.turns[0].prompt, "pending": [], "client_actions": [], "tools": [], "notices": [], "errors": []}
+    assert score_turn(t_ph08, ph08.turns[0].checks, truth=public_facts)["passed"]
+
+    ph12 = by_id["PH12_cross_log_compare"]
+    assert ph12.logs == ("logistics", "p2p")
+    t_ph12 = {"text": (f"Logistics has {public_facts['logistics']['total_objects']} objects and P2P has "
+                       f"{public_facts['p2p']['total_objects']} objects; P2P has purchase_requisition -> quotation -> purchase_order."),
+              "prompt": ph12.turns[0].prompt, "pending": [], "client_actions": [], "tools": [], "notices": [], "errors": []}
+    assert score_turn(t_ph12, ph12.turns[0].checks, truth=public_facts)["passed"]

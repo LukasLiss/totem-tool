@@ -36,6 +36,10 @@ PRICES: Dict[str, Dict[str, float]] = {
     "claude-opus-5-5": {"in": 4.0, "out": 20.0, "cache_read": 0.20, "cache_write": 5.0},
     "claude-sonnet-5-5": {"in": 2.0, "out": 10.0, "cache_read": 0.10, "cache_write": 2.5},
     "claude-haiku-5-5": {"in": 0.10, "out": 0.50, "cache_read": 0.01, "cache_write": 0.125},
+    "gemini-4-hydrogen": {"in": 0.50, "out": 3.00, "cache_read": 0.05, "cache_write": 0.0},
+    "gemini-4-carbon": {"in": 2.00, "out": 12.00, "cache_read": 0.20, "cache_write": 0.0},
+    "gpt-5.6-luna": {"in": 1.25, "out": 10.0, "cache_read": 0.125, "cache_write": 0.0},
+    "gpt-6.2-sol": {"in": 2.50, "out": 15.0, "cache_read": 0.25, "cache_write": 0.0},
 }
 FALLBACK_PRICE = {"in": 5.0, "out": 25.0, "cache_read": 0.5, "cache_write": 6.25}
 

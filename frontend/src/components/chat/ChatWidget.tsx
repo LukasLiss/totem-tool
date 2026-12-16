@@ -361,7 +361,7 @@ export function ChatWidget({ context, defaultOpen = false }: ChatWidgetProps) {
   const [isStreaming, setIsStreaming] = useState(false);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
 
-  // Model chosen in the header, offered for Claude and OpenAI keys (other providers use the server default).
+  // Model chosen in the header, offered for Claude, Gemini, and OpenAI keys (other providers use the server default).
   const [modelOptions, setModelOptions] = useState(() =>
     modelsFor(readStorage(STORAGE_KEY_PROVIDER) || "", readStorage(STORAGE_KEY_API_KEY) || "")
   );

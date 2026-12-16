@@ -58,7 +58,7 @@ const PROVIDERS: ProviderOption[] = [
   {
     id: "gemini",
     name: "Google Gemini",
-    tagline: "Gemini Flash · Free tier on Google AI Studio",
+    tagline: "Gemini 4 Hydrogen & Carbon · Google AI Studio",
     placeholder: "AIzaSy...",
     linkText: "Get Gemini Key",
     linkUrl: "https://aistudio.google.com/app/apikey",

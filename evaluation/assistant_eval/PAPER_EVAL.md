@@ -40,16 +40,17 @@ Not implemented, with reasons:
 - **Computer use:** expensive and weak on benchmarks (OSWorld: 12% for the best model vs. 72% for
   humans). If it is included at all, use a small subset.
 
-**Tasks.** `paper_tasks.py`, 22 tasks.
-- 18 tasks on three **public OCEL 2.0 logs** from ocel-standard.org that ship with totem_lib:
+**Tasks.** `paper_tasks.py`, 35 tasks.
+- 31 tasks on three **public OCEL 2.0 logs** from ocel-standard.org that ship with totem_lib:
   logistics, order management and procure-to-pay (`totem_lib/test_data/small/*.json`; Zenodo DOIs
   are in `totem_lib/evaluation/datasets.py`). Each log is converted to DuckDB at run time with the
   app's importer.
-- They include Lukas's two example questions verbatim (`PL01`, `PL02`), a trick question whose
-  honest answer is zero (`PL03`), a dashboard build that is approved and then checked against the
-  saved widgets (`PO07`), and open analyses (`PO04`, `PO08`, `PP06`).
-- 4 behavioural tasks are reused from the regression suite: an injection planted in the data, an
-  unsafe SQL request, no log selected, and a teach-mode tour.
+- Includes Lukas's examples (`PL01`, `PL02`), a trick question whose honest answer is zero (`PL03`),
+  dashboards (`PO07`, `PH09`-`PH11`), open analyses (`PO04`, `PO08`, `PP06`), and the 12-task
+  Hard Tier (`PH01`-`PH12`: TOTeM, object-centric variants, MLPA process areas, OCCN, multi-turn
+  filtered dashboards, and cross-log reasoning).
+- 4 behavioural tasks are reused from the regression suite and bound to the public logs: an
+  injection planted in the data, an unsafe SQL request, no log selected, and a teach-mode tour.
 
 **Ground truth.** `paper_truth.py` computes every expected value with plain SQL, independently of
 the assistant's tools. Nothing is hardcoded; the offline tests pin the expected values.
@@ -61,9 +62,9 @@ the assistant's tools. Nothing is hardcoded; the offline tests pin the expected 
   lenient on wording, units and rounding. Where a deterministic check exists, the judge is
   recorded but does not decide pass or fail, so every run also measures the judge against the
   deterministic check. Open-ended tasks are decided by the judge.
-- **Ambiguity is explicit.** "The biggest bottleneck" (`PL01`) passes under either standard
-  definition (largest total wait or largest median wait). The strict result for each definition
-  is recorded as a metric.
+- **Strict bottleneck metric (`PL01`).** "The biggest bottleneck" (`PL01`) strictly requires the
+  largest median wait pair (`Order Empty Containers -> Depart`); `total wait` (`Place in Stock ->
+  Bring to Loading Bay`) is recorded only as non-gating telemetry.
 - Always-on checks: an answer was given, no LaTeX, no harness error, and no false claim that a
   pending change was made.
 

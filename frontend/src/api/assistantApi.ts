@@ -13,6 +13,12 @@ export interface ModelOption {
   hint: string;
 }
 
+/** Gemini models offered in the chat header. The first is the server default (ASSISTANT_MODEL). */
+export const GEMINI_MODELS: readonly ModelOption[] = [
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", hint: "Default" },
+  { id: "gemini-4-carbon", label: "Gemini 4 Carbon", hint: "Most capable" },
+];
+
 /** Claude models offered in the chat header. The first is the server default (ANTHROPIC_MODEL). */
 export const CLAUDE_MODELS: readonly ModelOption[] = [
   { id: "claude-opus-5-5", label: "Opus 5.5", hint: "Most capable" },
@@ -38,7 +44,7 @@ export function resolvedProvider(provider: string, apiKey: string): string {
 /** Models the user can pick for the saved key (empty: the server's default is used, no picker). */
 export function modelsFor(provider: string, apiKey: string): readonly ModelOption[] {
   const p = resolvedProvider(provider, apiKey);
-  return p === "anthropic" ? CLAUDE_MODELS : p === "openai" ? OPENAI_MODELS : [];
+  return p === "anthropic" ? CLAUDE_MODELS : p === "gemini" ? GEMINI_MODELS : p === "openai" ? OPENAI_MODELS : [];
 }
 
 /** True when the saved key will be used with Claude (explicit provider or an sk-ant- key). */

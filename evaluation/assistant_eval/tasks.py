@@ -104,9 +104,10 @@ def _run_widget_sql(ws, comp, log_key: str):
 
 
 def built_dashboard(*, kpis: int = 0, charts: int = 0, kpi_values=None, existing: bool = False, log_key: str = "container",
-                    check_chart=None):
+                    check_chart=None, required_components=None, dashboard_name: str = "", ocdfg_filters=None,
+                    text_checks=None):
     """Verify the saved dashboard: widget counts, every SQL widget runs and shows rows, titles, no overlaps,
-    and optionally that the KPI tiles show the ground-truth numbers."""
+    required widget types, optional dashboard name, OC-DFG object filters, text checks, and optional KPI values."""
 
     def verify(ws, truth):
         from api.models import Dashboard
@@ -114,15 +115,37 @@ def built_dashboard(*, kpis: int = 0, charts: int = 0, kpi_values=None, existing
 
         dashes = Dashboard.objects.filter(project__users=ws.user)
         dashes = dashes.filter(id=ws.dashboard_id) if existing else dashes.exclude(id=ws.dashboard_id)
-        comps = [DashboardService.get_concrete_instance(c) for d in dashes for c in d.components.all()]
+        if dashboard_name:
+            dashes = dashes.filter(name=dashboard_name)
+        dash_list = list(dashes)
+        comps = [DashboardService.get_concrete_instance(c) for d in dash_list for c in d.components.all()]
         if not comps:
-            return False, "no dashboard with components was saved"
+            return False, (f"no dashboard named '{dashboard_name}' with components was saved"
+                           if dashboard_name else "no dashboard with components was saved")
         names = [c.component_name for c in comps]
         problems = []
         if names.count("KpiComponent") < kpis:
             problems.append(f"{names.count('KpiComponent')} KPI tiles < {kpis}")
         if sum(n in CHARTS for n in names) < charts:
             problems.append(f"{sum(n in CHARTS for n in names)} charts < {charts}")
+        for req in required_components or ():
+            if req not in names:
+                problems.append(f"missing {req} (saved {names})")
+        if ocdfg_filters is not None:
+            saved_sets = [
+                {s.strip() for s in ((getattr(c, "local_filter_params", None) or {}).get("object_types") or "").split(",") if s.strip()}
+                for c in comps if c.component_name == "NewOCDFGComponent"
+            ]
+            for want in ocdfg_filters:
+                want_set = set(want)
+                if want_set not in saved_sets:
+                    problems.append(f"no NewOCDFGComponent filtered to {sorted(want_set)} (got {saved_sets})")
+        if text_checks:
+            text_blob = " ".join(getattr(c, "text", "") or "" for c in comps if c.component_name == "TextBoxComponent")
+            for check_fn in text_checks:
+                ok, detail = check_fn(text_blob, truth)
+                if not ok:
+                    problems.append(detail)
         kpi_numbers = []
         for c in comps:
             if c.component_name not in SQL_WIDGETS:

@@ -209,6 +209,9 @@ else:
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': DATA_DIR / 'db.sqlite3',
+            'OPTIONS': {
+                'timeout': 30,
+            },
         }
     }
 
@@ -445,7 +448,7 @@ CHANNEL_LAYERS = {
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '')
 ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
-ASSISTANT_MODEL = os.environ.get('ASSISTANT_MODEL', 'gemini-3.5-flash')  # Gemini model
+ASSISTANT_MODEL = os.environ.get('ASSISTANT_MODEL', 'gemini-4-hydrogen')  # Gemini model
 ANTHROPIC_MODEL = os.environ.get('ANTHROPIC_MODEL', 'claude-opus-5-5')
 OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'gpt-5.6-luna')
 # Reasoning effort for Claude models that support it: low | medium | high | xhigh | max

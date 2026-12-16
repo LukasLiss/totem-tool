@@ -50,6 +50,33 @@ export function getOrCreateSessionId(customId?: string): string {
   return `sess_${Date.now().toString(36)}`;
 }
 
+function sanitizeToken(raw: string | null | undefined): string | null {
+  if (!raw || raw === "null" || raw === "undefined") return null;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : null;
+}
+
+function getStoredAccessToken(): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return sanitizeToken(localStorage.getItem("access_token"));
+  } catch {
+    return null;
+  }
+}
+
+function isJwtExpired(token: string): boolean {
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return false;
+    const payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { exp } = JSON.parse(atob(payload));
+    return typeof exp === "number" && exp * 1000 < Date.now() + 10_000;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resolves full WebSocket URL with token and session_id query parameters.
  */
@@ -80,7 +107,7 @@ export function resolveWebSocketUrl(customUrl?: string, token?: string, sessionI
     baseUrl += "/";
   }
 
-  const authToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("access_token") : null);
+  const authToken = sanitizeToken(token) || getStoredAccessToken();
   const sessId = getOrCreateSessionId(sessionId);
 
   const urlObj = new URL(baseUrl, "ws://localhost:8000");
@@ -200,7 +227,7 @@ export function AgentBridge({
     [onStatusChange]
   );
 
-  const connect = useCallback(() => {
+  const connect = useCallback(async (forceRefresh = false) => {
     if (isUnmountedRef.current) return;
 
     if (wsRef.current) {
@@ -208,8 +235,28 @@ export function AgentBridge({
       wsRef.current = null;
     }
 
+    let activeToken = sanitizeToken(token) || getStoredAccessToken();
+    if (!activeToken) {
+      updateStatus("disconnected");
+      return;
+    }
+
+    if ((forceRefresh || isJwtExpired(activeToken)) && !sanitizeToken(token)) {
+      try {
+        const { refreshAccessToken } = await import("@/interceptors/axios");
+        activeToken = sanitizeToken(await refreshAccessToken());
+      } catch {
+        updateStatus("disconnected");
+        return;
+      }
+      if (!activeToken || isUnmountedRef.current) {
+        updateStatus("disconnected");
+        return;
+      }
+    }
+
     try {
-      const fullUrl = resolveWebSocketUrl(wsUrl, token, sessionId);
+      const fullUrl = resolveWebSocketUrl(wsUrl, activeToken, sessionId);
       updateStatus(reconnectAttemptRef.current > 0 ? "reconnecting" : "connecting");
 
       const ws = new WebSocket(fullUrl);
@@ -256,15 +303,16 @@ export function AgentBridge({
         updateStatus("disconnected");
         wsRef.current = null;
 
-        // Auto-reconnect with exponential backoff if not cleanly closed
-        if (event.code !== 1000 && reconnectAttemptRef.current < MAX_RECONNECT_ATTEMPTS) {
+        // Auto-reconnect with exponential backoff if not cleanly closed and auth exists
+        const hasAuth = Boolean(sanitizeToken(token) || getStoredAccessToken());
+        if (event.code !== 1000 && hasAuth && reconnectAttemptRef.current < MAX_RECONNECT_ATTEMPTS) {
           const delayIndex = Math.min(reconnectAttemptRef.current, BACKOFF_INTERVALS.length - 1);
           const delay = BACKOFF_INTERVALS[delayIndex];
           reconnectAttemptRef.current += 1;
 
           updateStatus("reconnecting");
           reconnectTimerRef.current = setTimeout(() => {
-            connect();
+            void connect(event.code === 4401 || event.code === 1006);
           }, delay);
         }
       };
@@ -280,7 +328,7 @@ export function AgentBridge({
 
   useEffect(() => {
     isUnmountedRef.current = false;
-    connect();
+    void connect();
 
     return () => {
       isUnmountedRef.current = true;

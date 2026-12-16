@@ -60,9 +60,14 @@ def prepare_media(media: Path) -> Dict[str, Path]:
         if key == "injection":
             if not target.exists():
                 _write_injection_log(target)
-        elif not target.exists():
-            shutil.copyfile(SAMPLE_LOGS / name, target)
-        paths[key] = target
+            paths[key] = target
+        else:
+            src = SAMPLE_LOGS / name
+            if not src.exists():
+                continue
+            if not target.exists():
+                shutil.copyfile(src, target)
+            paths[key] = target
     return paths
 
 
