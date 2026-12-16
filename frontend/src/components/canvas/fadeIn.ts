@@ -5,9 +5,9 @@
  * another log chosen): later graphs of the same log (legend, sliders, a
  * threshold, a filter, a re-run, a re-layout) replace it at once.
  *
- * The fading element should be its own layer (React Flow's viewport, or an
- * element with `will-change: opacity`): the browser then runs the fade by
- * itself, undisturbed by the rendering going on meanwhile. Opacity only, so
+ * The fading element should be its own layer (React Flow's viewport, or
+ * `fadeInStyle`, which promotes it while hidden): the browser then runs the
+ * fade by itself, undisturbed by the rendering going on meanwhile. Opacity only, so
  * every measurement stays as it is. With "reduce motion" there is no fade.
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -62,10 +62,15 @@ export function useFadeIn() {
 
 export type FadeIn = ReturnType<typeof useFadeIn>;
 
-/** The style of the fading element (its own layer, the opacity and its transition). */
+/**
+ * The style of the fading element: the opacity, its transition, and its own
+ * layer while hidden. Not for good: a large SVG kept on a layer of its own
+ * was sometimes left half repainted (an older frame of the opening glide in
+ * a strip of it). The running fade is composited by the browser anyway.
+ */
 export function fadeInStyle(hidden: boolean): CSSProperties {
   return {
-    willChange: "opacity",
+    willChange: hidden ? "opacity" : "auto",
     opacity: hidden ? 0 : 1,
     transition: hidden || prefersReducedMotion() ? "none" : FADE_IN_TRANSITION,
   };

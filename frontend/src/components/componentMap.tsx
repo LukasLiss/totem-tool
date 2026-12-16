@@ -1347,7 +1347,7 @@ function isBuiltinDottedChartAxis(
 
 
 const OCDFG_SKETCH_HINT =
-  "Layout preview: a colored start and end per object type, activities with their type dots, and one colored arc per object type. The graph itself comes from the log; names are placeholders.";
+  "Layout preview in the chosen map style (lanes or metro map): a colored start and end per object type, activities with their type dots, and one colored line per object type. The graph itself comes from the log; names are placeholders.";
 
 /**
  * Layout panel settings of an OC-DFG widget, stored with the widget. While
@@ -1396,27 +1396,39 @@ function useDashboardOcdfgLayout(
   };
 }
 
+/** The layout options the settings popup offers (all but the direction, which is the widget's own). */
+type OcdfgLayoutSettings = Omit<OcdfgSettings, "showControls" | "initialInteractionLocked" | "layoutDirection">;
+
 /**
- * The settings popup's arc switches, read from the widget's stored layout
- * (where the layout panel keeps them too). Read on every render: the node is
- * updated in place, e.g. when the layout panel changes them in view mode.
+ * The settings popup's layout options (map style, frequencies, arcs), read
+ * from the widget's stored layout (where the layout panel and the quick style
+ * switch keep them too). Read on every render: the node is updated in place,
+ * e.g. when the layout panel changes them in view mode.
  */
-function arcSettingsOf(node: ComponentProps["node"]) {
+function layoutSettingsOf(node: ComponentProps["node"]): OcdfgLayoutSettings {
   const stored = parseStoredLayout(withoutDirection(node.layout_options ?? null)) ?? {};
+  const o = { ...DEFAULT_OPTIONS, ...stored };
   return {
-    frequencyLabels: (stored.arcLabels ?? DEFAULT_OPTIONS.arcLabels) === "frequency",
-    durationShade: stored.arcDurationShade ?? DEFAULT_OPTIONS.arcDurationShade,
+    mapStyle: o.mapStyle,
+    showFrequencies: o.showFrequencies,
+    frequencyLabels: o.arcLabels === "frequency",
+    metroWidthScope: o.metroWidthScope,
   };
 }
 
-/** The widget's stored layout with the popup's arc switches applied. */
-function withArcSettings(
-  node: ComponentProps["node"],
-  next: Pick<OcdfgSettings, "frequencyLabels" | "durationShade">,
-): StoredLayout | null {
+/** What the edit tile's sketch shows of the widget's layout options. */
+function sketchSettingsOf(node: ComponentProps["node"]) {
+  const { mapStyle, showFrequencies, frequencyLabels } = layoutSettingsOf(node);
+  return { mapStyle, showFrequencies, frequencyLabels };
+}
+
+/** The widget's stored layout with the popup's layout options applied. */
+function withLayoutSettings(node: ComponentProps["node"], next: OcdfgLayoutSettings): StoredLayout | null {
   return withStoredOptions(withoutDirection(node.layout_options ?? null), {
+    mapStyle: next.mapStyle,
+    showFrequencies: next.showFrequencies,
     arcLabels: next.frequencyLabels ? "frequency" : "none",
-    arcDurationShade: next.durationShade,
+    metroWidthScope: next.metroWidthScope,
   });
 }
 
@@ -1458,7 +1470,7 @@ export const NewOCDFGComponent: React.FC<ComponentProps> = ({
             layoutDirection={layoutDirection}
             showControls={showControls}
             interactionLocked={initialInteractionLocked}
-            {...arcSettingsOf(node)}
+            {...sketchSettingsOf(node)}
             className="h-full w-full"
           />
         }
@@ -1468,7 +1480,7 @@ export const NewOCDFGComponent: React.FC<ComponentProps> = ({
             id={`ocdfg-${node.component_id}`}
             heading="Object-Centric DFG (Arc Weight) settings"
             description="Object-Centric Directly Follows Graph with a minimum arc weight per object type."
-            initial={{ showControls, initialInteractionLocked, layoutDirection, ...arcSettingsOf(node) }}
+            initial={{ showControls, initialInteractionLocked, layoutDirection, ...layoutSettingsOf(node) }}
             sketchHint={OCDFG_SKETCH_HINT}
             onApply={(next) => {
               setShowControls(next.showControls);
@@ -1478,7 +1490,7 @@ export const NewOCDFGComponent: React.FC<ComponentProps> = ({
                 show_controls: next.showControls,
                 initial_interaction_locked: next.initialInteractionLocked,
                 layout_direction: next.layoutDirection,
-                layout_options: withArcSettings(node, next),
+                layout_options: withLayoutSettings(node, next),
               });
               setSettingsOpen(false);
             }}
@@ -1545,7 +1557,7 @@ export const NewOCDFGVariantsComponent: React.FC<ComponentProps> = ({
             layoutDirection={layoutDirection}
             showControls={showControls}
             interactionLocked={initialInteractionLocked}
-            {...arcSettingsOf(node)}
+            {...sketchSettingsOf(node)}
             className="h-full w-full"
           />
         }
@@ -1555,7 +1567,7 @@ export const NewOCDFGVariantsComponent: React.FC<ComponentProps> = ({
             id={`ocdfg-variants-${node.component_id}`}
             heading="OCDFG (variants) settings"
             description="Object-Centric Directly Follows Graph (OCDFG) visualization with Variant/Trace filtering."
-            initial={{ showControls, initialInteractionLocked, layoutDirection, ...arcSettingsOf(node) }}
+            initial={{ showControls, initialInteractionLocked, layoutDirection, ...layoutSettingsOf(node) }}
             sketchHint={OCDFG_SKETCH_HINT}
             onApply={(next) => {
               setShowControls(next.showControls);
@@ -1565,7 +1577,7 @@ export const NewOCDFGVariantsComponent: React.FC<ComponentProps> = ({
                 show_controls: next.showControls,
                 initial_interaction_locked: next.initialInteractionLocked,
                 layout_direction: next.layoutDirection,
-                layout_options: withArcSettings(node, next),
+                layout_options: withLayoutSettings(node, next),
               });
               setSettingsOpen(false);
             }}

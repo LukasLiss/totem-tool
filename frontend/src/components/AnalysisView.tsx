@@ -4,6 +4,7 @@ import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 import { DashboardContext } from "@/contexts/DashboardContext";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -27,17 +28,18 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePersistedLocalFilter } from "@/hooks/usePersistedLocalFilter";
 import { PillStartCollapsedContext } from "@/components/canvas/pillContext";
+import { FILLS_PAGE } from "@/components/analysisFillsPage";
 
 /**
  * Height of the graph canvases. On a phone a 700px canvas is taller than the
  * screen and leaves no page to grab for scrolling past it, so it is capped to
  * a share of the viewport there.
  */
-const CANVAS_HEIGHT = "min(700px, 70svh)";
 const CANVAS_HEIGHT_CLASS = "h-[min(700px,70svh)]";
 // Cards with a graph canvas get `overflow-hidden pb-0`: the canvas runs to the
 // card's bottom edge (clipped at its rounded corners), so the control pill
 // sits at the bottom of the card, not above an empty strip that cut its shadow.
+
 
 export function AnalysisView() {
   const { viewMode } = useContext(DashboardContext);
@@ -55,8 +57,12 @@ export function AnalysisView() {
   const [processAreaFilter, setProcessAreaFilter] = usePersistedLocalFilter(projectId, "processArea");
   const [orgaMiningFilter, setOrgaMiningFilter] = usePersistedLocalFilter(projectId, "orgaMining");
   const [ocHandoverFilter, setOcHandoverFilter] = usePersistedLocalFilter(projectId, "ocHandover");
-  // The OC-DFG layout is stored with the project (shared with the overview).
+  // The OC-DFG layout is stored with the project (the overview keeps its own).
   const viewComponent = viewMode.type === "analysis" ? viewMode.component : null;
+  // The OC-DFG's animation card goes into its card's header (an overlay over the card).
+  const [ocdfgAnimationHost, setOcdfgAnimationHost] = useState<HTMLDivElement | null>(null);
+  // Its Lanes/Metro switch goes into the header's top right, as the process areas' source chip.
+  const [ocdfgStyleHost, setOcdfgStyleHost] = useState<HTMLDivElement | null>(null);
   const ocdfgLayout = useProjectLayoutStorage(
     viewComponent === "ocdfg" ? selectedFile?.project : undefined,
     OCDFG_PROJECT_LAYOUT_KEY,
@@ -68,12 +74,14 @@ export function AnalysisView() {
     switch (viewMode.component) {
       case "processArea":
         return (
-          <div className="w-full min-w-0 max-w-7xl">
+          // Fills the page like the OC-DFG (see FILLS_PAGE); on a phone the
+          // wrapper keeps the capped canvas height and the card fills that.
+          <div className={`${CANVAS_HEIGHT_CLASS} w-full min-w-0 md:flex md:h-auto md:flex-col md:[&>*]:min-h-0 md:[&>*]:flex-1`}>
             <ProcessArea
               // A deep link from the asset store opens that composition.
               key={viewMode.openAssetId ?? "process-area"}
               fileId={selectedFile?.id}
-              height={CANVAS_HEIGHT}
+              height="100%"
               initialCompositionAssetId={viewMode.openAssetId ?? null}
               initialLocalFilterParams={processAreaFilter}
               onLocalFilterChange={setProcessAreaFilter}
@@ -82,9 +90,13 @@ export function AnalysisView() {
         );
 
       case "ocdfg":
+        // From md up it fills the page, inset like a dashboard widget (see
+        // FILLS_PAGE); on a phone it keeps the capped canvas height.
         return (
-          <div className="w-full min-w-0 max-w-7xl">
-            <Card className="gap-0 overflow-hidden pb-0">
+          <div className="w-full min-w-0 md:flex md:flex-col">
+            <Card className="relative gap-0 overflow-hidden pt-4 pb-0 md:min-h-0 md:flex-1">
+              {/* The animation card sits top right in the header, reaching down over the canvas when expanded. */}
+              <div ref={setOcdfgAnimationHost} className="pointer-events-none absolute inset-0 z-20" />
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -93,8 +105,12 @@ export function AnalysisView() {
                   <LocalFilterDropdown fileId={selectedFile?.id} onFilterChange={setOcdfgFilter} value={ocdfgFilter} />
                 </div>
                 <CardDescription>Directly-Follows Graph visualization</CardDescription>
+                {/* Top right: lanes or metro map. */}
+                <CardAction>
+                  <div ref={setOcdfgStyleHost} />
+                </CardAction>
               </CardHeader>
-              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0`}>
+              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <NewOCDFGVariantsVisualizer
                   height="100%"
                   fileId={selectedFile?.id}
@@ -105,6 +121,8 @@ export function AnalysisView() {
                   storedLayout={ocdfgLayout.stored}
                   onLayoutChange={ocdfgLayout.save}
                   layoutScope={ocdfgLayout.scope}
+                  animationHost={ocdfgAnimationHost}
+                  styleSwitchHost={ocdfgStyleHost}
                 />
               </CardContent>
             </Card>
@@ -112,9 +130,10 @@ export function AnalysisView() {
         );
 
       case "occn":
+        // Fills the page like the OC-DFG (see FILLS_PAGE).
         return (
-          <div className="w-full min-w-0 max-w-7xl">
-            <Card className="gap-0 overflow-hidden pb-0">
+          <div className="w-full min-w-0 md:flex md:flex-col">
+            <Card className="gap-0 overflow-hidden pt-4 pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -124,7 +143,7 @@ export function AnalysisView() {
                 </div>
                 <CardDescription>Causal net with activity bindings and automatic layout</CardDescription>
               </CardHeader>
-              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0`}>
+              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <ReactFlowProvider>
                   <OCCNVisualizer
                     height="100%"
@@ -143,7 +162,7 @@ export function AnalysisView() {
       case "variants":
         return (
           <div className="w-full min-w-0 max-w-7xl">
-            <Card className="@container/card">
+            <Card className="@container/card pt-4">
               <CardHeader className="items-center relative z-10 justify-between">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle>Variants Explorer</CardTitle>
@@ -166,9 +185,11 @@ export function AnalysisView() {
         );
 
       case "dottedChart":
+        // Fills the page like the OC-DFG (see FILLS_PAGE); overflow-hidden
+        // pb-0 as on the other canvas cards, so the pill sits at the bottom.
         return (
-          <div className="w-full min-w-0 max-w-7xl">
-            <Card className="@container/card gap-0">
+          <div className="w-full min-w-0 md:flex md:flex-col">
+            <Card className="@container/card gap-0 overflow-hidden pt-4 pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -178,7 +199,7 @@ export function AnalysisView() {
                 </div>
                 <CardDescription>Object-centric event distribution</CardDescription>
               </CardHeader>
-              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0`}>
+              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <DottedChart
                   fileId={selectedFile?.id}
                   xAxis={{ type: "time" }}
@@ -199,9 +220,10 @@ export function AnalysisView() {
         );
 
       case 'ocPetriNet':
+        // Fills the page like the OC-DFG (see FILLS_PAGE).
         return (
-          <div className="w-full min-w-0 max-w-7xl">
-            <Card className="gap-0 overflow-hidden pb-0">
+          <div className="w-full min-w-0 md:flex md:flex-col">
+            <Card className="gap-0 overflow-hidden pt-4 pb-0 md:min-h-0 md:flex-1">
               {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
               <CardHeader className="px-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -213,7 +235,7 @@ export function AnalysisView() {
                   Object-Centric Petri Net discovered from the event log
                 </CardDescription>
               </CardHeader>
-              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0`}>
+              <CardContent className={`${CANVAS_HEIGHT_CLASS} p-0 md:h-auto md:min-h-0 md:flex-1`}>
                 <OCPNVisualizer
                   height="100%"
                   fileId={selectedFile?.id}
@@ -229,10 +251,12 @@ export function AnalysisView() {
 
       case 'totemMiner':
         return (
-          <div className="w-full min-w-0 max-w-7xl">
+          // Fills the page like the OC-DFG (see FILLS_PAGE and the process areas above).
+          <div className={`${CANVAS_HEIGHT_CLASS} w-full min-w-0 md:flex md:h-auto md:flex-col md:[&>*]:min-h-0 md:[&>*]:flex-1`}>
             <TotemMiner
+              variant="analysis"
               fileId={selectedFile?.id}
-              height={CANVAS_HEIGHT}
+              height="100%"
               filterEnabled={filterEnabled}
               onToggleFilter={toggleFilter}
               initialLocalFilterParams={totemMinerFilter}
@@ -270,13 +294,17 @@ export function AnalysisView() {
     }
   };
 
+  const fillsPage = FILLS_PAGE.has(viewMode.component);
   return (
-    <div className="flex flex-col md:min-h-full">
+    <div className={fillsPage ? "flex flex-col md:min-h-0 md:flex-1" : "flex flex-col md:min-h-full"}>
       {/* Keyed by component: the cases share a tree shape, so without this
           React reuses the ReactFlowProvider across a switch and the incoming
           view briefly renders the outgoing view's nodes — which is where the
           "Edge type occnArc not found" warnings came from. */}
-      <div key={viewMode.component} className="flex-1 flex justify-center p-4 pt-4">
+      <div
+        key={viewMode.component}
+        className={fillsPage ? "flex-1 flex justify-center p-4 md:min-h-0 md:p-2.5" : "flex-1 flex justify-center p-4 pt-4"}
+      >
         {/* Analysis is for working with the graphs: their control pills start open. */}
         <PillStartCollapsedContext.Provider value={false}>
           {renderComponent()}

@@ -4,7 +4,21 @@
  * a fixed color. Stored in the widget node's `chart_style.colors` object.
  */
 
-export type ColorScheme = "greyscale" | "categorical" | "shades";
+import { TYPE_PALETTE } from "@/utils/objectColors";
+
+/**
+ * "objectTypes": a category whose label is exactly one of the event log's
+ * object types gets that type's color, as in the process graphs; any other
+ * category gets UNMATCHED_TYPE_COLOR. The matching is done by the caller,
+ * which hands in the matched colors (see objectTypeChartColors.ts).
+ */
+export type ColorScheme = "greyscale" | "categorical" | "shades" | "objectTypes";
+
+/**
+ * Label → color of the labels that are exactly an object type of the log
+ * (matchObjectTypes). Only used by the "objectTypes" scheme.
+ */
+export type TypeColors = Record<string, string>;
 
 export interface ChartColors {
   /**
@@ -57,6 +71,12 @@ export const COLOR_SCHEME_OPTIONS: { value: ColorScheme; label: string }[] = [
   { value: "categorical", label: "Colorful" },
   { value: "shades", label: "Shades" },
 ];
+
+/** The "objectTypes" scheme card, offered only by charts that can match object types. */
+export const OBJECT_TYPE_SCHEME_OPTION: { value: ColorScheme; label: string } = {
+  value: "objectTypes",
+  label: "Object types",
+};
 
 // Ten well-separated hues for the "categorical" scheme.
 const CATEGORICAL = [
@@ -138,22 +158,33 @@ function ramp(color: string, index: number, count: number): string {
  * spread over five slices, with overrides applied where `labels` (the first
  * real categories, if known) have one.
  */
-export function previewColors(colors: ChartColors | undefined, labels: string[] = []): string[] {
+export function previewColors(
+  colors: ChartColors | undefined,
+  labels: string[] = [],
+  typeColors?: TypeColors
+): string[] {
   const five = Array.from({ length: 5 }, (_, i) => labels[i] ?? `\u0000preview-${i}`);
-  return resolveChartColors(five, colors);
+  return resolveChartColors(five, colors, undefined, typeColors);
 }
 
 /**
  * Whether the colors depend on the category names (a per-category override,
- * or stable name-based colors), so a preview needs the real categories to
- * match the chart; otherwise placeholder labels give the same colors.
+ * stable name-based colors or object type colors), so a preview needs the
+ * real categories to match the chart; otherwise placeholder labels give the
+ * same colors.
  */
 export function colorsDependOnLabels(colors: ChartColors | undefined): boolean {
-  return Boolean(colors?.stable) || Object.keys(colors?.overrides ?? {}).length > 0;
+  return (
+    Boolean(colors?.stable) ||
+    colors?.scheme === "objectTypes" ||
+    Object.keys(colors?.overrides ?? {}).length > 0
+  );
 }
 
 // The grouped "Other" slice: a faint neutral grey, lighter than any greyscale step.
 export const OTHER_COLOR = "color-mix(in oklab, var(--foreground) 10%, var(--background))";
+// "objectTypes" scheme: a category that is not an object type of the log.
+export const UNMATCHED_TYPE_COLOR = "color-mix(in oklab, var(--foreground) 25%, var(--background))";
 // "value" mode: a point without a numeric value.
 export const NO_VALUE_COLOR = "color-mix(in oklab, var(--foreground) 25%, var(--background))";
 
@@ -174,13 +205,15 @@ export function valueFill(colors: ChartColors | undefined, value: number | null,
  */
 export function categoryFills(
   slices: { label: string; value?: number; other?: boolean }[],
-  colors: ChartColors | undefined
+  colors: ChartColors | undefined,
+  typeColors?: TypeColors
 ): string[] {
   const own = slices.filter((slice) => !slice.other);
   const schemeFills = resolveChartColors(
     own.map((slice) => slice.label),
     colors,
-    own.map((slice) => slice.value ?? 0)
+    own.map((slice) => slice.value ?? 0),
+    typeColors
   );
   let next = 0;
   return slices.map((slice) =>
@@ -192,11 +225,17 @@ export function categoryFills(
  * One color per label, in label order. `values` (one per label) are used by
  * "value" mode; without them the labels count as falling from the largest
  * value to the smallest, like the bars of a chart sketch.
+ *
+ * `typeColors` are the exact object type matches for the "objectTypes"
+ * scheme: a label in it gets its type's color, any other label
+ * UNMATCHED_TYPE_COLOR. Without `typeColors` (no categories to match, e.g.
+ * the scheme card's preview) the labels show the type palette in order.
  */
 export function resolveChartColors(
   labels: string[],
   colors: ChartColors | undefined,
-  values?: number[]
+  values?: number[],
+  typeColors?: TypeColors
 ): string[] {
   if (colors?.mode === "value") {
     const vs = values ?? labels.map((_, i) => labels.length - 1 - i);
@@ -210,6 +249,15 @@ export function resolveChartColors(
     return labels.map((label) => colors.overrides?.[label] ?? single);
   }
   const scheme = colors?.scheme ?? DEFAULT_COLOR_SCHEME;
+  if (scheme === "objectTypes") {
+    return labels.map(
+      (label, index) =>
+        colors?.overrides?.[label] ??
+        (typeColors
+          ? typeColors[label] ?? UNMATCHED_TYPE_COLOR
+          : TYPE_PALETTE[index % TYPE_PALETTE.length])
+    );
+  }
   const count = labels.length;
   const palette = PALETTES[scheme];
   // Categories with a fixed color don't take up a palette color.

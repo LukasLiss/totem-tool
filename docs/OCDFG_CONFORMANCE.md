@@ -127,7 +127,7 @@ Conformance), `OcdfgAssetSelector`, `useOcdfgConformanceWorkflow`, `visualizatio
 
 The canvas is the **existing** OC-DFG renderer (`react_component/ocdfg-layout/`), which is
 bespoke SVG, not React Flow. `assetToLabGraph` builds a `LabGraph` from the stored model and
-appends the deviations as arcs carrying `ArcDeviation`; `LabCanvas`'s `ArcShape` draws a log
+appends the deviations as arcs carrying `ArcDeviation`; `LanesCanvas`'s `ArcShape` draws a log
 move **dotted** and a model move **solid**, both in a brightened (`vivid`) version of the
 object type's colour and at full opacity, so they carry against the model.
 

@@ -28,6 +28,8 @@ export type ProjectFile = {
   id: number;
   project: number;
   display_name: string;
+  /** Set while the project is the user's copy of a shipped example (read only until added). */
+  example_id?: string;
   file: string;
   uploaded_at: string;
 };

@@ -105,9 +105,10 @@ def test_variant_ranks(small_db):
         ranks.setdefault(types[type_index], []).append(rank)
     # order: one variant. The three item variants occur once each, so the
     # tie is broken by trace: "pack|ship" (i1) < "pick" (i3) < "pick|pack|ship" (i2).
-    # i3 has no step, so only i1 (rank 1) and i2 (rank 3) are returned.
+    # i3 has no step but is listed too (for its start and end), after the others.
     assert ranks["order"] == [1]
-    assert sorted(ranks["item"]) == [1, 3]
+    assert sorted(ranks["item"]) == [1, 2, 3]
+    assert objects["variant_rank"][-1] == 2
 
 
 @pytest.fixture
@@ -141,15 +142,83 @@ def test_graph_and_animation_rank_ties_alike(tied_db):
         assert result["objects"]["variant_rank"][obj] == arc_rank[acts[target]]
 
 
-def test_empty_result():
+def test_single_event_objects_only():
     db = _db(events=[("e1", "a", 0)], objects=[("o1", "t")], relations=[("e1", "o1")])
     try:
         result = ocdfg_flows_from_ocel_db(db, variant_ranks=True)
         assert result["flows"]["object"] == []
         assert result["total_objects"] == 0
+        # No step, but the object starts and ends at its one event.
+        assert result["objects"]["type"] == [0]
+        assert result["starts"] == {"object": [0], "activity": [0], "time": [0]}
+        assert result["ends"] == {"object": [0], "activity": [0], "time": [0]}
+    finally:
+        db.conn.close()
+
+
+def test_empty_result():
+    db = _db(events=[("e1", "a", 0)], objects=[("o1", "t")], relations=[("e1", "o1")])
+    try:
+        # A type without objects: nothing at all.
+        result = ocdfg_flows_from_ocel_db(db, object_types=["other"], variant_ranks=True)
+        assert result["flows"]["object"] == []
+        assert result["starts"]["object"] == []
+        assert result["ends"]["object"] == []
+        assert result["total_objects"] == 0
         assert result["objects"]["variant_rank"] == []
     finally:
         db.conn.close()
+
+
+def _events(result, key):
+    """Decode starts or ends into (object id index, object type, activity, time) rows."""
+    acts = result["activities"]
+    types = result["object_types"]
+    obj_types = result["objects"]["type"]
+    e = result[key]
+    return [(o, types[obj_types[o]], acts[a], t) for o, a, t in zip(e["object"], e["activity"], e["time"])]
+
+
+def test_first_and_last_events(small_db):
+    result = ocdfg_flows_from_ocel_db(small_db)
+    starts = [(t, a, time) for _, t, a, time in _events(result, "starts")]
+    ends = [(t, a, time) for _, t, a, time in _events(result, "ends")]
+    assert sorted(starts) == sorted([
+        ("order", "create", 0), ("item", "pick", 50), ("item", "pack", 100), ("item", "pick", 500),
+    ])
+    assert sorted(ends) == sorted([
+        ("order", "ship", 100), ("item", "ship", 400), ("item", "ship", 400), ("item", "pick", 500),
+    ])
+    # Sorted by time, each object once.
+    for key in ("starts", "ends"):
+        assert result[key]["time"] == sorted(result[key]["time"])
+        assert len(set(result[key]["object"])) == len(result["objects"]["type"]) == 4
+    # Objects with a step keep their place: their indices come first.
+    assert result["total_objects"] == 3
+
+
+def _dfg_terminal_arc_weights(graph):
+    """(kind, object type, activity) -> weight of every start and end arc."""
+    weights = {}
+    for u, v, otype, data in graph.edges(keys=True, data=True):
+        if str(u).startswith("__start__:"):
+            weights[("start", otype, v)] = data["weight"]
+        elif str(v).startswith("__end__:"):
+            weights[("end", otype, u)] = data["weight"]
+    return weights
+
+
+def _terminal_counts(result):
+    counts = Counter(("start", t, a) for _, t, a, _ in _events(result, "starts"))
+    counts.update(("end", t, a) for _, t, a, _ in _events(result, "ends"))
+    return dict(counts)
+
+
+@pytest.mark.parametrize("object_types", [None, ["order"]])
+def test_starts_and_ends_add_up_to_the_dfg_terminal_arcs_small(small_db, object_types):
+    graph = NewOCDFGDb.from_ocel_db(small_db, object_types=object_types)
+    result = ocdfg_flows_from_ocel_db(small_db, object_types=object_types)
+    assert _terminal_counts(result) == _dfg_terminal_arc_weights(graph)
 
 
 def _dfg_activity_arc_weights(graph):
@@ -177,6 +246,7 @@ def test_steps_add_up_to_the_dfg_arcs_dataset():
         counts = Counter((t, s, g) for t, s, g, _, _ in _steps(result))
         assert dict(counts) == _dfg_activity_arc_weights(graph)
         assert all(d >= 0 for d in result["flows"]["duration"])
-        assert len(result["objects"]["variant_rank"]) == result["total_objects"]
+        assert len(result["objects"]["variant_rank"]) == len(result["objects"]["type"])
+        assert _terminal_counts(result) == _dfg_terminal_arc_weights(graph)
     finally:
         db.close()

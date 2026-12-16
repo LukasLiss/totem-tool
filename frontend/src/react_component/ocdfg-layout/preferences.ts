@@ -8,7 +8,7 @@
  * value of the wrong type or out of range), the whole entry is ignored and
  * the view uses its defaults.
  */
-import { ASPECT_BY_KEY, BOOLEAN_OPTIONS, DEFAULT_OPTIONS, NUMERIC_BOUNDS } from './options';
+import { ASPECT_BY_KEY, BOOLEAN_OPTIONS, DATA_OPTIONS, DEFAULT_OPTIONS, NUMERIC_BOUNDS } from './options';
 import type { LayoutOptions } from './types';
 
 export const LAYOUT_PREFERENCES_VERSION = 1;
@@ -18,10 +18,19 @@ export interface StoredLayout {
   options: Partial<LayoutOptions>;
 }
 
-/** Options about which data is shown, not how: the views' legends own them. */
-const DATA_OPTIONS = new Set<keyof LayoutOptions>(['hiddenTypes', 'variantCoverage', 'arcThreshold']);
-
-const STORABLE = (Object.keys(DEFAULT_OPTIONS) as Array<keyof LayoutOptions>).filter((k) => !DATA_OPTIONS.has(k));
+/** The legends own the data options (DATA_OPTIONS): everything else is stored. */
+const DATA = new Set<string>(DATA_OPTIONS);
+const STORABLE = (Object.keys(DEFAULT_OPTIONS) as Array<keyof LayoutOptions>).filter((k) => !DATA.has(k));
+/**
+ * Options that no longer exist, skipped when reading a stored entry (instead
+ * of dropping the whole entry): `metroEngine` chose between the metro map's
+ * rows-and-columns layout and a previous one placed by ELK, since removed;
+ * `arcDurationShade` drew the lanes' arcs stronger the slower they were
+ * ("Arc strength by duration", left out for now: commit 9c5db5e7);
+ * `metroHoverFocus` switched the metro map's hover highlight, now always on
+ * (as on the lanes).
+ */
+const RETIRED = new Set(['metroEngine', 'arcDurationShade', 'metroHoverFocus']);
 
 const MAX_LANES = 500;
 const MAX_NAME = 500;
@@ -39,6 +48,7 @@ function validValue(key: keyof LayoutOptions, value: unknown): boolean {
   }
   if ((BOOLEAN_OPTIONS as ReadonlyArray<string>).includes(key)) return typeof value === 'boolean';
   if (key === 'arcLabels') return value === 'none' || value === 'frequency';
+  if (key === 'mapStyle') return value === 'lanes' || value === 'metro';
   if (key === 'manualLaneOrder') {
     return (
       Array.isArray(value) &&
@@ -57,6 +67,7 @@ export function parseStoredLayout(raw: unknown): Partial<LayoutOptions> | null {
   if (raw.version !== LAYOUT_PREFERENCES_VERSION || !isPlainObject(raw.options)) return null;
   const options: Partial<LayoutOptions> = {};
   for (const [key, value] of Object.entries(raw.options)) {
+    if (RETIRED.has(key)) continue;
     if (!(STORABLE as string[]).includes(key)) return null;
     if (!validValue(key as keyof LayoutOptions, value)) return null;
     (options as Record<string, unknown>)[key] = Array.isArray(value) ? [...value] : value;

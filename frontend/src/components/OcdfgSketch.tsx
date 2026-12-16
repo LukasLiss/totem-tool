@@ -4,7 +4,10 @@
  * without any names: per object type a colored start and end node, white
  * activity boxes with a dot per object type they belong to, and one colored
  * arc per object type. It follows the layout
- * direction, and with "Show controls panel" the visualizer's title, legend
+ * direction; as a metro map (always top to bottom) the activities are
+ * stations with a dot per type and their name on a card beside them, the
+ * arcs lines that run straight down and turn in the gaps between the rows.
+ * With "Show controls panel" the visualizer's title, legend
  * and toolbar appear top left (the lock button highlighted while interactions
  * start locked). The graph depends on the log, so it is a fixed example.
  */
@@ -58,21 +61,94 @@ const ARCS: [string, string, number][] = [
   ["c", "d", 0], ["c", "e", 1], ["c", "e", 2],
   ["d", "e0", 0], ["e", "e1", 1], ["e", "e2", 2],
 ];
-// Sample average times per arc (share of the longest), for "Arc strength by duration".
-const DURATION_SHARES = [0.1, 0.25, 0.15, 0.9, 0.4, 0.3, 1, 0.55, 0.2, 0.15, 0.35, 0.05];
+// The metro map: stations a bit left of the middle, so their cards fit on the right.
+const METRO = { pitch: 7, capsuleH: 11, terminalR: 4.5, line: 2.2, shift: -16, spread: 54, cardGap: 3 };
+
+/** The metro look of the example graph, top to bottom (MetroDfgSvg, without names). */
+function MetroSketchGraph({ left, showFrequencies }: { left: number; showFrequencies: boolean }) {
+  const place = ({ layer, slot }: SketchNode): [number, number] => [
+    left + TB_GRAPH_WIDTH / 2 + METRO.shift + slot * METRO.spread,
+    16 + layer * 47,
+  ];
+  const capsuleW = (node: SketchNode) => 4 + METRO.pitch * node.types.length;
+  const halfH = (node: SketchNode) => (node.kind === "terminal" ? METRO.terminalR : METRO.capsuleH / 2);
+  /** Where a type's line meets the station: its dot. */
+  const dotX = (node: SketchNode, type: number) => {
+    const [x] = place(node);
+    if (node.kind === "terminal") return x;
+    return x - capsuleW(node) / 2 + 2 + METRO.pitch * (node.types.indexOf(type) + 0.5);
+  };
+
+  const lines = ARCS.map(([from, to, type], i) => {
+    const a = NODES[from];
+    const b = NODES[to];
+    const x1 = dotX(a, type);
+    const x2 = dotX(b, type);
+    const y1 = place(a)[1] + halfH(a);
+    const y2 = place(b)[1] - halfH(b);
+    let d = `M${x1},${y1} V${y2}`;
+    if (Math.abs(x2 - x1) > 0.5) {
+      // Straight down, a turn in the gap between the rows, straight down again.
+      const my = (y1 + y2) / 2;
+      const r = Math.min(4, Math.abs(x2 - x1) / 2, (y2 - y1) / 2);
+      const dir = Math.sign(x2 - x1);
+      d = `M${x1},${y1} V${my - r} Q${x1},${my} ${x1 + dir * r},${my} H${x2 - dir * r} Q${x2},${my} ${x2},${my + r} V${y2}`;
+    }
+    return <path key={i} d={d} fill="none" stroke={TYPE_COLORS[type]} strokeWidth={METRO.line} strokeLinecap="round" />;
+  });
+
+  return (
+    <g>
+      {lines}
+      {Object.entries(NODES).map(([id, node]) => {
+        const [x, y] = place(node);
+        if (node.kind === "terminal") {
+          return <circle key={id} cx={x} cy={y} r={METRO.terminalR} fill={TYPE_COLORS[node.types[0]]} stroke="#ffffff" strokeWidth={1.2} />;
+        }
+        // A station: a capsule with a dot per object type, the name on a card beside it.
+        const w = capsuleW(node);
+        const cardX = x + w / 2 + METRO.cardGap;
+        const cardH = showFrequencies ? 15 : 11;
+        return (
+          <g key={id}>
+            <rect x={x - w / 2} y={y - METRO.capsuleH / 2} width={w} height={METRO.capsuleH} rx={METRO.capsuleH / 2} fill="#ffffff" stroke={LINE} strokeWidth={0.8} />
+            {node.types.map((t) => (
+              <circle key={t} cx={dotX(node, t)} cy={y} r={2.4} fill={TYPE_COLORS[t]} />
+            ))}
+            <rect x={cardX} y={y - cardH / 2} width={node.label + 8} height={cardH} rx={3} fill="#ffffff" stroke="#e2e8f0" strokeWidth={0.7} />
+            <rect x={cardX + 4} y={showFrequencies ? y - 3.6 : y - 1.3} width={node.label} height={2.6} rx={1.3} fill={INK} opacity={0.55} />
+            {showFrequencies && <rect x={cardX + 4} y={y + 1.6} width={node.label * 0.45} height={2} rx={1} fill={INK} opacity={0.3} />}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
 
 const OcdfgSketch: React.FC<{
+  /** Lanes (default) or metro map; the metro map ignores the direction. */
+  mapStyle?: "lanes" | "metro";
   layoutDirection: "TB" | "LR";
   showControls: boolean;
   interactionLocked: boolean;
   /** A small value label on each arc, like "Frequency labels on arcs". */
   frequencyLabels?: boolean;
-  /** Arcs in different strengths, like "Arc strength by duration". */
-  durationShade?: boolean;
+  /** The frequency line on the metro map's station cards, like "Show frequencies". */
+  showFrequencies?: boolean;
   /** Sizing of the SVG; defaults to the full width, at most `max-w-sm`. */
   className?: string;
-}> = ({ layoutDirection, showControls, interactionLocked, frequencyLabels = false, durationShade = false, className }) => {
-  const lr = layoutDirection === "LR";
+}> = ({
+  mapStyle = "lanes",
+  layoutDirection,
+  showControls,
+  interactionLocked,
+  frequencyLabels = false,
+  showFrequencies = true,
+  className,
+}) => {
+  const metro = mapStyle === "metro";
+  const lr = !metro && layoutDirection === "LR";
   // The controls panel takes the left edge. The graph's room is the same
   // either way, so it keeps its size: without the panel it just moves to the middle.
   const left = showControls ? CONTROLS_WIDTH : CONTROLS_WIDTH / 2;
@@ -116,14 +192,10 @@ const OcdfgSketch: React.FC<{
       head = `${ex},${ey} ${ex - 2.2},${ey - ARROW} ${ex + 2.2},${ey - ARROW}`;
       mid = [(sx + ex) / 2, my];
     }
-    // As in the graph: opacity 0.1 (fast) to 0.85 (slow) by the sample time.
-    const opacity = durationShade ? 0.1 + 0.75 * DURATION_SHARES[i] : 1;
     return (
       <g key={i}>
-        <g opacity={opacity}>
-          <path d={d} fill="none" stroke={TYPE_COLORS[type]} strokeWidth={1.4} />
-          <polygon points={head} fill={TYPE_COLORS[type]} />
-        </g>
+        <path d={d} fill="none" stroke={TYPE_COLORS[type]} strokeWidth={1.4} />
+        <polygon points={head} fill={TYPE_COLORS[type]} />
         {frequencyLabels && (
           // A placeholder for the number, in the type's color on a white backing.
           <g>
@@ -143,9 +215,9 @@ const OcdfgSketch: React.FC<{
       role="img"
       aria-label="Layout sketch of the object-centric directly-follows graph"
     >
-      {arcs}
+      {metro ? <MetroSketchGraph left={left} showFrequencies={showFrequencies} /> : arcs}
 
-      {Object.entries(NODES).map(([id, node]) => {
+      {!metro && Object.entries(NODES).map(([id, node]) => {
         const [x, y] = place(node);
         const { w, h } = size(node);
         if (node.kind === "terminal") {

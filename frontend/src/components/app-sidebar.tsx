@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useContext } from "react";
-import { Settings2, ChevronRight, LogOut } from "lucide-react";
+import { Settings2, ChevronRight, FolderOpen, LogOut } from "lucide-react";
 
 import { NavDashboard } from "@/components/nav-dashboard";
 import { Switcher } from "@/components/team-switcher";
@@ -120,6 +120,15 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
         >
           <Settings2 />
           <span>Settings</span>
+          <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
+        </SidebarMenuButton>
+        {/* The start page: the user's projects, the examples and the upload. */}
+        <SidebarMenuButton
+          tooltip="Projects & Examples"
+          onClick={() => navigate("/upload")}
+        >
+          <FolderOpen />
+          <span>Projects & Examples</span>
           <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
         </SidebarMenuButton>
         {!LOCAL_MODE && (

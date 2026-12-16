@@ -27,6 +27,8 @@ import {
   type ChartSettingsTab,
 } from "@/components/sql-widgets/chartSettings";
 import { useCategoryList, useDiscoverOnOpen } from "@/components/sql-widgets/chartSettingsUtils";
+import { typeColorsFor } from "@/components/sql-widgets/objectTypeChartColors";
+import { useLogObjectTypes } from "@/hooks/useObjectTypeColors";
 import PieChartSketch from "./PieChartSketch";
 
 export interface PieChartSettings {
@@ -99,6 +101,14 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
     maxCategories: draft.maxCategories,
     groupRest: true,
   });
+
+  // The log's object types, for the "Object types" colors.
+  const logTypes = useLogObjectTypes(fileId);
+  const sketchTypeColors = typeColorsFor(
+    draft.colors,
+    categories.slices.filter((slice) => !slice.other).map((slice) => slice.label),
+    logTypes
+  );
 
   const legend = draft.showLegend ? draft.legendPosition : "none";
 
@@ -198,6 +208,7 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
             colors={draft.colors}
             onChange={(colors) => set("colors", colors)}
             categories={categories}
+            objectTypes={{ logTypes }}
           />
         </>
       }
@@ -210,7 +221,7 @@ function SettingsBody({ widgetId, initial, onApply, onCancel, fileId, projectId 
           legendPosition={draft.legendPosition}
           legendValues={draft.legendValues}
           showCategoryCount={draft.showCategoryCount}
-          colors={previewColors(draft.colors, categories.slices.map((slice) => slice.label))}
+          colors={previewColors(draft.colors, categories.slices.map((slice) => slice.label), sketchTypeColors)}
           className="w-full max-w-xs md:max-w-md"
         />
       }
