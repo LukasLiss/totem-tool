@@ -1,6 +1,6 @@
 /**
- * The search button at the right end of the top bar (just the icon, plain
- * like the Filter button; the shortcut is in its tooltip), and the command
+ * The search button at the right end of the top bar (a ghost icon button
+ * like the dashboard's pencil; the shortcut is in its tooltip), and the command
  * menu it opens: every page of the sidebar — Overview, the project's
  * dashboards, the Analysis, Conformance and Editor pages, the project's
  * assets, Playout — and the user's other projects, filtered as you type.
@@ -30,6 +30,7 @@ import { Command as CommandPrimitive } from "cmdk";
 import { getUserFiles } from "@/api/fileApi";
 import { DashboardContext, type ViewMode } from "@/contexts/DashboardContext";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
+import { Button } from "@/components/ui/button";
 import { useProjectDashboards } from "@/components/text-box/useProjectDashboards";
 import { analysisItems, conformanceItems, editorItems, projectItems } from "@/components/navItems";
 import type { ProjectFile } from "@/components/useProjectActions";
@@ -313,18 +314,18 @@ export default function CommandField() {
       {/* ml-6: keeps clear of the filter's counts even when the bar is full
           (the filter's chip row slides, so it gives up the room). */}
       <DialogPrimitive.Trigger asChild>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon"
           title={`Search or jump to a page (${isMac ? "⌘K" : "Ctrl+K"})`}
-          aria-label="Search"
-          // Just the icon, the Filter button's (14 px, grey) in a square as
-          // tall as that button and the chips (28 px): plain until hovered. The shortcut is in the
-          // tooltip only.
-          className="ml-6 hidden size-7 shrink-0 items-center justify-center rounded-md hover:bg-muted data-[state=open]:bg-muted md:inline-flex"
+          // The same ghost icon button as the dashboard's pencil beside it:
+          // plain until hovered. The shortcut is in the tooltip only.
+          className="ml-6 hidden data-[state=open]:bg-accent md:inline-flex"
           data-testid="command-field"
         >
-          <Search className="size-3.5 shrink-0 text-muted-foreground" />
-        </button>
+          <Search />
+          <span className="sr-only">Search</span>
+        </Button>
       </DialogPrimitive.Trigger>
       <DialogPrimitive.Portal>
         {/* The page dims with the open sidebar's grey (20 % black); a click
