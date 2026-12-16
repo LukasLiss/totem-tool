@@ -39,6 +39,7 @@ import {
 import { DashboardSettingsDialog } from "@/components/DashboardSettingsDialog";
 import { toast } from "sonner"
 import FilterChipStack from "@/components/FilterChipStack";
+import CommandField from "@/components/CommandField";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useExampleProject } from "@/components/example-project/exampleProjectContext";
 // Type-safe layout items
@@ -528,6 +529,7 @@ const GridContent: React.FC<{
         <div className="flex-1 overflow-x-auto">
           <FilterChipStack />
         </div>
+        <CommandField />
         {isEditMode ? (
           <>
             <Button

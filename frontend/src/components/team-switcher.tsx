@@ -89,11 +89,15 @@ export function Switcher() {
 
   return (
     <SidebarMenu>
-      <SidebarMenuItem className="flex items-center">
+      {/* -translate-y-1.5: the logo's middle (40 px from the window top: 8 px
+          sidebar + 8 px header padding + half of 48) level with the middle of
+          the page's top bar (34 px: 4 px inset margin + half of 60). A
+          transform, so nothing below moves; the project name moves with it. */}
+      <SidebarMenuItem className="flex -translate-y-1.5 items-center">
         {/* The TOTeM logo opens and closes the sidebar (there is no separate
             button for it). The same 48 px box, collapsed or expanded, so the
-            logo never moves or resizes: level with the page's top bar, and
-            (-ml-2) centred on the icons below it. */}
+            logo never moves or resizes, and (-ml-2) centred on the icons
+            below it. */}
         <button
           type="button"
           onClick={toggleSidebar}

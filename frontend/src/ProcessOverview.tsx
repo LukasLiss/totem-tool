@@ -23,6 +23,7 @@ import { EditorView } from "./editors/EditorView";
 import { PlayoutView } from "./playout/PlayoutView";
 import Grid from './components/grid';
 import FilterChipStack from "@/components/FilterChipStack";
+import CommandField from "@/components/CommandField";
 import ComputationPanel from "@/components/ComputationPanel";
 import { FilterStackProvider } from "@/contexts/FilterStackContext";
 import { ExampleProjectBanner } from "@/components/example-project/ExampleProjectBanner";
@@ -109,6 +110,7 @@ export function ProcessOverview() {
               <div className="flex-1 overflow-x-auto">
                 <FilterChipStack />
               </div>
+              <CommandField />
             </header>
           )}
           {/* The content below the bar scrolls. The dashboard brings its own
