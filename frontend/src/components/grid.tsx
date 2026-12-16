@@ -602,7 +602,11 @@ const GridContent: React.FC<{
             finds this one: dragging scrolls it, resizing accounts for its
             scroll. */}
         <div className="min-h-0 flex-grow overflow-auto" data-dashboard-scroll="">
-          <GridContainer className="flex-grow">
+          {/* p-2 plus the widgets' own 8 px margin: 16 px from the page's
+              edges, as the overview page's p-4. The canvas (grey, or the
+              edit pattern) is drawn here rather than on the grid, so it
+              covers that strip too (see .dashboard-canvas). */}
+          <GridContainer className={`dashboard-canvas flex-grow p-2${isEditMode ? " editing" : ""}`}>
             <DashboardGrid />
           </GridContainer>
         </div>

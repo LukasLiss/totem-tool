@@ -116,6 +116,21 @@ h1 {
   background: color-mix(in oklab, var(--muted) 40%, var(--background));
 }
 
+/* The dashboard page draws the canvas on the grid's padded wrapper
+   (grid.tsx), so it also fills the 8 px around the grid: the overview
+   page's background while viewing, the edit pattern while editing. The
+   grid itself stays clear. */
+.dashboard-canvas {
+  background: var(--background);
+}
+.dashboard-canvas.editing {
+  background: url('../styles/images/background.png') repeat;
+}
+.dashboard-canvas .grid-stack,
+.dashboard-canvas .grid-stack.grid-stack-static {
+  background: none;
+}
+
 .grid-stack.edit-mode {
   background-color: #5077eb; /* Light gray background for edit mode */
 }
