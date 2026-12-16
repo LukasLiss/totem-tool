@@ -9,6 +9,7 @@ import {
 import { DashboardContext } from "./contexts/DashboardContext"
 import { DevDashboard } from "./components/dev_dashboard";
 import { AnalysisView } from "./components/AnalysisView";
+import { FILLS_PAGE } from "./components/analysisFillsPage";
 import { OccnConformanceView } from "./components/occn-conformance/OccnConformanceView";
 import { TotemConformanceView } from "./components/totem-conformance/TotemConformanceView";
 import { OcpnFlattenedReplayView } from "./components/ocpn-flattened-replay/OcpnFlattenedReplayView";
@@ -24,6 +25,7 @@ import Grid from './components/grid';
 import FilterChipStack from "@/components/FilterChipStack";
 import ComputationPanel from "@/components/ComputationPanel";
 import { FilterStackProvider } from "@/contexts/FilterStackContext";
+import { ExampleProjectBanner } from "@/components/example-project/ExampleProjectBanner";
 
 /**
  * The sidebar lies over the page: a drawer on a phone, and expanded over the
@@ -97,6 +99,7 @@ export function ProcessOverview() {
           when a project opens (see startPageTransition). */}
       <SidebarInset className="h-dvh md:h-[calc(100dvh-0.5rem)] overflow-hidden [view-transition-name:totem-page]">
         <FilterStackProvider>
+          <ExampleProjectBanner />
           {viewMode.type !== 'dashboard' && (
             <header className="flex shrink-0 items-center gap-3 px-4 border-b bg-background" style={{ minHeight: 60 }}>
               {/* Phones only: there the sidebar is a drawer with no icon strip.
@@ -115,7 +118,10 @@ export function ProcessOverview() {
             className={
               viewMode.type === 'dashboard'
                 ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
-                : 'min-h-0 flex-1 overflow-auto'
+                : viewMode.type === 'analysis' && FILLS_PAGE.has(viewMode.component)
+                  ? // These analysis views fill the page like a dashboard widget (AnalysisView).
+                    'flex min-h-0 flex-1 flex-col overflow-auto'
+                  : 'min-h-0 flex-1 overflow-auto'
             }
           >
             {renderContent()}

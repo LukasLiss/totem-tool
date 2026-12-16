@@ -1,0 +1,22 @@
+{
+  "projects": [
+    {
+      "id": "abu-dhabi-2025-grand-prix",
+      "file": "abu-dhabi-2025-grand-prix-race-analysis.totem",
+      "name": "Abu Dhabi 2025 Grand Prix — Race Analysis",
+      "description": "Every lap of the 2025 Abu Dhabi Grand Prix: drivers, teams, laps, tyre stints and pit stops as related objects. Three dashboards cover the race result, pace and tyre strategy, and pit stops with race control. A small log of about 1,500 events, quick to open."
+    },
+    {
+      "id": "boston-food-inspections",
+      "file": "boston-food-establishment-inspections-20222025.totem",
+      "name": "Boston Food Establishment Inspections 2022–2025",
+      "description": "Four years of Boston's public food inspections: inspections, the violations found, food licenses and properties. Three dashboards show outcomes by neighbourhood and establishment type, the most common violations, and how failed inspections lead to re-inspections. A larger log of about 60,000 events and 240,000 objects."
+    },
+    {
+      "id": "order-management",
+      "file": "order-management.totem",
+      "name": "Order Management",
+      "description": "Orders from placement to payment: items, packages, products, employees and customers as related objects. Three dashboards give a small first overview, follow package deliveries, and explore stock, payments and employees further. A mid-sized log of about 21,000 events and 11,000 objects."
+    }
+  ]
+}

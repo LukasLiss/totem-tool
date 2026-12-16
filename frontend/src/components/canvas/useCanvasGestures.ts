@@ -9,9 +9,17 @@
  *
  * The canvas gets screen-space requests only: move the content by dx/dy px,
  * zoom by a scale at a point (client coordinates).
+ *
+ * Locked (mode 'locked' or `isLocked`, see useCanvasLock), the wheel and two
+ * fingers on a touch screen are the page's again; a pinch does nothing (nor
+ * zooms the page). Holding ⌘ or Ctrl opens the lock while held. A held ⌘ or
+ * Ctrl never changes a gesture, locked or not: two fingers move, they don't
+ * zoom. A double-click on the canvas fits the view (`onDoubleClick`), like the
+ * pill's fit button.
  */
 import { useEffect, useRef, type RefObject } from 'react';
-import { newWheelStream, wheelIntent } from './canvasGestures';
+import { newWheelStream, wheelIntent, type WheelLike } from './canvasGestures';
+import { ctrlHeld, modifierHeld } from './modifierKeys';
 
 export interface CanvasGestureHandlers {
   /** Move the content by dx/dy screen px (it follows the fingers). */
@@ -20,14 +28,27 @@ export interface CanvasGestureHandlers {
   onZoom: (scale: number, clientX: number, clientY: number) => void;
   /** A second finger touched down: a one-finger drag going on should stop. */
   onMultiTouchStart?: () => void;
+  /** Locked: a plain wheel went to the page (show how to zoom). */
+  onLockedWheel?: () => void;
+  /** A double-click on the canvas (not on its controls): fit the view. */
+  onDoubleClick?: () => void;
+  /** Whether the lock is switched on (the gestures then follow the rules above). */
+  isLocked?: () => boolean;
 }
+
+/** The canvas' own controls (overlays inside the canvas element): a double-click there is theirs. */
+const CONTROLS = 'button, a, input, select, textarea, label, [role="button"], [role="menu"], [role="dialog"], [data-totem-control], [data-canvas-control]';
 
 /** Safari's (non-standard) GestureEvent. */
 type GestureLike = Event & { scale: number; clientX: number; clientY: number };
 
+/**
+ * `mode`: true, every gesture; 'locked', only zooming with Ctrl/⌘ or a pinch
+ * (plus the double-click); false, none.
+ */
 export function useCanvasGestures(
   ref: RefObject<Element | null>,
-  enabled: boolean,
+  mode: boolean | 'locked',
   handlers: CanvasGestureHandlers,
 ) {
   // The latest handlers, without re-attaching the listeners on every render.
@@ -36,15 +57,39 @@ export function useCanvasGestures(
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || !enabled) return;
+    if (!el || mode === false) return;
+    const locked = () => mode === 'locked' || (latest.current.isLocked?.() ?? false);
+    // ⌘ or Ctrl held (opens a locked canvas while held). Not a wheel's ctrlKey alone: that is a pinch.
+    const held = (e: MouseEvent) => e.metaKey || ctrlHeld();
 
     // --- wheel: trackpad, pinch, mouse wheel ---------------------------------
     const stream = newWheelStream();
     const onWheel = (e: Event) => {
       const w = e as WheelEvent & { wheelDeltaY?: number };
+      // A held ⌘ or Ctrl changes no gesture, locked or not (⌘ + two fingers
+      // moves, as two fingers do); it only opens a locked canvas. Ctrl + wheel
+      // without the key is a pinch and stays one.
+      const like: WheelLike = held(w)
+        ? {
+            deltaX: w.deltaX,
+            deltaY: w.deltaY,
+            deltaMode: w.deltaMode,
+            wheelDeltaY: w.wheelDeltaY,
+            shiftKey: w.shiftKey,
+            metaKey: false,
+            ctrlKey: w.ctrlKey && !ctrlHeld(),
+          }
+        : w;
+      if (locked() && !held(w)) {
+        // A pinch (Ctrl + wheel without the key) zooms nothing, not the page either;
+        // the wheel scrolls the page on.
+        if (w.ctrlKey) w.preventDefault();
+        latest.current.onLockedWheel?.();
+        return;
+      }
       // Non-passive: the page must neither scroll nor zoom.
       w.preventDefault();
-      const intent = wheelIntent(w, stream, w.timeStamp);
+      const intent = wheelIntent(like, stream, w.timeStamp);
       if (intent.kind === 'pan') latest.current.onPan(intent.dx, intent.dy);
       else latest.current.onZoom(intent.scale, w.clientX, w.clientY);
     };
@@ -58,6 +103,11 @@ export function useCanvasGestures(
     const onGestureChange = (e: Event) => {
       const g = e as GestureLike;
       g.preventDefault();
+      // Locked: the pinch zooms nothing (held ⌘ or Ctrl opens it).
+      if (locked() && !modifierHeld()) {
+        latest.current.onLockedWheel?.();
+        return;
+      }
       if (gestureScale > 0 && g.scale > 0) latest.current.onZoom(g.scale / gestureScale, g.clientX, g.clientY);
       gestureScale = g.scale;
     };
@@ -71,7 +121,7 @@ export function useCanvasGestures(
     };
     const onPointerDown = (e: Event) => {
       const p = e as PointerEvent;
-      if (p.pointerType !== 'touch') return;
+      if (p.pointerType !== 'touch' || (locked() && !held(p))) return;
       touches.set(p.pointerId, { x: p.clientX, y: p.clientY });
       if (touches.size === 2) {
         pair = pairNow();
@@ -93,7 +143,21 @@ export function useCanvasGestures(
       if (touches.size < 2) pair = null;
     };
 
+    // --- double-click: fit the view ----------------------------------------------
+    const onCanvas = (e: Event) => latest.current.onDoubleClick != null && !(e.target instanceof Element && e.target.closest(CONTROLS));
+    // The second press of a double-click selects no word of a label.
+    const onMouseDown = (e: Event) => {
+      if ((e as MouseEvent).detail > 1 && onCanvas(e)) e.preventDefault();
+    };
+    const onDoubleClick = (e: Event) => {
+      if (!onCanvas(e)) return;
+      window.getSelection()?.removeAllRanges();
+      latest.current.onDoubleClick?.();
+    };
+
     el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('mousedown', onMouseDown);
+    el.addEventListener('dblclick', onDoubleClick);
     el.addEventListener('gesturestart', onGestureStart);
     el.addEventListener('gesturechange', onGestureChange);
     // Capture: before the canvas' own (one-pointer) drag sees the second finger.
@@ -103,6 +167,8 @@ export function useCanvasGestures(
     el.addEventListener('pointercancel', onPointerEnd, true);
     return () => {
       el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('mousedown', onMouseDown);
+      el.removeEventListener('dblclick', onDoubleClick);
       el.removeEventListener('gesturestart', onGestureStart);
       el.removeEventListener('gesturechange', onGestureChange);
       el.removeEventListener('pointerdown', onPointerDown, true);
@@ -110,7 +176,7 @@ export function useCanvasGestures(
       el.removeEventListener('pointerup', onPointerEnd, true);
       el.removeEventListener('pointercancel', onPointerEnd, true);
     };
-  }, [ref, enabled]);
+  }, [ref, mode]);
 }
 
 export default useCanvasGestures;

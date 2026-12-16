@@ -3,13 +3,15 @@ import os
 
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
+from .examples import is_shared_example_log
 from .models import EventLog, OcelEditorSession
 
 
 @receiver(post_delete, sender=EventLog)
 def delete_eventlog_file(sender, instance, **kwargs):
     """Automatically delete file from filesystem when EventLog is deleted."""
-    if instance.file:
+    # A shared example log belongs to every user's copy of that example.
+    if instance.file and not is_shared_example_log(instance.file.name):
         instance.file.delete(save=False)
 
     # Cache invalidation is handled by versioned keys (see cache_utils.make_cache_key):

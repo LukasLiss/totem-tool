@@ -81,6 +81,8 @@ function OcdfgConformanceContent({
         showControls
         layoutDefaults={CONFORMANCE_LAYOUT}
         canSaveAsset={false}
+        // The deviations are drawn by the lanes canvas only (Metro: later).
+        lanesOnly
         title={<DeviationLegend />}
       />
     </div>

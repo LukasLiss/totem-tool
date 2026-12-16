@@ -14,7 +14,11 @@ import {
 } from "@/react_component/orgamining/settings";
 import TooltipBox from "@/react_component/ResourceTooltip";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Download, Info, Loader2, LockIcon, MinusIcon, Network, Pause, Play, PlusIcon, ScanIcon, Search, SlidersHorizontal, Square, Timer, UnlockIcon, Users, Waypoints, X } from "lucide-react";
+import { downloadBlob, downloadSvgView, exportFileName } from "@/components/canvas/exportImage";
+import { pickRecordingFormat, recordSvgAnimation } from "@/components/canvas/exportVideo";
+import { handoverExportLegend, type HandoverExportDetail } from "./handoverExportLegend";
+import { ExportPanel } from "@/components/canvas/ExportPanel";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, Download, Info, Loader2, LockIcon, MinusIcon, Network, Pause, Play, PlusIcon, ScanIcon, Search, SlidersHorizontal, Square, Timer, UnlockIcon, Users, Waypoints, X } from "lucide-react";
 import {
   forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, forceRadial,
   type SimulationNodeDatum, type SimulationLinkDatum,
@@ -47,13 +51,17 @@ import { ObjectTypePanel } from "@/components/canvas/ObjectTypePanel";
 import { ActivityChart as PlaybackChart } from "@/components/canvas/ActivityChart";
 import { PillToggle } from "@/components/canvas/PillToggle";
 import { PlaybackPanel, type PlaybackStatus } from "@/components/canvas/PlaybackPanel";
-import { defaultSpeed, fmtPlaybackTime } from "@/components/canvas/playback";
+import { activityStrip, defaultSpeed, fmtPlaybackStamp, fmtPlaybackTime } from "@/components/canvas/playback";
 import { panelAtPill, roomBelowForPill, type PillRegion, type PillSpot } from "@/components/canvas/pillSpots";
 import { FIT_GAP, bestFit, pillRect, type FitRect } from "@/components/canvas/canvasFit";
 import { useCanvasGestures } from "@/components/canvas/useCanvasGestures";
+import { CanvasLockHint } from "@/components/canvas/CanvasLockHint";
+import { lockButtonTitle, useCanvasLock } from "@/components/canvas/useCanvasLock";
 import { useFitAvoidRects } from "@/components/canvas/useFitAvoidRects";
 import { useLegendCollapsed } from "@/components/canvas/legendStart";
 import { type Size } from "@/react_component/orgamining/canvasGeometry";
+import { MultiSelectPopover } from "@/react_component/variants/MultiSelectPopover";
+import { SliderRow } from "@/components/sql-widgets/chartSettings";
 
 
 /* ── Types ─────────────────────────────────────────────────── */
@@ -486,6 +494,9 @@ export default function OCHandoverExplorer({
   const [data, setData] = useState<HandoverData | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+  // The setup folds away once a computation started from it has a result.
+  const [setupOpen, setSetupOpen] = useState(true);
+  const collapseOnResultRef = useRef(false);
   const [hasStartedLoading, setHasStartedLoading] = useState(false);
   const hasStartedLoadingRef = useRef(false);
   const [viewMode, setViewMode] = useState<ViewMode>(initial.viewMode);
@@ -530,10 +541,12 @@ export default function OCHandoverExplorer({
   const [animIsPlaying, setAnimIsPlaying] = useState(false);
   const [animSliderTime, setAnimSliderTime] = useState(0);
   const [animPlaySpeed, setAnimPlaySpeed] = useState(100);
-  const [animLoop, setAnimLoop] = useState(false);
+  const [animLoop, setAnimLoop] = useState(true);
   // The dashboard's animation panel (opened from the pill) and its chart's playhead mover.
   const [animationOpen, setAnimationOpen] = useState(false);
   const playheadMover = useRef<((time: number) => void) | null>(null);
+  /** A video of the animation is being recorded: the playback controls show REC and take no input. */
+  const [animRecording, setAnimRecording] = useState(false);
   const [connectorMode, setConnectorMode] = useState<"fade" | "persist" | "none">("persist");
   const animPlayRef = useRef<(() => void) | null>(null);
   const animPauseRef = useRef<(() => void) | null>(null);
@@ -745,12 +758,18 @@ export default function OCHandoverExplorer({
   }, [fileId, hasStartedLoading, onDataLoad, clusterTrigger]);
 
   const handleCompute = () => {
+    collapseOnResultRef.current = true;
     hasStartedLoadingRef.current = false;
     setHasStartedLoading(false);
     setTimeout(() => { hasStartedLoadingRef.current = true; setHasStartedLoading(true); }, 0);
   };
 
   const canCompute = resourceTypes.size > 0 && boTypes.size > 0;
+  const hasResult = status === "ready" && !!data;
+  useEffect(() => {
+    if (status === "ready" && collapseOnResultRef.current) setSetupOpen(false);
+    if (status !== "loading") collapseOnResultRef.current = false;
+  }, [status]);
 
   /**
    * Why grouping into organizational units is unavailable, or null when it is.
@@ -789,6 +808,7 @@ export default function OCHandoverExplorer({
     if (!autoStart || !fileId || objectTypes.length === 0 || !canCompute) return;
     if (autoStartedForRef.current === fileId) return;
     autoStartedForRef.current = fileId;
+    collapseOnResultRef.current = true;
     hasStartedLoadingRef.current = true;
     setHasStartedLoading(true);
   }, [autoStart, fileId, objectTypes, canCompute]);
@@ -910,48 +930,6 @@ export default function OCHandoverExplorer({
       });
     }
   }, [useClusters, clusterInfo]);
-
-  const toggleResourceType = (t: string) => {
-    setResourceTypes(prev => { const n = new Set(prev); if (n.has(t)) n.delete(t); else n.add(t); return n; });
-    setBoTypes(prev => { if (!prev.has(t)) return prev; const n = new Set(prev); n.delete(t); return n; });
-    setSelectedMlpaLevel(null);
-  };
-
-  /**
-   * Resource object types the organizational units are built from; empty
-   * unless grouping is on. While it is, these are dictated by the profiling
-   * result and cannot be claimed as business object types — the resource
-   * selector is already locked, and this closes the other side of the door.
-   */
-  const clusterResourceTypes = useMemo(
-    () => (useClusters && clusterInfo
-      ? new Set(Object.values(clusterInfo.resourceObjectTypes))
-      : new Set<string>()),
-    [useClusters, clusterInfo],
-  );
-
-  const toggleBoType = (t: string) => {
-    // Adding one here would drop it from the resource types below, breaking
-    // the match the grouping depends on.
-    if (clusterResourceTypes.has(t)) return;
-    setBoTypes(prev => { const n = new Set(prev); if (n.has(t)) n.delete(t); else n.add(t); return n; });
-    setResourceTypes(prev => { if (!prev.has(t)) return prev; const n = new Set(prev); n.delete(t); return n; });
-    setSelectedMlpaLevel(null);
-  };
-
-  // Bulk versions of the toggles above, keeping the same mutual exclusion.
-  const setManyResourceTypes = (types: string[], on: boolean) => {
-    setResourceTypes(prev => { const n = new Set(prev); types.forEach(t => (on ? n.add(t) : n.delete(t))); return n; });
-    if (on) setBoTypes(prev => { const n = new Set(prev); types.forEach(t => n.delete(t)); return n; });
-    setSelectedMlpaLevel(null);
-  };
-
-  const setManyBoTypes = (types: string[], on: boolean) => {
-    const editable = types.filter(t => !clusterResourceTypes.has(t));
-    setBoTypes(prev => { const n = new Set(prev); editable.forEach(t => (on ? n.add(t) : n.delete(t))); return n; });
-    if (on) setResourceTypes(prev => { const n = new Set(prev); editable.forEach(t => n.delete(t)); return n; });
-    setSelectedMlpaLevel(null);
-  };
 
   const typeColorMap = useMemo(() => mapTypesToColors(objectTypes), [objectTypes]);
 
@@ -1077,6 +1055,11 @@ export default function OCHandoverExplorer({
       return computeObjectSeries(flowsData.flows, flowsData.timeline, typeColorMap);
     },
     [flowsData, typeColorMap],
+  );
+  // The faint strip behind the animation card's time slider: objects in transit over the log.
+  const activityStripData = useMemo(
+    () => (flowsData ? activityStrip(seriesFor("objects"), flowsData.timeline) : undefined),
+    [flowsData, seriesFor],
   );
   const stopAnimation = () => {
     animPauseRef.current?.();
@@ -1210,14 +1193,17 @@ export default function OCHandoverExplorer({
                 legendTop={title ? UNDER_TITLE : CHROME_INSET}
                 onPillRegionChange={setPillRegion}
                 frameRef={playheadMover}
+                onRecordingChange={setAnimRecording}
                 pillLeading={
                   <>
                     {/* The animation's panel (top right), as on the DFG: opening it
                         starts the animation, closing it leaves it running. */}
                     <PillToggle
                       label="Animation"
-                      open={animationOpen}
+                      open={animationOpen || animRecording}
                       onToggle={() => {
+                        // While recording the card is the recorder: it stays open.
+                        if (animRecording) return;
                         if (!animationOpen && !flowsData && flowsStatus !== "loading") fetchFlows();
                         setAnimationOpen(o => !o);
                       }}
@@ -1233,7 +1219,7 @@ export default function OCHandoverExplorer({
                         size="icon"
                         className="rounded-full h-9 w-9"
                         title={bindingsData ? "Hide bindings" : "Show bindings"}
-                        disabled={bindingsStatus === "loading"}
+                        disabled={bindingsStatus === "loading" || animRecording}
                         onClick={bindingsData
                           ? () => { setBindingsData(null); setBindingsStatus("idle"); }
                           : fetchBindings}
@@ -1299,10 +1285,17 @@ export default function OCHandoverExplorer({
                 {viewSelect}
               </div>
               <PlaybackPanel
-                open={animationOpen}
+                // While recording the card is the recorder (as on the DFG): open, REC, controls off.
+                open={animationOpen || animRecording}
+                recording={animRecording}
                 onClose={() => setAnimationOpen(false)}
                 status={playbackStatus}
-                renderChart={(height) =>
+                timeline={flowsData?.timeline ?? null}
+                time={animSliderTime}
+                onScrub={t => animScrubRef.current?.(t)}
+                moverRef={playheadMover}
+                strip={activityStripData}
+                renderChart={(height, chartMover) =>
                   flowsData && (
                     <PlaybackChart
                       metrics={ACTIVITY_METRICS}
@@ -1311,7 +1304,7 @@ export default function OCHandoverExplorer({
                       time={animSliderTime}
                       onScrub={t => animScrubRef.current?.(t)}
                       height={height}
-                      moverRef={playheadMover}
+                      moverRef={chartMover}
                       timeLabel={fmtPlaybackTime(animSliderTime)}
                       testIdPrefix="handover"
                     />
@@ -1365,9 +1358,9 @@ export default function OCHandoverExplorer({
   const Wrapper = embedded ? "div" : Card;
 
   return (
-    <Wrapper className="w-full">
+    <Wrapper className="w-full gap-4">
       {!embedded && (
-        <CardHeader className="pb-2">
+        <CardHeader className="gap-0">
           <CardTitle className="text-lg">Object-Centric Handover of Work</CardTitle>
         </CardHeader>
       )}
@@ -1378,160 +1371,181 @@ export default function OCHandoverExplorer({
         )}
 
         {fileId && objectTypes.length > 0 && (
-          <div className="flex items-center gap-6 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Tooltip delayDuration={600}>
-                <TooltipTrigger asChild>
-                  <span className="text-lg font-semibold cursor-default">Max Gap:</span>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="max-w-[220px] text-xs">
-                  Maximum number of events allowed between two consecutive events of the same object. Leave empty for no limit.
-                </TooltipContent>
-              </Tooltip>
-              <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 flex-shrink-0"
-                  disabled={maxGap === null}
-                  onClick={() => setMaxGap(prev => prev === 0 ? null : (prev ?? 0) - 1)}
-                >
-                  <MinusIcon className="h-4 w-4" />
-                </Button>
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  placeholder="∞"
-                  value={maxGap ?? ""}
-                  onChange={e => {
-                    const v = e.target.value;
-                    if (v === "") { setMaxGap(null); return; }
-                    const n = parseInt(v, 10);
-                    if (!isNaN(n) && n >= 0) setMaxGap(n);
-                  }}
-                  className="h-9 w-16 text-sm text-center"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 flex-shrink-0"
-                  onClick={() => setMaxGap(prev => prev === null ? 0 : prev + 1)}
-                >
-                  <PlusIcon className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-            {(
-              <div className="flex items-center gap-2">
-                <Tooltip delayDuration={600}>
-                  <TooltipTrigger asChild>
-                    <span className="text-lg font-semibold cursor-default">Normalization:</span>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-[220px] text-xs">
-                    Controls how edge weights are scaled. 'None' uses raw counts. 'Relative' divides by total handovers per resource. 'Max' divides by the maximum weight.
-                  </TooltipContent>
-                </Tooltip>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="min-w-[170px] justify-between">
-                      {NORMALIZATION_LABELS[normalization]}
-                      <ChevronDown className="ml-2 h-4 w-4 opacity-50" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent className="w-[200px]">
-                    <DropdownMenuRadioGroup value={normalization} onValueChange={v => setNormalization(v as Normalization)}>
-                      {(Object.keys(NORMALIZATION_LABELS) as Normalization[]).map(key => (
-                        <DropdownMenuRadioItem key={key} value={key}>
-                          {NORMALIZATION_LABELS[key]}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+          // Laid out like the dashboard widget's settings popup: the settings
+          // as label / control rows and the computation started from the footer.
+          <div className="overflow-hidden rounded-lg border">
+            {hasResult && (
+              // Once there is a result the settings fold into this bar; it opens them again.
+              <button
+                type="button"
+                onClick={() => setSetupOpen(o => !o)}
+                aria-expanded={setupOpen}
+                className={`flex w-full items-center gap-2 px-6 py-3 text-left text-sm hover:bg-muted/50${setupOpen ? " border-b" : ""}`}
+              >
+                <ChevronRight className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform${setupOpen ? " rotate-90" : ""}`} />
+                <span className="font-medium">Settings</span>
+                {!setupOpen && <span className="min-w-0 truncate text-muted-foreground">{`Resources: ${objectTypes.filter(t => resourceTypes.has(t)).join(", ")} · Business objects: ${objectTypes.filter(t => boTypes.has(t)).join(", ")} · ${NORMALIZATION_LABELS[normalization]}${maxGap !== null ? ` · Max gap ${maxGap}` : ""}`}</span>}
+              </button>
             )}
-            {(
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="norm-scope"
-                  checked={normalizationScope === "per_bo_type"}
-                  onCheckedChange={v => setNormalizationScope(v ? "per_bo_type" : "global")}
-                />
-                <Tooltip delayDuration={600}>
-                  <TooltipTrigger asChild>
-                    <Label htmlFor="norm-scope" className="text-lg font-semibold cursor-pointer">
-                      Per Object Type
-                    </Label>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-[220px] text-xs">
-                    When enabled, normalization is applied separately for each object type instead of across the whole graph.
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-            )}
-            {(
-              <div className="flex items-center gap-2 flex-wrap">
-                <Switch
-                  id="parallel-filter"
-                  checked={parallelFilterEnabled}
-                  onCheckedChange={setParallelFilterEnabled}
-                />
-                <Tooltip delayDuration={600}>
-                  <TooltipTrigger asChild>
-                    <Label htmlFor="parallel-filter" className="text-lg font-semibold cursor-pointer">
-                      Parallel Filter
-                    </Label>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-[220px] text-xs">
-                    Removes direct handovers between resources working in parallel. The threshold controls how often two activities must co-occur to be considered parallel.
-                  </TooltipContent>
-                </Tooltip>
-                {parallelFilterEnabled && (
-                  <div className="flex items-center gap-4 ml-2 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <Tooltip delayDuration={600}>
-                        <TooltipTrigger asChild>
-                          <span className="text-sm text-muted-foreground cursor-default">Dependency threshold:</span>
-                        </TooltipTrigger>
-                        <TooltipContent side="top" className="max-w-[220px] text-xs">
-                          Maximum allowed absolute dependency value. Lower values require more balanced co-occurrence in both directions to be considered parallel.
-                        </TooltipContent>
-                      </Tooltip>
-                      <Slider
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={[parallelThreshold]}
-                        onValueChange={([v]) => setParallelThreshold(v)}
-                        className="w-36"
-                      />
-                      <span className="text-sm font-mono w-10">{parallelThreshold.toFixed(2)}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Tooltip delayDuration={600}>
-                        <TooltipTrigger asChild>
-                          <span className="text-sm text-muted-foreground cursor-default">Min observations:</span>
-                        </TooltipTrigger>
-                        <TooltipContent side="top" className="max-w-[220px] text-xs">
-                          Minimum total number of transitions (in both directions combined) required before a pair is considered parallel. Filters out coincidental reversals in sparse data.
-                        </TooltipContent>
-                      </Tooltip>
-                      <Button type="button" variant="outline" size="icon" className="h-8 w-8 flex-shrink-0"
-                        disabled={minParallelObs <= 1}
-                        onClick={() => {
-                          const v = Math.max(1, minParallelObs - 1);
-                          setMinParallelObs(v);
-                          setMinParallelObsStr(String(v));
-                        }}>
-                        <MinusIcon className="h-3 w-3" />
+            {(!hasResult || setupOpen) && (
+              <>
+              <div className="space-y-4 px-6 py-4 text-left">
+                <p className="text-sm text-muted-foreground">
+                  Which resources hand work over to each other, following the business objects through the log.
+                </p>
+
+                {mlpaStatus === "ready" && mlpaLayers && mlpaLayers.length > 1 && (
+                  <SetupRow
+                    label="Pre-fill from MLPA level"
+                    hint={useClusters && !!clusterInfo
+                      ? "Not available while organizational units are used."
+                      : selectedMlpaLevel !== null
+                        ? `Business objects: level ${selectedMlpaLevel} · Resources: levels above`
+                        : "Fills in the object types below from a level of the multi-level process areas."}
+                  >
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild disabled={useClusters && !!clusterInfo}>
+                        <Button variant="outline" className="w-[200px] justify-between font-normal" disabled={useClusters && !!clusterInfo}>
+                          <span className="truncate">{selectedMlpaLevel !== null ? `Level ${selectedMlpaLevel}` : "Select level"}</span>
+                          <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuRadioGroup
+                          value={selectedMlpaLevel !== null ? String(selectedMlpaLevel) : ""}
+                          onValueChange={v => {
+                            const level = Number(v);
+                            setSelectedMlpaLevel(level);
+                            const boSet = new Set(
+                              mlpaLayers.filter(l => l.level === level).flatMap(l => l.areas.flatMap(a => a.objectTypes))
+                            );
+                            const resSet = new Set(
+                              mlpaLayers.filter(l => l.level > level).flatMap(l => l.areas.flatMap(a => a.objectTypes))
+                            );
+                            setBoTypes(boSet);
+                            setResourceTypes(resSet);
+                          }}
+                        >
+                          {[...mlpaLayers].reverse().map(l => (
+                            <DropdownMenuRadioItem key={l.level} value={String(l.level)}>
+                              Level {l.level} — {l.areas.flatMap(a => a.objectTypes).join(", ")}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </SetupRow>
+                )}
+
+                {/* A type is either a resource or a business object type, so each
+                    list offers only the types the other one has not taken. */}
+                <SetupRow
+                  label="Resource types"
+                  hint={useClusters && !!clusterInfo ? "Set by the organizational units." : undefined}
+                >
+                  <MultiSelectPopover
+                    label="Resource types"
+                    options={objectTypes.filter(t => !boTypes.has(t))}
+                    selected={objectTypes.filter(t => resourceTypes.has(t))}
+                    onChange={list => { setResourceTypes(new Set(list)); setSelectedMlpaLevel(null); }}
+                    disabled={useClusters && !!clusterInfo}
+                    counts={objectTypeCounts}
+                    placeholder="Select…"
+                    className="w-[200px]"
+                  />
+                </SetupRow>
+                <SetupRow label="Business object types">
+                  <MultiSelectPopover
+                    label="Business object types"
+                    options={objectTypes.filter(t => !resourceTypes.has(t))}
+                    selected={objectTypes.filter(t => boTypes.has(t))}
+                    onChange={list => { setBoTypes(new Set(list)); setSelectedMlpaLevel(null); }}
+                    counts={objectTypeCounts}
+                    placeholder="Select…"
+                    className="w-[200px]"
+                  />
+                </SetupRow>
+
+                <SetupRow
+                  label="Max gap"
+                  htmlFor="handover-max-gap"
+                  hint="Events allowed between two consecutive events of the same object; empty = unlimited."
+                >
+                  <Input
+                    id="handover-max-gap"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="∞"
+                    value={maxGap ?? ""}
+                    onChange={e => {
+                      const v = e.target.value;
+                      if (v === "") { setMaxGap(null); return; }
+                      const n = parseInt(v, 10);
+                      if (!isNaN(n) && n >= 0) setMaxGap(n);
+                    }}
+                    className="w-24 text-center"
+                  />
+                </SetupRow>
+                <SetupRow
+                  label="Normalization"
+                  hint="How edge weights are scaled: raw counts, relative to each resource's handovers, or to the maximum weight."
+                >
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" className="w-[200px] justify-between font-normal">
+                        <span className="truncate">{NORMALIZATION_LABELS[normalization]}</span>
+                        <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
                       </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="w-[200px]">
+                      <DropdownMenuRadioGroup value={normalization} onValueChange={v => setNormalization(v as Normalization)}>
+                        {(Object.keys(NORMALIZATION_LABELS) as Normalization[]).map(key => (
+                          <DropdownMenuRadioItem key={key} value={key}>
+                            {NORMALIZATION_LABELS[key]}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </SetupRow>
+                <SetupRow label="Normalize per object type" htmlFor="norm-scope">
+                  <Switch
+                    id="norm-scope"
+                    checked={normalizationScope === "per_bo_type"}
+                    onCheckedChange={v => setNormalizationScope(v ? "per_bo_type" : "global")}
+                  />
+                </SetupRow>
+                <SetupRow
+                  label="Parallel filter"
+                  htmlFor="parallel-filter"
+                  hint="Removes direct handovers between resources working in parallel."
+                >
+                  <Switch
+                    id="parallel-filter"
+                    checked={parallelFilterEnabled}
+                    onCheckedChange={setParallelFilterEnabled}
+                  />
+                </SetupRow>
+                {parallelFilterEnabled && (
+                  <div className="space-y-3 pl-3 border-l">
+                    <SliderRow
+                      id="parallel-threshold"
+                      label="Dependency threshold"
+                      value={parallelThreshold}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={setParallelThreshold}
+                    />
+                    <SetupRow
+                      label="Min. observations"
+                      htmlFor="parallel-min-obs"
+                      hint="Transitions in both directions together before a pair counts as parallel."
+                    >
                       <Input
+                        id="parallel-min-obs"
                         type="text"
                         inputMode="numeric"
-                        pattern="[0-9]*"
                         value={minParallelObsStr}
                         onChange={e => {
                           const raw = e.target.value;
@@ -1540,146 +1554,65 @@ export default function OCHandoverExplorer({
                           if (!isNaN(n) && n >= 1) setMinParallelObs(n);
                         }}
                         onBlur={() => setMinParallelObsStr(String(minParallelObs))}
-                        className="h-8 w-14 text-sm text-center"
+                        className="w-24 text-center"
                       />
-                      <Button type="button" variant="outline" size="icon" className="h-8 w-8 flex-shrink-0"
-                        onClick={() => {
-                          const v = minParallelObs + 1;
-                          setMinParallelObs(v);
-                          setMinParallelObsStr(String(v));
-                        }}>
-                        <PlusIcon className="h-3 w-3" />
-                      </Button>
-                    </div>
+                    </SetupRow>
                   </div>
                 )}
-              </div>
-            )}
-          </div>
-        )}
 
-        {fileId && objectTypes.length > 0 && mlpaStatus === "ready" && mlpaLayers && mlpaLayers.length > 1 && (
-          <div className="border rounded-md p-3 self-center">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Pre-select from MLPA level</p>
-            <div className="flex items-center gap-2 flex-wrap">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild disabled={useClusters && !!clusterInfo}>
-                  <Button variant="outline" size="sm" className="min-w-[110px] justify-between" disabled={useClusters && !!clusterInfo}>
-                    {selectedMlpaLevel !== null ? `Level ${selectedMlpaLevel}` : "Select level"}
-                    <ChevronDown className="ml-2 h-3 w-3 opacity-50" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuRadioGroup
-                    value={selectedMlpaLevel !== null ? String(selectedMlpaLevel) : ""}
-                    onValueChange={v => {
-                      const level = Number(v);
-                      setSelectedMlpaLevel(level);
-                      const boSet = new Set(
-                        mlpaLayers.filter(l => l.level === level).flatMap(l => l.areas.flatMap(a => a.objectTypes))
-                      );
-                      const resSet = new Set(
-                        mlpaLayers.filter(l => l.level > level).flatMap(l => l.areas.flatMap(a => a.objectTypes))
-                      );
-                      setBoTypes(boSet);
-                      setResourceTypes(resSet);
+                <SetupRow
+                  label="Use organizational units"
+                  htmlFor="use-clusters"
+                  hint={clusterInfo
+                    ? `${clusterInfo.nClusters} cluster${clusterInfo.nClusters !== 1 ? "s" : ""}${clusterInfo.hasOutliers ? " + outliers" : ""} from the Resource-Activity Matrix.`
+                    : "Compute clusters in the Resource-Activity Matrix first."}
+                >
+                  <Switch
+                    id="use-clusters"
+                    checked={useClusters && !!clusterInfo}
+                    onCheckedChange={v => {
+                      if (v) {
+                        clusterByOtBeforeUnitsRef.current = clusterByOt;
+                        setClusterByOt(false);
+                        setSelectedMlpaLevel(null);
+                      } else {
+                        setClusterByOt(clusterByOtBeforeUnitsRef.current);
+                      }
+                      setUseClusters(v);
                     }}
-                  >
-                    {mlpaLayers.map(l => (
-                      <DropdownMenuRadioItem key={l.level} value={String(l.level)}>
-                        Level {l.level} — {l.areas.flatMap(a => a.objectTypes).join(", ")}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1.5">
-              {useClusters && !!clusterInfo
-                ? "OrgaMining clusters are enabled"
-                : selectedMlpaLevel !== null
-                  ? `Business objects: level ${selectedMlpaLevel} · Resources: levels above`
-                  : "Select a level to pre-select object types"}
-            </p>
-          </div>
-        )}
-
-        {fileId && objectTypes.length > 0 && (
-          <div className="flex gap-4 flex-wrap justify-center">
-            <TypeSelector title="Resource types" types={objectTypes} selected={resourceTypes} onToggle={toggleResourceType} onSetMany={setManyResourceTypes} counts={objectTypeCounts} disabled={useClusters && !!clusterInfo} />
-            <TypeSelector
-              title="Business object types"
-              types={objectTypes}
-              selected={boTypes}
-              onToggle={toggleBoType}
-              onSetMany={setManyBoTypes}
-              counts={objectTypeCounts}
-              lockedTypes={clusterResourceTypes}
-              lockedHint="Used as a resource type by the organizational units"
-            />
-          </div>
-        )}
-
-        {fileId && objectTypes.length > 0 && (
-          <div className="border rounded-md p-3 min-w-[180px] self-center">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Clusters</p>
-            <div className={`flex items-center gap-2 ${!clusterInfo ? "opacity-40 pointer-events-none" : ""}`}>
-              <Switch
-                id="use-clusters"
-                checked={useClusters && !!clusterInfo}
-                onCheckedChange={v => {
-                  if (v) {
-                    clusterByOtBeforeUnitsRef.current = clusterByOt;
-                    setClusterByOt(false);
-                    setSelectedMlpaLevel(null);
-                  } else {
-                    setClusterByOt(clusterByOtBeforeUnitsRef.current);
-                  }
-                  setUseClusters(v);
-                }}
-                disabled={!clusterInfo}
-              />
-              <Label htmlFor="use-clusters" className="text-sm cursor-pointer">
-                Use Organizational Units
-              </Label>
-            </div>
-            {clusterInfo && (
-              <p className="text-xs text-muted-foreground mt-1.5">
-                {clusterInfo.nClusters} cluster{clusterInfo.nClusters !== 1 ? "s" : ""}
-                {clusterInfo.hasOutliers ? " + outliers" : ""}
-              </p>
-            )}
-            {!clusterInfo && (
-              <p className="text-xs text-muted-foreground mt-1.5">
-                Compute clusters in Resource-Activity Matrix first.
-              </p>
-            )}
-            <div className="flex items-center gap-2 mt-2">
-              <Switch
-                id="cluster-by-ot"
-                checked={clusterByOt}
-                onCheckedChange={v => { setClusterByOt(v); if (v) setUseClusters(false); }}
-              />
-              <Label htmlFor="cluster-by-ot" className="text-sm cursor-pointer">
-                Cluster by Object Type
-              </Label>
-            </div>
-          </div>
-        )}
-
-        {fileId && objectTypes.length > 0 && (
-          <div className="flex flex-col gap-3 items-center py-4">
-            <div className="text-sm text-muted-foreground text-center">
-              Click below when ready to start the computation.
-            </div>
-            <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
-              {status === "loading" ? "Computing…" : "Compute Handover"}
-            </Button>
-            {status === "loading" && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                Computing handover graph…
+                    disabled={!clusterInfo}
+                  />
+                </SetupRow>
+                <SetupRow
+                  label="Cluster by object type"
+                  htmlFor="cluster-by-ot"
+                  hint="Collapse every resource into its object type."
+                >
+                  <Switch
+                    id="cluster-by-ot"
+                    checked={clusterByOt}
+                    onCheckedChange={v => { setClusterByOt(v); if (v) setUseClusters(false); }}
+                  />
+                </SetupRow>
               </div>
+
+              <div className="flex items-center justify-end gap-4 border-t px-6 py-4">
+                <div className="mr-auto text-sm text-muted-foreground">
+                  {status === "loading" ? (
+                    <span className="flex items-center gap-2">
+                      <span className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
+                      Computing handover graph…
+                    </span>
+                  ) : !canCompute
+                    ? "Select at least one resource type and one business object type."
+                    : null}
+                </div>
+                <Button onClick={handleCompute} disabled={status === "loading" || !canCompute} className="min-w-[200px]">
+                  <Play className="h-4 w-4" />
+                  {status === "loading" ? "Computing…" : "Compute handover"}
+                </Button>
+              </div>
+              </>
             )}
           </div>
         )}
@@ -1710,14 +1643,19 @@ export default function OCHandoverExplorer({
                 <div className="w-px h-5 bg-border self-center shrink-0" />
               )}
               {viewMode === "graph" && !selectedNode && (
-                <div className={`flex items-center border rounded-md overflow-hidden transition-all${flowsData && !selectedNode ? " flex-1 min-w-0" : ""}`}>
+                <div
+                  className={`flex items-center border rounded-md overflow-hidden transition-all${flowsData && !selectedNode ? " flex-1 min-w-0" : ""}`}
+                  // Recording: framed in red, as the DFG's recorder card.
+                  style={animRecording ? { outline: "2px solid #dc2626", outlineOffset: -1 } : undefined}
+                  aria-label={animRecording ? "Animation, recording a video" : undefined}
+                >
                   {/* Animate / Stop button */}
                   <button
                     className="flex items-center gap-1.5 h-8 px-3 text-sm font-medium hover:bg-accent transition-colors shrink-0 disabled:opacity-50"
                     onClick={flowsData
                       ? () => { setFlowsData(null); setFlowsStatus("idle"); }
                       : fetchFlows}
-                    disabled={flowsStatus === "loading"}
+                    disabled={flowsStatus === "loading" || animRecording}
                   >
                     {flowsStatus === "loading"
                       ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1729,13 +1667,31 @@ export default function OCHandoverExplorer({
                   {flowsData && !selectedNode && (
                     <>
                       <div className="w-px h-5 bg-border self-center shrink-0" />
-                      <button
-                        className="flex items-center justify-center h-8 w-8 hover:bg-accent transition-colors shrink-0"
-                        onClick={animIsPlaying ? () => animPauseRef.current?.() : () => animPlayRef.current?.()}
-                        title={animIsPlaying ? "Pause" : "Play"}
-                      >
-                        {animIsPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      </button>
+                      {animRecording ? (
+                        // Recording: the red record mark, as on the DFG's playback card.
+                        <div className="flex items-center justify-center h-8 px-1.5 shrink-0">
+                          <div
+                            className="flex h-6 items-center gap-1.5 rounded-full bg-red-600 px-2.5 text-[11px] font-semibold tracking-wide text-white"
+                            title="Recording the video"
+                            role="status"
+                            aria-label="Recording the video"
+                            data-testid="handover-bar-recording"
+                          >
+                            <span className="h-2 w-2 animate-pulse rounded-full bg-white" aria-hidden />
+                            REC
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          className="flex items-center justify-center h-8 w-8 hover:bg-accent transition-colors shrink-0"
+                          onClick={animIsPlaying ? () => animPauseRef.current?.() : () => animPlayRef.current?.()}
+                          title={animIsPlaying ? "Pause" : "Play"}
+                        >
+                          {animIsPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                      {/* While recording, speed, connectors and the slider take no input. */}
+                      <div className={`contents${animRecording ? " [&>*]:opacity-40" : ""}`} inert={animRecording}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button className="flex items-center text-xs border-l border-r w-20 pl-2 pr-1.5 h-8 hover:bg-accent transition-colors shrink-0 tabular-nums">
@@ -1769,7 +1725,9 @@ export default function OCHandoverExplorer({
                           </DropdownMenuRadioGroup>
                         </DropdownMenuContent>
                       </DropdownMenu>
-                      <div className="flex-1 min-w-0 px-2 flex items-center">
+                      </div>
+                      {/* While recording the slider only shows how far the recording is. */}
+                      <div className="flex-1 min-w-0 px-2 flex items-center" inert={animRecording}>
                         <Slider
                           min={flowsData.timeline.start}
                           max={flowsData.timeline.end}
@@ -1796,7 +1754,7 @@ export default function OCHandoverExplorer({
                   onClick={bindingsData
                     ? () => { setBindingsData(null); setBindingsStatus("idle"); }
                     : fetchBindings}
-                  disabled={bindingsStatus === "loading"}
+                  disabled={bindingsStatus === "loading" || animRecording}
                   title="Show C-net bindings"
                 >
                   {bindingsStatus === "loading"
@@ -1844,6 +1802,7 @@ export default function OCHandoverExplorer({
                     pauseRef={animPauseRef}
                     scrubRef={animScrubRef}
                     bindingsData={bindingsData}
+                    onRecordingChange={setAnimRecording}
                   />
                 </div>
                 {selectedNode && (
@@ -1886,78 +1845,18 @@ function fmtDuration(seconds: number | null | undefined): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-/* ── TypeSelector ───────────────────────────────────────────── */
-function TypeSelector({
-  title, types, selected, onToggle, onSetMany, counts, disabled = false, lockedTypes, lockedHint,
-}: {
-  title: string;
-  types: string[];
-  selected: Set<string>;
-  onToggle: (t: string) => void;
-  /** Selects (`on`) or clears every given type in one update. */
-  onSetMany: (types: string[], on: boolean) => void;
-  /** Number of objects per type, shown after the name. */
-  counts: Record<string, number>;
-  disabled?: boolean;
-  /** Individual types that cannot be toggled while the rest stay editable. */
-  lockedTypes?: Set<string>;
-  /** Why those types are locked, shown on hover. */
-  lockedHint?: string;
+/* ── SetupRow ───────────────────────────────────────────────── */
+/** One setting of the setup panel: label left, control right, hint below. */
+function SetupRow({ label, htmlFor, hint, children }: {
+  label: string; htmlFor?: string; hint?: string; children: React.ReactNode;
 }) {
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const visible = needle ? types.filter(t => t.toLowerCase().includes(needle)) : types;
-  // All / None only touch the types currently shown and not locked.
-  const bulkTargets = disabled ? [] : visible.filter(t => !(lockedTypes?.has(t) ?? false));
-  const nSelected = types.filter(t => selected.has(t)).length;
-
   return (
-    <div className={`border rounded-md p-3 w-[300px] max-w-full ${disabled ? "opacity-60" : ""}`}>
-      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{title}</p>
-      <div className="relative mb-2">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Search…"
-          aria-label={`Search ${title.toLowerCase()}`}
-          className="h-8 pl-7 text-sm"
-        />
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-4">
+        <Label htmlFor={htmlFor}>{label}</Label>
+        {children}
       </div>
-      <div className="mb-2 flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">{nSelected} of {types.length}</span>
-        <div className="flex gap-1">
-          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" disabled={bulkTargets.length === 0} onClick={() => onSetMany(bulkTargets, true)}>
-            All
-          </Button>
-          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" disabled={bulkTargets.length === 0} onClick={() => onSetMany(bulkTargets, false)}>
-            None
-          </Button>
-        </div>
-      </div>
-      <div className="h-56 overflow-y-auto space-y-1.5 pr-1">
-        {visible.length === 0 && <p className="text-sm text-muted-foreground">No matches</p>}
-        {visible.map(t => {
-          const locked = disabled || (lockedTypes?.has(t) ?? false);
-          return (
-            <div key={t} className="flex items-center gap-2" title={!disabled && lockedTypes?.has(t) ? lockedHint : undefined}>
-              <Switch id={`${title}-${t}`} checked={selected.has(t)} onCheckedChange={() => onToggle(t)} disabled={locked} />
-              <Label
-                htmlFor={`${title}-${t}`}
-                className={`flex min-w-0 flex-1 items-baseline gap-3 text-sm leading-5 ${locked ? "cursor-default" : "cursor-pointer"}${!disabled && locked ? " opacity-50" : ""}`}
-              >
-                {/* Long names are cut off; the count keeps its own column on the right. */}
-                <span className="min-w-0 truncate" title={!disabled && lockedTypes?.has(t) ? undefined : t}>{t}</span>
-                {counts[t] !== undefined && (
-                  <span className="ml-auto shrink-0 whitespace-nowrap text-xs font-normal tabular-nums text-muted-foreground">
-                    {counts[t].toLocaleString()}
-                  </span>
-                )}
-              </Label>
-            </div>
-          );
-        })}
-      </div>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -2436,40 +2335,8 @@ function updateDotLayer(
   }
 }
 
-/** Paint a frame onto a canvas, mapping node coordinates into `rect`. */
-function drawDotFrame(
-  ctx: CanvasRenderingContext2D,
-  frame: DotFrame,
-  vb: { x: number; y: number; w: number; h: number },
-  rect: { x: number; y: number; width: number; height: number },
-) {
-  const scale = rect.width / vb.w;
-  const toX = (x: number) => rect.x + (x - vb.x) * scale;
-  const toY = (y: number) => rect.y + (y - vb.y) * scale;
-
-  ctx.save();
-  ctx.lineWidth = 1.5 * scale;
-  for (const { points, color, opacity } of frame.connectors) {
-    ctx.globalAlpha = opacity;
-    ctx.strokeStyle = color;
-    ctx.beginPath();
-    points.forEach((p, k) => (k === 0 ? ctx.moveTo(toX(p.x), toY(p.y)) : ctx.lineTo(toX(p.x), toY(p.y))));
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = "white";
-  for (const { px, py, color } of frame.dots) {
-    ctx.beginPath();
-    ctx.arc(toX(px), toY(py), DOT_R * scale, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 /** How much explanatory chrome an export carries alongside the graph. */
-type ExportDetail = "graph" | "legend" | "full";
+type ExportDetail = HandoverExportDetail;
 const EXPORT_DETAIL_OPTIONS: { value: ExportDetail; label: string }[] = [
   { value: "graph", label: "Graph only" },
   { value: "legend", label: "Legend" },
@@ -2485,8 +2352,6 @@ const EXPORT_DETAIL_OPTIONS: { value: ExportDetail; label: string }[] = [
  */
 const TOOLTIP_Z = 40;
 
-/** Frame rates offered for the recording. Higher is smoother but slower to record. */
-const EXPORT_FPS_OPTIONS = [15, 24, 30, 60];
 function formatSeconds(total: number) {
   const s = Math.round(total);
   if (s < 60) return `${s} s`;
@@ -2494,35 +2359,6 @@ function formatSeconds(total: number) {
   return s % 60 === 0 ? `${m} min` : `${m} min ${s % 60} s`;
 }
 
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-/**
- * The best container this browser will record, with its file extension.
- *
- * Safari records MP4/H.264 where Chrome and Firefox record WebM, so the
- * format is negotiated rather than fixed. That keeps the export free of any
- * encoder dependency and still hands every browser a file it can play.
- */
-function pickRecordingFormat(): { mimeType: string; ext: string } | null {
-  if (typeof MediaRecorder === "undefined") return null;
-  const candidates = [
-    { mimeType: "video/mp4;codecs=avc1", ext: "mp4" },
-    { mimeType: "video/mp4", ext: "mp4" },
-    { mimeType: "video/webm;codecs=vp9", ext: "webm" },
-    { mimeType: "video/webm;codecs=vp8", ext: "webm" },
-    { mimeType: "video/webm", ext: "webm" },
-  ];
-  return candidates.find(c => MediaRecorder.isTypeSupported(c.mimeType)) ?? null;
-}
 // ─────────────────────────────────────────────────────────────────────────────
 
 function HandoverGraph({
@@ -2557,6 +2393,7 @@ function HandoverGraph({
   frameRef,
   fade,
   fadeKey,
+  onRecordingChange,
 }: {
   /** The fade-in, owned by the explorer (fadeIn): the first time per log. */
   fade?: FadeIn;
@@ -2598,6 +2435,8 @@ function HandoverGraph({
   onPillRegionChange?: (region: PillRegion | null) => void;
   /** Called with the playhead on every animation frame (e.g. the chart's playhead, without a render). */
   frameRef?: React.RefObject<((time: number) => void) | null>;
+  /** A video of the animation starts (true) or ends (false) being recorded, for the playback controls. */
+  onRecordingChange?: (recording: boolean) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -2648,6 +2487,8 @@ function HandoverGraph({
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [exportDetail, setExportDetail] = useState<ExportDetail>("legend");
   const [exportFps, setExportFps] = useState(30);
+  /** Stamp exports with the animation's moment (bottom right; in the legend strip when there is one). */
+  const [exportTimestamp, setExportTimestamp] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   /**
    * How long the recording runs.
@@ -3591,8 +3432,13 @@ function HandoverGraph({
    * The lock (pill) switches all of it off, so the page scrolls over the
    * tile; it starts locked, as the DFG does.
    */
-  const [interactionLocked, setInteractionLocked] = useState(true);
-  useCanvasGestures(svgRef, !interactionLocked, {
+  const lock = useCanvasLock(true);
+  // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
+  const interactionLocked = !lock.open;
+  useCanvasGestures(svgRef, interactionLocked ? 'locked' : true, {
+    ...lock.gestures,
+    // A double-click fits the view, as the fit button.
+    onDoubleClick: fitToView,
     onPan: (dx, dy) => {
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect || rect.width === 0 || rect.height === 0) return;
@@ -3666,263 +3512,36 @@ function HandoverGraph({
   const handleMouseUp = () => { endPan(); setDragId(null); };
 
   /**
-   * Render the graph at `detail` onto a canvas.
-   *
-   * Shared by the PNG export and the video recorder: the recorder paints the
-   * moving dots over the canvas this returns, so both show the same chrome.
+   * What an export shows: the current view, 1600 px wide, on white (as the
+   * handover's export always was). Shared by the image and the video.
    */
-  const renderExportCanvas = async (detail: ExportDetail) => {
-    const svg = svgRef.current;
-    if (!svg) return null;
-    const EXPORT_W = 1600;
-    const DPR = 2;
+  const exportFrame = () => {
     const vb = viewBoxRef.current;
-    const GRAPH_H = Math.round(EXPORT_W * (vb.h / vb.w));
+    const width = 1600;
+    return { viewBox: vb, width, height: Math.round(width * (vb.h / vb.w)) };
+  };
 
-    const PAD = 28;
-    const ROW_H = 20;
-    const HEADER_H = 32;
-
-    // Three-column boundaries
-    const LEG_END = Math.round(EXPORT_W * 0.37);
-    const SET_X   = LEG_END + 24;
-    const SET_END  = Math.round(EXPORT_W * 0.60);
-    const FILT_X   = SET_END + 24;
-
-    // Dynamic panel height
-    const scaleRows = normalizationScope === "per_bo_type" ? boTypes.length : 1;
-    const LEGEND_ROWS = 1 + nodeTypes.length + 0.5 + 1 + boTypes.length + 0.5 + 1 + scaleRows;
-    const SETTINGS_ROWS = 5;
-    const FILTER_ROWS   = 9;
-    const CONTENT_ROWS  = Math.ceil(Math.max(LEGEND_ROWS, SETTINGS_ROWS, FILTER_ROWS));
-    const PANEL_H = HEADER_H + PAD + CONTENT_ROWS * ROW_H + PAD;
-    const TOTAL_H = GRAPH_H + PANEL_H;
-
-    // Render SVG to image (shared by both canvases)
-    const clone = svg.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    clone.setAttribute("width", String(EXPORT_W));
-    clone.setAttribute("height", String(GRAPH_H));
-    const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    bg.setAttribute("x", String(vb.x)); bg.setAttribute("y", String(vb.y));
-    bg.setAttribute("width", String(vb.w)); bg.setAttribute("height", String(vb.h));
-    bg.setAttribute("fill", "white");
-    clone.insertBefore(bg, clone.firstChild);
-    const svgUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml;charset=utf-8" }));
-    const img = new Image();
-    await new Promise<void>(resolve => { img.onload = () => resolve(); img.src = svgUrl; });
-    URL.revokeObjectURL(svgUrl);
-
-    // The graph area is the same in every detail level; only what sits under
-    // it differs, so the recorder can always paint dots into this rectangle.
-    const graphRect = { x: 0, y: 0, width: EXPORT_W, height: GRAPH_H };
-
-    if (detail === "graph") {
-      const bare = document.createElement("canvas");
-      bare.width = EXPORT_W * DPR; bare.height = GRAPH_H * DPR;
-      const bctx = bare.getContext("2d")!;
-      bctx.scale(DPR, DPR);
-      bctx.fillStyle = "white"; bctx.fillRect(0, 0, EXPORT_W, GRAPH_H);
-      bctx.drawImage(img, 0, 0, EXPORT_W, GRAPH_H);
-      return { canvas: bare, ctx: bctx, graphRect, vb, dpr: DPR };
-    }
-
-    // ── Graph-only canvas (graph + compact color legend, three columns) ──
-    const FONT = "-apple-system, BlinkMacSystemFont, sans-serif";
-    const COLOR_ROWS = 1 + Math.max(nodeTypes.length, boTypes.length, scaleRows);
-    const COLOR_PANEL_H = PAD + Math.ceil(COLOR_ROWS) * ROW_H + PAD;
-    const GRAPH_ONLY_H = GRAPH_H + COLOR_PANEL_H;
-    const graphCanvas = document.createElement("canvas");
-    graphCanvas.width = EXPORT_W * DPR; graphCanvas.height = GRAPH_ONLY_H * DPR;
-    const gCtx = graphCanvas.getContext("2d")!;
-    gCtx.scale(DPR, DPR);
-    gCtx.fillStyle = "white"; gCtx.fillRect(0, 0, EXPORT_W, GRAPH_ONLY_H);
-    gCtx.drawImage(img, 0, 0, EXPORT_W, GRAPH_H);
-
-    // Color legend panel
-    gCtx.fillStyle = "#F8FAFC";
-    gCtx.fillRect(0, GRAPH_H, EXPORT_W, COLOR_PANEL_H);
-    gCtx.strokeStyle = "#E2E8F0"; gCtx.lineWidth = 1;
-    gCtx.beginPath(); gCtx.moveTo(0, GRAPH_H); gCtx.lineTo(EXPORT_W, GRAPH_H); gCtx.stroke();
-
-    const colW = EXPORT_W / 3;
-    const gTop = GRAPH_H + PAD;
-
-    // Left column: Resources
-    let gly = gTop;
-    gCtx.font = `bold 10px ${FONT}`; gCtx.fillStyle = "#94a3b8";
-    gCtx.fillText("RESOURCES", PAD, gly + 9); gly += ROW_H;
-    nodeTypes.forEach(ot => {
-      const cy = gly + ROW_H / 2 - 2;
-      gCtx.beginPath(); gCtx.arc(PAD + 6, cy, 6, 0, Math.PI * 2);
-      gCtx.fillStyle = typeColorMap[ot] ?? "#94a3b8"; gCtx.fill();
-      gCtx.font = `13px ${FONT}`; gCtx.fillStyle = "#0F172A";
-      gCtx.fillText(ot, PAD + 18, cy + 4);
-      gly += ROW_H;
-    });
-
-    // Middle column: Handover Object Types
-    const RX = colW + PAD;
-    let bly = gTop;
-    gCtx.font = `bold 10px ${FONT}`; gCtx.fillStyle = "#94a3b8";
-    gCtx.fillText("HANDOVER OBJECT TYPE", RX, bly + 9); bly += ROW_H;
-    boTypes.forEach(bt => {
-      const cy = bly + ROW_H / 2 - 2;
-      gCtx.fillStyle = typeColorMap[bt] ?? "#94a3b8";
-      gCtx.fillRect(RX, cy - 4, 16, 8);
-      gCtx.font = `13px ${FONT}`; gCtx.fillStyle = "#0F172A";
-      gCtx.fillText(bt, RX + 22, cy + 4);
-      bly += ROW_H;
-    });
-
-    // Right column: Scale
-    const SX = colW * 2 + PAD;
-    let sly = gTop;
-    gCtx.font = `bold 10px ${FONT}`; gCtx.fillStyle = "#94a3b8";
-    gCtx.fillText("SCALE (WEIGHT OF THICKEST ARC)", SX, sly + 9); sly += ROW_H;
-    if (normalizationScope === "per_bo_type") {
-      boTypes.forEach(bt => {
-        const cy = sly + ROW_H / 2 - 2;
-        gCtx.save();
-        gCtx.strokeStyle = typeColorMap[bt] ?? "#94a3b8"; gCtx.lineWidth = 6; gCtx.lineCap = "round";
-        gCtx.beginPath(); gCtx.moveTo(SX, cy); gCtx.lineTo(SX + 30, cy); gCtx.stroke();
-        gCtx.restore();
-        gCtx.font = `13px ${FONT}`; gCtx.fillStyle = "#0F172A";
-        gCtx.fillText(`${bt}  = ${(maxWeightPerType[bt] ?? 0).toFixed(4)}`, SX + 38, cy + 4);
-        sly += ROW_H;
-      });
-    } else {
-      const cy = sly + ROW_H / 2 - 2;
-      gCtx.save();
-      gCtx.strokeStyle = "#374151"; gCtx.lineWidth = 6; gCtx.lineCap = "round";
-      gCtx.beginPath(); gCtx.moveTo(SX, cy); gCtx.lineTo(SX + 30, cy); gCtx.stroke();
-      gCtx.restore();
-      gCtx.font = `13px ${FONT}`; gCtx.fillStyle = "#0F172A";
-      gCtx.fillText(`= ${maxWeight.toFixed(4)}`, SX + 38, cy + 4);
-    }
-
-    if (detail === "legend") {
-      return { canvas: graphCanvas, ctx: gCtx, graphRect, vb, dpr: DPR };
-    }
-
-    // ── Full canvas (graph + legend panel) ──
-    const canvas = document.createElement("canvas");
-    canvas.width = EXPORT_W * DPR; canvas.height = TOTAL_H * DPR;
-    const ctx = canvas.getContext("2d")!;
-    ctx.scale(DPR, DPR);
-
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, EXPORT_W, TOTAL_H);
-    ctx.drawImage(img, 0, 0, EXPORT_W, GRAPH_H);
-
-      // ── Header strip ──
-      ctx.fillStyle = "#F1F5F9";
-      ctx.fillRect(0, GRAPH_H, EXPORT_W, HEADER_H);
-      ctx.strokeStyle = "#E2E8F0"; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(0, GRAPH_H); ctx.lineTo(EXPORT_W, GRAPH_H); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, GRAPH_H + HEADER_H); ctx.lineTo(EXPORT_W, GRAPH_H + HEADER_H); ctx.stroke();
-
-      const hMid = GRAPH_H + HEADER_H / 2 + 4;
-      if (fileName) {
-        ctx.font = `bold 13px ${FONT}`; ctx.fillStyle = "#0F172A";
-        ctx.fillText(fileName, PAD, hMid);
-      }
-      ctx.font = `12px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      const dateStr = `Exported: ${new Date().toLocaleDateString()}`;
-      ctx.fillText(dateStr, EXPORT_W - PAD - ctx.measureText(dateStr).width, hMid);
-
-      // ── Content panel ──
-      ctx.fillStyle = "#F8FAFC";
-      ctx.fillRect(0, GRAPH_H + HEADER_H, EXPORT_W, PANEL_H - HEADER_H);
-
-      // Vertical dividers
-      const divTop = GRAPH_H + HEADER_H + 8;
-      const divBot = GRAPH_H + PANEL_H - 8;
-      ctx.strokeStyle = "#E2E8F0"; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(LEG_END + 12, divTop); ctx.lineTo(LEG_END + 12, divBot); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(SET_END + 12, divTop); ctx.lineTo(SET_END + 12, divBot); ctx.stroke();
-
-      const pTop = GRAPH_H + HEADER_H + PAD;
-
-      // ── LEGEND ──
-      let ly = pTop;
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("RESOURCES", PAD, ly + 9); ly += ROW_H;
-      nodeTypes.forEach(ot => {
-        const cy = ly + ROW_H / 2 - 2;
-        ctx.beginPath(); ctx.arc(PAD + 6, cy, 6, 0, Math.PI * 2);
-        ctx.fillStyle = typeColorMap[ot] ?? "#94a3b8"; ctx.fill();
-        ctx.font = `13px ${FONT}`; ctx.fillStyle = "#0F172A";
-        ctx.fillText(ot, PAD + 18, cy + 4);
-        ly += ROW_H;
-      });
-      ly += ROW_H * 0.5;
-
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("HANDOVER OBJECT TYPE", PAD, ly + 9); ly += ROW_H;
-      boTypes.forEach(bt => {
-        const cy = ly + ROW_H / 2 - 2;
-        ctx.fillStyle = typeColorMap[bt] ?? "#94a3b8";
-        ctx.fillRect(PAD, cy - 4, 16, 8);
-        ctx.font = `13px ${FONT}`; ctx.fillStyle = "#0F172A";
-        ctx.fillText(bt, PAD + 22, cy + 4);
-        ly += ROW_H;
-      });
-      ly += ROW_H * 0.5;
-
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("SCALE (WEIGHT OF THICKEST ARC)", PAD, ly + 9); ly += ROW_H;
-      if (normalizationScope === "per_bo_type") {
-        boTypes.forEach(bt => {
-          const scaleCy = ly + ROW_H / 2 - 2;
-          ctx.save();
-          ctx.strokeStyle = typeColorMap[bt] ?? "#94a3b8"; ctx.lineWidth = 6; ctx.lineCap = "round";
-          ctx.beginPath(); ctx.moveTo(PAD, scaleCy); ctx.lineTo(PAD + 30, scaleCy); ctx.stroke();
-          ctx.restore();
-          ctx.font = `13px ${FONT}`; ctx.fillStyle = "#0F172A";
-          ctx.fillText(`${bt}  = ${(maxWeightPerType[bt] ?? 0).toFixed(4)}`, PAD + 38, scaleCy + 4);
-          ly += ROW_H;
-        });
-      } else {
-        const scaleCy = ly + ROW_H / 2 - 2;
-        ctx.save();
-        ctx.strokeStyle = "#374151"; ctx.lineWidth = 6; ctx.lineCap = "round";
-        ctx.beginPath(); ctx.moveTo(PAD, scaleCy); ctx.lineTo(PAD + 30, scaleCy); ctx.stroke();
-        ctx.restore();
-        ctx.font = `13px ${FONT}`; ctx.fillStyle = "#0F172A";
-        ctx.fillText(`= ${maxWeight.toFixed(4)}`, PAD + 38, scaleCy + 4);
-        ly += ROW_H;
-      }
-
-      // ── GRAPH SETTINGS ──
-      const normLabel = normalization ? (NORMALIZATION_LABELS[normalization] ?? normalization) : "—";
-      const settingsItems: Array<{ label: string; value: string }> = [
+  /** The legend strip below the graph at `detail` (handoverExportLegend); none for the graph alone. */
+  const exportLegend = (detail: ExportDetail) => {
+    if (detail === "graph") return null;
+    const normLabel = normalization ? (NORMALIZATION_LABELS[normalization] ?? normalization) : "—";
+    const centralityLabels: Record<string, string> = { "in-degree": "In-Degree", "out-degree": "Out-Degree", "both-degree": "Degree", closeness: "Closeness", betweenness: "Betweenness" };
+    const timeLabels: Record<string, string> = { max: "Max Time", min: "Min Time", avg: "Avg Time", range: "Range" };
+    const activePerc = Object.entries(typePercentages).filter(([, v]) => v < 100);
+    const minW = parseFloat(minWeightStr.replace(",", "."));
+    return handoverExportLegend({
+      detail,
+      resources: nodeTypes,
+      objectTypes: boTypes,
+      colors: typeColorMap,
+      scale: normalizationScope === "per_bo_type" ? { perType: maxWeightPerType } : { overall: maxWeight },
+      header: { fileName: fileName || undefined, exported: new Date().toLocaleDateString() },
+      settings: [
         { label: "Norm method",     value: normLabel },
         { label: "Per object type", value: normalizationScope === "per_bo_type" ? "Yes" : "No" },
         { label: "Max gap",         value: maxGap != null ? String(maxGap) : "None" },
-      ];
-
-      let sy = pTop;
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("GRAPH SETTINGS", SET_X, sy + 9); sy += ROW_H;
-      settingsItems.forEach(({ label, value }) => {
-        const cy = sy + ROW_H / 2 - 2;
-        ctx.font = `bold 12px ${FONT}`; ctx.fillStyle = "#64748b";
-        ctx.fillText(`${label}:`, SET_X, cy + 4);
-        const lw = ctx.measureText(`${label}:  `).width;
-        const isNone = value === "None" || value === "—";
-        ctx.font = `12px ${FONT}`; ctx.fillStyle = isNone ? "#94a3b8" : "#0F172A";
-        ctx.fillText(value, SET_X + lw, cy + 4);
-        sy += ROW_H;
-      });
-
-      // ── FILTERS ──
-      const centralityLabels: Record<string, string> = { "in-degree": "In-Degree", "out-degree": "Out-Degree", "both-degree": "Degree", closeness: "Closeness", betweenness: "Betweenness" };
-      const timeLabels: Record<string, string> = { max: "Max Time", min: "Min Time", avg: "Avg Time", range: "Range" };
-      const activePerc = Object.entries(typePercentages).filter(([, v]) => v < 100);
-      const minW = parseFloat(minWeightStr.replace(",", "."));
-
-      const filterItems: Array<{ label: string; value: string | null }> = [
+      ],
+      filters: [
         { label: "Hidden nodes",    value: hiddenCount > 0 ? `${hiddenCount} of ${nodes.length} hidden` : null },
         { label: "Type percentage", value: activePerc.length > 0 ? activePerc.map(([ot, v]) => `${ot}: top ${v}%`).join(", ") : null },
         { label: "Min edge weight", value: minW > 0 ? minWeightStr : null },
@@ -3931,101 +3550,119 @@ function HandoverGraph({
         { label: "Time metric",     value: selectedTimeMetric ? (timeLabels[selectedTimeMetric] ?? selectedTimeMetric) : null },
         { label: "Highlighted type",value: highlightedObjectType ?? null },
         { label: "Clustering",      value: clustered ? "Active" : null },
-      ];
-
-      let fy = pTop;
-      ctx.font = `bold 10px ${FONT}`; ctx.fillStyle = "#94a3b8";
-      ctx.fillText("FILTERS", FILT_X, fy + 9); fy += ROW_H;
-      filterItems.forEach(({ label, value }) => {
-        const cy = fy + ROW_H / 2 - 2;
-        ctx.font = `bold 12px ${FONT}`; ctx.fillStyle = "#64748b";
-        ctx.fillText(`${label}:`, FILT_X, cy + 4);
-        const lw = ctx.measureText(`${label}:  `).width;
-        ctx.font = `12px ${FONT}`; ctx.fillStyle = value ? "#0F172A" : "#94a3b8";
-        ctx.fillText(value ?? "None", FILT_X + lw, cy + 4);
-        fy += ROW_H;
-      });
-
-    return { canvas, ctx, graphRect, vb, dpr: DPR };
+      ],
+    });
   };
 
-  const exportFileName = (ext: string) =>
-    `handover-graph-${new Date().toISOString().slice(0, 10)}.${ext}`;
-
-  const downloadImage = async (detail: ExportDetail) => {
-    const rendered = await renderExportCanvas(detail);
-    if (!rendered) return;
-    rendered.canvas.toBlob(blob => {
-      if (!blob) { toast.error("Export failed"); return; }
-      downloadBlob(blob, exportFileName("png"));
-    }, "image/png");
+  /** The view as a PNG, with the legend strip for `detail` (the shared image export). */
+  const downloadImage = (detail: ExportDetail) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    downloadSvgView(svg, "handover-graph", "png", {
+      frame: exportFrame(),
+      background: "white",
+      legend: exportLegend(detail),
+      // The moment the playback shows, once the animation is loaded.
+      timestamp: exportTimestamp && flowsData ? fmtPlaybackStamp(playheadTimeRef.current) : null,
+    }).catch(err => {
+      console.error(err);
+      toast.error("Export failed");
+    });
   };
 
   /**
-   * Record the flow animation as a video.
+   * Record the flow animation as a video (the shared recorder).
    *
-   * The static graph is rendered once and re-blitted each frame, with only
-   * the dots repainted on top — serialising the SVG per frame would cost an
-   * encode and a decode for every one of them. Frames are stepped through
-   * the timeline explicitly rather than played, because `computeDotFrame`
-   * renders any timestamp on demand.
+   * The recorder steps through the timeline itself and draws every frame into
+   * the on-screen dots layer (`data-export="live"`), so the playback is paused
+   * meanwhile; afterwards the layer shows again what it showed before. Its
+   * length follows the playback speed (recordingSeconds), as before.
    */
   const downloadAnimation = async (detail: ExportDetail) => {
-    if (!flowsData || flowsData.flows.length === 0) return;
-    const format = pickRecordingFormat();
-    if (!format) { toast.error("This browser cannot record video"); return; }
+    const svg = svgRef.current;
+    const layer = dotsLayerRef.current;
+    if (!svg || !layer || !flowsData || flowsData.flows.length === 0 || isRecording) return;
+    if (!pickRecordingFormat()) { toast.error("This browser cannot record video"); return; }
 
-    const rendered = await renderExportCanvas(detail);
-    if (!rendered) return;
-    const { canvas, ctx, graphRect, vb } = rendered;
+    const fd = flowsData;
+    const colors = typeColorMap;
+    const { start, end } = fd.timeline;
+    const fps = exportFps;
+    const frames = Math.max(2, Math.round(fps * recordingSeconds) + 1);
+    const timeAt = (i: number) => start + ((end - start) * i) / (frames - 1);
 
-    // The static graph, kept so each frame can start from a clean copy.
-    const base = document.createElement("canvas");
-    base.width = canvas.width; base.height = canvas.height;
-    base.getContext("2d")!.drawImage(canvas, 0, 0);
-
-    const FPS = exportFps;
-    const totalFrames = Math.round(FPS * recordingSeconds);
-    const { start, end } = flowsData.timeline;
-    const step = (end - start) / totalFrames;
-
-    const stream = canvas.captureStream(FPS);
-    const recorder = new MediaRecorder(stream, { mimeType: format.mimeType });
-    const chunks: BlobPart[] = [];
-    recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
-    const finished = new Promise<void>(resolve => { recorder.onstop = () => resolve(); });
-
+    pauseAnimation();
+    const before = Array.from(layer.childNodes, node => node.cloneNode(true));
+    const abort = new AbortController();
+    const id = "handover-video";
+    // Once Cancel is clicked the toast says so until the recording has stopped.
+    let cancelling = false;
+    const progress = (pct: number) => {
+      if (cancelling) return;
+      toast.loading(`Recording a ${formatSeconds(recordingSeconds)} video… ${pct} %`, {
+        id,
+        duration: Infinity,
+        action: {
+          label: "Cancel",
+          onClick: (e) => {
+            // The toast stays open (it closes on its action otherwise).
+            e.preventDefault();
+            cancelling = true;
+            toast.loading("Cancelling the recording…", { id, duration: Infinity, action: undefined });
+            abort.abort();
+          },
+        },
+      });
+    };
+    progress(0);
     setIsRecording(true);
-    recorder.start();
+    onRecordingChange?.(true);
+    let lastPct = 0;
     try {
-      for (let i = 0; i <= totalFrames; i++) {
-        const frame = computeDotFrame(
-          pathMapRef.current,
-          flowsData.flows,
-          start + i * step,
-          typeColorMap,
-          connectorModeRef.current,
-        );
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(base, 0, 0);
-        ctx.restore();
-        drawDotFrame(ctx, frame, vb, graphRect);
-        // Yield so the stream samples this frame before the next is drawn.
-        await new Promise(r => setTimeout(r, 1000 / FPS));
+      const { blob, ext } = await recordSvgAnimation(svg, {
+        frames,
+        fps,
+        frame: exportFrame(),
+        background: "white",
+        drawFrame: (i) => {
+          const t = timeAt(i);
+          updateDotLayer(layer, pathMapRef.current, fd.flows, t, colors, connectorModeRef.current);
+          // The playback controls follow the recording, as they follow the playback.
+          frameRef?.current?.(t);
+          if (i % 4 === 0 || i === frames - 1) setSliderTime(t);
+        },
+        legend: exportLegend(detail),
+        timestamp: exportTimestamp ? (i) => fmtPlaybackStamp(timeAt(i)) : null,
+        signal: abort.signal,
+        onProgress: (f) => {
+          const pct = Math.floor(f * 100);
+          if (pct !== lastPct) progress((lastPct = pct));
+        },
+      });
+      downloadBlob(blob, exportFileName("handover-graph", ext));
+      toast.success("Video saved", { id, duration: 3000, action: undefined });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        // A success toast: a plain one replacing the loading toast kept its spinner.
+        toast.success("Recording cancelled", { id, duration: 3000, action: undefined });
+      } else {
+        console.error(err);
+        toast.error(err instanceof Error ? err.message : "Video export failed", { id, duration: 5000, action: undefined });
       }
     } finally {
-      recorder.stop();
-      await finished;
-      stream.getTracks().forEach(t => t.stop());
       setIsRecording(false);
+      onRecordingChange?.(false);
+      layer.replaceChildren(...before);
+      // The controls back at the moment the playback was at.
+      frameRef?.current?.(playheadTimeRef.current);
+      setSliderTime(playheadTimeRef.current);
     }
-    downloadBlob(new Blob(chunks, { type: format.mimeType }), exportFileName(format.ext));
   };
 
   return (
     <div className={embedded ? "absolute inset-0" : "space-y-3"}>
       <div className={embedded ? "w-full h-full relative" : "relative"}>
+      <CanvasLockHint hint={lock.hint} />
       <div
         ref={containerRef}
         className={
@@ -4049,7 +3686,14 @@ function HandoverGraph({
             setNodeTooltip(t => t?.pinned ? null : t);
             setHighlightedObjectType(null);
           }}
-          style={{ cursor: dragId || isPanning ? "grabbing" : interactionLocked ? "default" : "grab", display: "block", ...fadeInStyle(awaitingFit) }}
+          style={{
+            cursor: dragId || isPanning ? "grabbing" : interactionLocked ? "default" : "grab",
+            display: "block",
+            // While recording a video, the graph takes no input: a dragged node
+            // would move the dots off the arcs the video already shows.
+            ...(isRecording ? { pointerEvents: "none" as const } : {}),
+            ...fadeInStyle(awaitingFit),
+          }}
         >
           <defs>
             {boTypes.map(bt => {
@@ -4109,7 +3753,8 @@ function HandoverGraph({
                 fill="none"
                 stroke="transparent"
                 strokeWidth={12}
-                style={{ cursor: "pointer" }}
+                // While dragging, the canvas' closed hand shows through.
+                style={{ cursor: dragId || isPanning ? "inherit" : "pointer" }}
                 onClick={e => {
                   e.stopPropagation();
                   setHighlightedObjectType(t => t === ep.businessobject_type ? null : ep.businessobject_type);
@@ -4150,7 +3795,7 @@ function HandoverGraph({
               <g
                 key={node.id}
                 transform={`translate(${pos.x},${pos.y})`}
-                style={{ cursor: onNodeClick ? "pointer" : "grab", opacity: nodeOpacity }}
+                style={{ cursor: dragId || isPanning ? "inherit" : onNodeClick ? "pointer" : "grab", opacity: nodeOpacity }}
                 onMouseDown={e => handleNodeMouseDown(node.id, e)}
                 onClick={e => {
                   e.stopPropagation();
@@ -4200,8 +3845,9 @@ function HandoverGraph({
 
           {/* C-net binding overlay — populated imperatively */}
           <g ref={bindingsLayerRef} />
-          {/* Animation dots layer — populated imperatively by updateDotLayer */}
-          <g ref={dotsLayerRef} />
+          {/* Animation dots layer — populated imperatively by updateDotLayer;
+              the video export redraws it per frame (data-export="live"). */}
+          <g ref={dotsLayerRef} data-export="live" />
         </svg>
 
         {suppressedBindingCount > 0 && bindingsData && (
@@ -4278,13 +3924,15 @@ function HandoverGraph({
           </Button>
           <Button
             type="button"
-            variant={interactionLocked ? "secondary" : "outline"}
+            variant={lock.locked ? "secondary" : "outline"}
             size="icon"
-            onClick={() => setInteractionLocked(prev => !prev)}
+            onClick={() => lock.setLocked(prev => !prev)}
             className="rounded-full h-9 w-9"
-            title={interactionLocked ? "Unlock interactions" : "Lock interactions"}
+            title={lockButtonTitle(lock.locked)}
+            aria-label={lock.locked ? "Unlock interactions" : "Lock interactions"}
+            aria-pressed={lock.locked}
           >
-            {interactionLocked ? <UnlockIcon className="h-4 w-4" /> : <LockIcon className="h-4 w-4" />}
+            {lock.locked ? <LockIcon className="h-4 w-4" /> : <UnlockIcon className="h-4 w-4" />}
           </Button>
           {pillLeading}
           <Button
@@ -4400,91 +4048,24 @@ function HandoverGraph({
             }}
             onMouseDown={e => e.stopPropagation()}
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px 8px", borderBottom: "1px solid #F1F5F9" }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>Download</span>
-              <button
-                type="button"
-                onClick={() => setDownloadOpen(false)}
-                style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#64748b", display: "flex", alignItems: "center" }}
-              >
-                <X style={{ width: 14, height: 14 }} />
-              </button>
-            </div>
-
-            <div style={{ padding: "10px 14px", borderBottom: "1px solid #F1F5F9" }}>
-              <span style={{ fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Detail</span>
-              <div style={{ marginTop: 8 }}>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="w-full justify-between font-normal h-8 text-xs">
-                      {EXPORT_DETAIL_OPTIONS.find(o => o.value === exportDetail)?.label}
-                      <ChevronDown className="h-3 w-3 opacity-50" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-[244px]">
-                    <DropdownMenuRadioGroup value={exportDetail} onValueChange={v => setExportDetail(v as ExportDetail)}>
-                      {EXPORT_DETAIL_OPTIONS.map(o => (
-                        <DropdownMenuRadioItem key={o.value} value={o.value}>{o.label}</DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
-
-            <div style={{ padding: "4px 14px 10px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0" }}>
-                <span style={{ fontSize: 12, color: "#0F172A" }}>Image</span>
-                <Button
-                  type="button" variant="outline" size="icon" className="h-8 w-8"
-                  title="Download PNG"
-                  disabled={isRecording}
-                  onClick={() => { void downloadImage(exportDetail); }}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderTop: "1px solid #F1F5F9" }}>
-                <span style={{ fontSize: 12, color: flowsData ? "#0F172A" : "#94a3b8", flex: 1 }}>Animation</span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild disabled={!flowsData || isRecording}>
-                    <Button
-                      variant="outline"
-                      className="h-8 px-2 text-xs font-normal tabular-nums"
-                      disabled={!flowsData || isRecording}
-                      title="Frames per second"
-                    >
-                      {exportFps} fps
-                      <ChevronDown className="h-3 w-3 opacity-50" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuRadioGroup value={String(exportFps)} onValueChange={v => setExportFps(Number(v))}>
-                      {EXPORT_FPS_OPTIONS.map(f => (
-                        <DropdownMenuRadioItem key={f} value={String(f)}>{f} fps</DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <Button
-                  type="button" variant="outline" size="icon" className="h-8 w-8"
-                  title={flowsData ? "Record the flow animation" : "Load the animation first"}
-                  disabled={!flowsData || isRecording}
-                  onClick={() => { void downloadAnimation(exportDetail); }}
-                >
-                  {isRecording
-                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    : <Download className="h-3.5 w-3.5" />}
-                </Button>
-              </div>
-              <p style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>
-                {isRecording
-                  ? "Recording — keep this tab in the foreground."
-                  : flowsData
-                    ? `${formatSeconds(recordingSeconds)} at the current playback speed, recorded in real time. Change the speed to change the length.`
-                    : "Press Animate to load the object flows first."}
-              </p>
-            </div>
+            <ExportPanel<ExportDetail>
+              idPrefix="handover"
+              details={EXPORT_DETAIL_OPTIONS}
+              detail={exportDetail}
+              onDetailChange={setExportDetail}
+              timestamp={exportTimestamp}
+              onTimestampChange={setExportTimestamp}
+              onImage={() => downloadImage(exportDetail)}
+              fps={exportFps}
+              onFpsChange={setExportFps}
+              onVideo={() => { void downloadAnimation(exportDetail); }}
+              canRecord={Boolean(flowsData)}
+              recording={isRecording}
+              hint={flowsData
+                ? `${formatSeconds(recordingSeconds)} at the current playback speed, recorded in real time. Change the speed to change the length.`
+                : "Press Animate to load the object flows first."}
+              onClose={() => setDownloadOpen(false)}
+            />
           </div>
         )}
 

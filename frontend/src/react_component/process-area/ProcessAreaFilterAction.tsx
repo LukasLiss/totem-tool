@@ -96,7 +96,19 @@ export function ProcessAreaFilterAction({
           onClick={stop}
           onPointerDown={stop}
           onMouseDown={stop}
-          className="absolute -top-3 -right-3 z-[4] flex h-7 w-7 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-600 shadow-sm opacity-0 transition-opacity hover:bg-slate-100 hover:text-blue-600 focus-visible:opacity-100 group-hover/process-area:opacity-100 data-[state=open]:opacity-100"
+          // Fades in through its colors, not its opacity: an opacity
+          // transition makes the browser composite the circle (and what
+          // overlaps it) as a separate bitmap inside the zoomed diagram, which
+          // blurred the text there for the length of the fade.
+          className={[
+            "absolute -top-3 -right-3 z-[4] flex h-7 w-7 items-center justify-center rounded-full border",
+            "border-transparent bg-transparent text-transparent shadow-none",
+            "transition-[background-color,border-color,color,box-shadow] duration-150",
+            "group-hover/process-area:border-slate-300 group-hover/process-area:bg-white group-hover/process-area:text-slate-600 group-hover/process-area:shadow-sm",
+            "focus-visible:border-slate-300 focus-visible:bg-white focus-visible:text-slate-600 focus-visible:shadow-sm",
+            "data-[state=open]:border-slate-300 data-[state=open]:bg-white data-[state=open]:text-slate-600 data-[state=open]:shadow-sm",
+            "hover:bg-slate-100 hover:text-blue-600 group-hover/process-area:hover:bg-slate-100 group-hover/process-area:hover:text-blue-600",
+          ].join(" ")}
         >
           <Filter className="h-3.5 w-3.5" aria-hidden />
         </button>
