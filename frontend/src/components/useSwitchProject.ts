@@ -7,12 +7,16 @@ import { DashboardContext } from "@/contexts/DashboardContext";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 import type { ProjectFile } from "@/components/useProjectActions";
 import { prepareLargeLogFilter } from "@/store/applyGlobalFilter";
+import { useFilterStore } from "@/store/filterStore";
 
 export function useSwitchProject() {
   const { setSelectedFile } = useContext(SelectedFileContext);
   const { setViewMode } = useContext(DashboardContext);
 
   return async (project: ProjectFile) => {
+    // The previous project's applied filter must not reach the new one's
+    // views; first, as the large-log filter below is the new project's.
+    useFilterStore.getState().resetForProjectSwitch();
     // Large logs get their time-range filter before the views
     // of the new project mount (see prepareLargeLogFilter).
     await prepareLargeLogFilter(Number(project.id));

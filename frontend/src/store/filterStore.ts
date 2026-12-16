@@ -27,6 +27,14 @@ type FilterStore = {
   setStats:     (stats: FilterStats | null) => void;
   /** Drop the applied rules. Existing stats fall back to "everything kept". */
   clear:        () => void;
+  /**
+   * Forget the applied rules and stats when another project opens, before its
+   * views mount, so none of them is computed with the previous project's
+   * filter. No version bump: the views still mounted belong to the project
+   * being left and must not recompute for it. The new project's own filter is
+   * restored by the filter bar (FilterChipStack) once it has loaded.
+   */
+  resetForProjectSwitch: () => void;
 };
 
 function unfilteredStats(stats: FilterStats | null): FilterStats | null {
@@ -58,6 +66,7 @@ export const useFilterStore = create<FilterStore>((set) => ({
     version: s.version + 1,
     stats: unfilteredStats(s.stats),
   })),
+  resetForProjectSwitch: () => set({ appliedRules: [], isApplied: false, stats: null }),
 }));
 
 export function useFilterVersion() {
