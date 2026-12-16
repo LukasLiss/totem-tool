@@ -562,6 +562,10 @@ export default function FilterChipStack() {
         return;
       }
 
+      // No filter for this log: empty the bar too. Switching projects inside
+      // the tool (project panel, command menu) keeps the bar mounted, so the
+      // previous project's chips would otherwise linger as unapplied changes.
+      replaceFilters(ALL_FILTER_TYPES, []);
       // `clear()` bumps the filter version, which makes every component abort
       // and resend its request — for nothing when no filter is applied.
       if (useFilterStore.getState().isApplied) useFilterStore.getState().clear();

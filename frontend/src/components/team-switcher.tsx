@@ -14,11 +14,10 @@ import { SelectedFileContext } from "../contexts/SelectedFileContext.tsx";
 import { getUserFiles } from "../api/fileApi"
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner"
-import { DashboardContext } from "@/contexts/DashboardContext.tsx";
 import { useProjectActions, type ProjectFile } from "@/components/useProjectActions";
 import { ProjectList } from "@/components/ProjectList";
 import { byUploadDesc, projectLabel } from "@/lib/projects";
-import { prepareLargeLogFilter } from "@/store/applyGlobalFilter";
+import { useSwitchProject } from "@/components/useSwitchProject";
 
 /**
  * The panel's distance from the project button: the sidebar's padding to its
@@ -30,11 +29,10 @@ const PANEL_OFFSET = 24;
 export function Switcher() {
   const { isMobile, state, openMobile, toggleSidebar } = useSidebar()
   const sidebarOpen = isMobile ? openMobile : state === "expanded"
-  const { selectedFile, setSelectedFile } = useContext(SelectedFileContext);
+  const { selectedFile } = useContext(SelectedFileContext);
   const [files, setFiles] = useState<ProjectFile[] | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const navigate = useNavigate();
-  const { setViewMode } = useContext(DashboardContext)
 
   const displayName = selectedFile
     ? projectLabel(selectedFile)
@@ -74,16 +72,9 @@ export function Switcher() {
     },
   };
 
+  const switchProject = useSwitchProject();
   const switchTo = async (project: ProjectFile) => {
-    // Large logs get their time-range filter before the views
-    // of the new project mount (see prepareLargeLogFilter).
-    await prepareLargeLogFilter(Number(project.id));
-    setSelectedFile(project);
-    // Batched with the line above, so the view of the project
-    // being left never renders against the new one. Forced
-    // because the view the guard would defend belongs to that
-    // old project — and DashboardProvider resets it regardless.
-    setViewMode({ type: 'overview' }, { force: true });
+    await switchProject(project);
     setMenuOpen(false);
   };
 

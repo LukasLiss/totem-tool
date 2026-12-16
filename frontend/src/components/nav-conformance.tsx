@@ -1,4 +1,5 @@
-import { ChevronRight, GitCompareArrows, TriangleAlert } from "lucide-react"
+import { ChevronRight, TriangleAlert } from "lucide-react"
+import { conformanceItems } from "@/components/navItems"
 import { useContext } from "react"
 
 import {
@@ -15,29 +16,9 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
-import {
-  ConformanceComponent,
-  DashboardContext,
-} from "@/contexts/DashboardContext"
+import { DashboardContext } from "@/contexts/DashboardContext"
 import { useSidebarSection } from "@/components/useSidebarSection"
-import {
-  CausalNetAlert,
-  CircleDotAlert,
-  DirectlyFollowsAlert,
-  WorkflowAlert,
-} from "./icons/totem-icons"
 
-const conformanceItems: {
-  id: ConformanceComponent;
-  label: string;
-  icon: typeof GitCompareArrows;
-}[] = [
-  { id: "totem", label: "TOTeM Conformance", icon: WorkflowAlert },
-  { id: "occn", label: "OCCN Conformance", icon: CausalNetAlert },
-  { id: "ocdfg", label: "OC-DFG Conformance", icon: DirectlyFollowsAlert },
-  { id: "ocpnReplay", label: "OCPN Flattened Replay", icon: CircleDotAlert },
-  { id: "ocAlignment", label: "OC Alignments", icon: GitCompareArrows },
-];
 
 export function NavConformance() {
   const { viewMode, setViewMode } = useContext(DashboardContext);

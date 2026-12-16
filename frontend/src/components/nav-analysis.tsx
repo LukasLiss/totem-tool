@@ -1,5 +1,5 @@
-import { ChevronRight, BarChart3, Network, TextAlignStart, ChartScatter, Workflow, CircleDot, Database, Users } from "lucide-react"
-import { BoxesArrowRight, CausalNet } from "@/components/icons/totem-icons"
+import { ChevronRight, BarChart3 } from "lucide-react"
+import { analysisItems } from "@/components/navItems"
 import { useContext } from 'react'
 import {
   Collapsible,
@@ -15,20 +15,9 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
-import { DashboardContext, AnalysisComponent } from "@/contexts/DashboardContext"
+import { DashboardContext } from "@/contexts/DashboardContext"
 import { useSidebarSection } from "@/components/useSidebarSection"
 
-const analysisItems: { id: AnalysisComponent; label: string; icon: typeof BarChart3 }[] = [
-  { id: 'processArea', label: 'Process Area', icon: Network },
-  { id: 'totemMiner', label: 'TOTeM Miner', icon: Workflow },
-  { id: 'occn', label: 'OCCN', icon: CausalNet },
-  { id: 'ocPetriNet', label: 'OC Petri Net', icon: CircleDot },
-  { id: 'ocdfg', label: 'OC-DFG', icon: BoxesArrowRight },
-  { id: 'variants', label: 'Variants', icon: TextAlignStart },
-  { id: 'dottedChart', label: 'OC Dotted Chart', icon: ChartScatter },
-  { id: 'sqlQuery', label: 'SQL Queries', icon: Database },
-  { id: 'orgaMining', label: 'Organizational Mining', icon: Users },
-];
 
 export function NavAnalysis() {
   const { viewMode, setViewMode } = useContext(DashboardContext);
