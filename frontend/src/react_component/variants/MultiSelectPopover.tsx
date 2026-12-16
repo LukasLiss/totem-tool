@@ -25,6 +25,8 @@ export type MultiSelectPopoverProps = {
   className?: string;
   /** Marks options that are not selectable any more (e.g. filtered away). */
   emptyText?: string;
+  /** Optional number per option (e.g. objects of a type), shown small at the right. */
+  counts?: Record<string, number>;
 };
 
 /**
@@ -43,6 +45,7 @@ export function MultiSelectPopover({
   loading = false,
   className,
   emptyText = "No options available",
+  counts,
 }: MultiSelectPopoverProps) {
   const [query, setQuery] = useState("");
   const selectedSet = useMemo(() => new Set(selected), [selected]);
@@ -134,7 +137,12 @@ export function MultiSelectPopover({
                     >
                       {checked ? <Check className="h-3 w-3" /> : null}
                     </span>
-                    <span className="truncate">{option}</span>
+                    <span className="min-w-0 truncate">{option}</span>
+                    {counts?.[option] !== undefined && (
+                      <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-xs font-normal tabular-nums text-muted-foreground">
+                        {counts[option].toLocaleString()}
+                      </span>
+                    )}
                   </button>
                 </li>
               );

@@ -9,6 +9,7 @@ import { SelectedFileContext, type SelectedFile } from "./contexts/SelectedFileC
 import "./styles/app.css";
 import { ProcessOverview } from "./ProcessOverview";
 import { DashboardProvider } from "./contexts/DashboardContext";
+import { ExampleProjectProvider } from "./components/example-project/ExampleProjectProvider";
 import { DeleteView } from "./DeleteView";
 import { SettingsView } from "./SettingsView";
 import { Toaster, toast } from "sonner";
@@ -132,6 +133,7 @@ function AppRoutes({ selectedFile, setSelectedFile }) {
         <div className="flex items-center justify-center h-dvh" />
       ) : (
         <SelectedFileContext.Provider value={{ selectedFile, setSelectedFile }}>
+          <ExampleProjectProvider>
           <DashboardProvider>
             <Toaster position="top-center" richColors />
             <Routes>
@@ -161,6 +163,7 @@ function AppRoutes({ selectedFile, setSelectedFile }) {
               />
             </Routes>
           </DashboardProvider>
+          </ExampleProjectProvider>
         </SelectedFileContext.Provider>
       )}
     </div>

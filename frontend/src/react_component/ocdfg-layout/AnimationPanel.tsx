@@ -5,10 +5,10 @@
  * control pill (PillToggle). The playback state lives here, outside the
  * panel, so closing the panel keeps the animation running.
  */
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { ActivityChart } from '@/components/canvas/ActivityChart';
 import { PlaybackPanel, type PlaybackStatus } from '@/components/canvas/PlaybackPanel';
-import { defaultSpeed, fmtPlaybackTime } from '@/components/canvas/playback';
+import { activityStrip, defaultSpeed, fmtPlaybackTime, loadFlashSeconds, saveFlashSeconds } from '@/components/canvas/playback';
 import type { PillRegion } from '@/components/canvas/pillSpots';
 import {
   ACTIVITY_METRICS,
@@ -17,8 +17,7 @@ import {
   computeObjectSeries,
   type ActivityMetric,
 } from './animationCharts';
-import { arcPaths, tokensAt, type TokenPath } from './tokenAnimation';
-import type { LayoutResult } from './types';
+import { FLASH_SECONDS, tokensAt, type AnimationEffects, type TokenPath } from './tokenAnimation';
 import type { FlowsState } from './useOcdfgFlows';
 
 const DOT_RADIUS = 4;
@@ -26,6 +25,7 @@ const DOT_RADIUS = 4;
 const FADED_TOKEN_OPACITY = 0.15;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PANEL_SIZE_KEY = 'ocdfg.animationPanelSize';
+const FLASH_KEY = 'ocdfg.flashSeconds';
 
 // --- the panel -----------------------------------------------------------------
 export interface AnimationPanelProps {
@@ -39,7 +39,8 @@ export interface AnimationPanelProps {
   state: FlowsState;
   /** The canvas' token layer (inside its SVG, in layout coordinates). */
   layer: RefObject<SVGGElement | null>;
-  result: LayoutResult | null;
+  /** The drawn arcs' paths by arc id (arcPaths, metroArcPaths); steps on other arcs don't move. */
+  paths: Map<string, TokenPath> | null;
   colors: Record<string, string>;
   /** Variants view: the legend's number of variants per type; objects of later variants are not animated. */
   variantLimit?: Record<string, number>;
@@ -47,6 +48,31 @@ export interface AnimationPanelProps {
   pillRegion?: PillRegion | null;
   /** The object type highlighted in the legend (hover): the other types' tokens fade. */
   highlightType?: string | null;
+  /** The arcs kept in view while hovering the map (the hover highlight, both styles): tokens on the others fade, as the arcs. */
+  focusArcs?: ReadonlySet<string> | null;
+  /** Where the panel goes instead of the canvas' top right (PlaybackPanel's `host`). */
+  host?: HTMLElement | null;
+  /** Distance from the canvas' top (PlaybackPanel's `top`), e.g. below the style switch; its default without. */
+  top?: number;
+  /** What the map draws besides the tokens (the metro map's flashes and self loop counts). */
+  effects?: AnimationEffects | null;
+  /** Set to the playback's handle while there are tokens to show (the video export), else null. */
+  controlRef?: MutableRefObject<AnimationControl | null>;
+  /** While a video is recorded (PlaybackPanel's `recording`): the card follows it, its controls off. */
+  recording?: boolean;
+}
+
+/** The playback, for drawing its moments elsewhere than in the playback (the video export). */
+export interface AnimationControl {
+  timeline: { start: number; end: number };
+  /** Log seconds per second of playback. */
+  speed(): number;
+  /** How long a flash lasts on screen, in seconds (the speed popover). */
+  flashSeconds(): number;
+  time(): number;
+  pause(): void;
+  /** Draws the moment `time` into the layers, as the playback does, and moves the card's playhead there. */
+  drawAt(time: number): void;
 }
 
 export default function AnimationPanel({
@@ -54,11 +80,17 @@ export default function AnimationPanel({
   onClose,
   pillRegion = null,
   highlightType = null,
+  focusArcs = null,
+  host = null,
+  top,
+  effects = null,
+  controlRef,
+  recording = false,
   active,
   onStop,
   state,
   layer,
-  result,
+  paths,
   colors,
   variantLimit,
 }: AnimationPanelProps) {
@@ -66,10 +98,9 @@ export default function AnimationPanel({
 
   // Only what is drawn moves and counts: arcs the layout draws, objects of shown variants.
   const pathByArc = useMemo((): Array<TokenPath | null> => {
-    if (!tokens || !result) return [];
-    const paths = arcPaths(result);
+    if (!tokens || !paths) return [];
     return tokens.arcKeys.map((k) => paths.get(k) ?? null);
-  }, [tokens, result]);
+  }, [tokens, paths]);
 
   const showObject = useMemo(() => {
     if (!tokens?.objectRank || !variantLimit) return undefined;
@@ -94,19 +125,34 @@ export default function AnimationPanel({
   const shown = useDeferredValue(shownNow);
 
   // --- drawing --------------------------------------------------------------
+  const frameEffects = useMemo(() => (tokens && effects ? effects.prepare(tokens, showObject) : null), [tokens, effects, showObject]);
+  useEffect(() => () => frameEffects?.clear(), [frameEffects]);
   const drawRef = useRef<(time: number) => void>(() => undefined);
   drawRef.current = (time: number) => {
     const g = layer.current;
     if (!g) return;
     while (g.firstChild) g.removeChild(g.firstChild);
     if (!tokens) return;
-    // While a type is highlighted (legend hover), the others' tokens fade like
-    // their arcs; the highlighted ones are drawn last, so they lie on top.
+    // While a type is highlighted (legend hover) or the map keeps some lines in
+    // view (hovering it), the other tokens and flashes fade like their arcs.
+    const fade = (type: string, arc: string) =>
+      (highlightType != null && type !== highlightType) || (focusArcs != null && !focusArcs.has(arc)) ? FADED_TOKEN_OPACITY : 1;
+    // The effects first, so the tokens lie on top; a flash lasts the same on screen at any speed.
+    frameEffects?.draw(g, time, flashRef.current * speedRef.current, fade);
+    // The faded tokens in one layer faded as a whole, so where they overlap
+    // they don't add up to a stronger colour; the tokens in view after it, on top.
     const dots = tokensAt(tokens, pathByArc, time, showObject);
-    const faded = (type: string) => highlightType != null && type !== highlightType;
+    const faded = (dot: { type: string; arc: number }) => fade(dot.type, tokens.arcKeys[dot.arc]) < 1;
+    let fadedLayer: SVGGElement | null = null;
     for (const pass of [true, false]) {
       for (const dot of dots) {
-        if (faded(dot.type) !== pass) continue;
+        if (faded(dot) !== pass) continue;
+        if (pass && !fadedLayer) {
+          fadedLayer = document.createElementNS(SVG_NS, 'g');
+          fadedLayer.setAttribute('opacity', String(FADED_TOKEN_OPACITY));
+          fadedLayer.setAttribute('data-faded-tokens', '');
+          g.appendChild(fadedLayer);
+        }
         const c = document.createElementNS(SVG_NS, 'circle');
         c.setAttribute('cx', String(dot.x));
         c.setAttribute('cy', String(dot.y));
@@ -114,8 +160,7 @@ export default function AnimationPanel({
         c.setAttribute('fill', colors[dot.type] ?? '#64748b');
         c.setAttribute('stroke', '#ffffff');
         c.setAttribute('stroke-width', '1.2');
-        if (pass) c.setAttribute('opacity', String(FADED_TOKEN_OPACITY));
-        g.appendChild(c);
+        (pass ? fadedLayer! : g).appendChild(c);
       }
     }
   };
@@ -123,15 +168,23 @@ export default function AnimationPanel({
   // --- playback ---------------------------------------------------------------
   const [time, setTime] = useState(0);
   const [speed, setSpeed] = useState(100);
-  const [loop, setLoop] = useState(false);
+  const [loop, setLoop] = useState(true);
   const [playing, setPlaying] = useState(false);
   const timeRef = useRef(0);
   const speedRef = useRef(speed);
   speedRef.current = speed;
   const loopRef = useRef(loop);
   loopRef.current = loop;
+  /** How long a flash lasts on screen (the speed popover; kept per browser). */
+  const [flashSeconds, setFlashSeconds] = useState(() => loadFlashSeconds(FLASH_KEY, FLASH_SECONDS));
+  const flashRef = useRef(flashSeconds);
+  flashRef.current = flashSeconds;
+  const changeFlash = useCallback((seconds: number) => {
+    setFlashSeconds(seconds);
+    saveFlashSeconds(FLASH_KEY, seconds);
+  }, []);
   const frame = useRef<number | null>(null);
-  /** Moves the chart's playhead without a render (set by ActivityChart). */
+  /** Moves the slider and the chart's playhead without a render (set by the PlaybackPanel). */
   const playheadMover = useRef<((time: number) => void) | null>(null);
   const lastWall = useRef<number | null>(null);
   const frameCount = useRef(0);
@@ -151,10 +204,10 @@ export default function AnimationPanel({
     if (tokens) setSpeed(defaultSpeed(tokens.timeline.end - tokens.timeline.start));
   }, [tokens, pause]);
 
-  // Redraw the current moment when anything but the time changes.
+  // Redraw the current moment when anything but the time changes (the speed: the flashes' length).
   useEffect(() => {
     if (!playing) drawRef.current(timeRef.current);
-  }, [tokens, pathByArc, showObject, colors, highlightType, playing]);
+  }, [tokens, pathByArc, showObject, colors, highlightType, focusArcs, playing, frameEffects, speed, flashSeconds]);
 
   // Stop the frames and leave an empty layer behind.
   useEffect(
@@ -192,6 +245,27 @@ export default function AnimationPanel({
     frame.current = requestAnimationFrame(tick);
   }, [tokens]);
 
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current =
+      tokens && tokens.count > 0
+        ? {
+            timeline: tokens.timeline,
+            speed: () => speedRef.current,
+            flashSeconds: () => flashRef.current,
+            time: () => timeRef.current,
+            pause,
+            drawAt: (t) => {
+              drawRef.current(t);
+              playheadMover.current?.(t);
+            },
+          }
+        : null;
+    return () => {
+      controlRef.current = null;
+    };
+  }, [controlRef, tokens, pause]);
+
   const scrub = (t: number) => {
     timeRef.current = t;
     setTime(t);
@@ -215,6 +289,12 @@ export default function AnimationPanel({
     [tokens, shown, shownNow, colors],
   );
 
+  // The faint strip behind the time slider: the objects between events over the log.
+  const strip = useMemo(
+    () => (tokens ? activityStrip(seriesFor(ACTIVITY_METRICS[0].value), tokens.timeline) : undefined),
+    [tokens, seriesFor],
+  );
+
   let status: PlaybackStatus;
   if (!active || state.status === 'idle' || state.status === 'loading') {
     // Opening the panel starts the animation; until its steps are there.
@@ -232,7 +312,12 @@ export default function AnimationPanel({
       open={open}
       onClose={onClose}
       status={status}
-      renderChart={(height) =>
+      timeline={tokens?.timeline ?? null}
+      time={time}
+      onScrub={scrub}
+      moverRef={playheadMover}
+      strip={strip}
+      renderChart={(height, chartMover) =>
         tokens && (
           <ActivityChart
             metrics={ACTIVITY_METRICS}
@@ -241,7 +326,7 @@ export default function AnimationPanel({
             time={time}
             onScrub={scrub}
             height={height}
-            moverRef={playheadMover}
+            moverRef={chartMover}
             timeLabel={fmtPlaybackTime(time)}
             testIdPrefix="ocdfg"
           />
@@ -255,9 +340,13 @@ export default function AnimationPanel({
       onStop={stop}
       speed={speed}
       onSpeedChange={setSpeed}
+      flash={effects ? { seconds: flashSeconds, onChange: changeFlash } : null}
       pillRegion={pillRegion}
+      host={host}
+      top={top}
       sizeKey={PANEL_SIZE_KEY}
       testIdPrefix="ocdfg"
+      recording={recording}
     />
   );
 }

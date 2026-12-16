@@ -5,9 +5,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import LabCanvas, { type ViewBox } from './LabCanvas';
+import LanesCanvas, { type ViewBox } from './LanesCanvas';
 import { computeLayout } from './layout';
-import { ASPECTS, ASPECT_BY_KEY, type Aspect } from './options';
+import { ASPECTS, ASPECT_BY_KEY, METRO_ONLY_OPTIONS, type Aspect } from './options';
 import type { LabGraph, LayoutExtras, LayoutOptions, LayoutResult } from './types';
 
 interface GalleryProps {
@@ -75,7 +75,7 @@ export default function Gallery({ graph, extras, options, colors, aspect: initia
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 text-sm">
           <span className="font-semibold text-slate-800">Compare</span>
           <select className="h-8 rounded-md border border-slate-300 px-2 text-xs" value={aspectKey} onChange={(e) => setAspectKey(e.target.value as keyof LayoutOptions)} aria-label="Aspect in the columns">
-            {ASPECTS.map((a) => (
+            {ASPECTS.filter((a) => !METRO_ONLY_OPTIONS.has(a.key)).map((a) => (
               <option key={a.key} value={a.key}>
                 {a.label}
               </option>
@@ -84,7 +84,7 @@ export default function Gallery({ graph, extras, options, colors, aspect: initia
           <span className="text-slate-500">×</span>
           <select className="h-8 rounded-md border border-slate-300 px-2 text-xs" value={secondKey} onChange={(e) => setSecondKey(e.target.value as keyof LayoutOptions | '')} aria-label="Aspect in the rows">
             <option value="">(nothing — one row)</option>
-            {ASPECTS.filter((a) => a.key !== aspectKey).map((a) => (
+            {ASPECTS.filter((a) => a.key !== aspectKey && !METRO_ONLY_OPTIONS.has(a.key)).map((a) => (
               <option key={a.key} value={a.key}>
                 {a.label}
               </option>
@@ -186,7 +186,7 @@ function RowCells({
             </div>
             <div className="w-full" style={{ height: tall ? 'min(68vh, 760px)' : 340 }}>
               {cell.result ? (
-                <LabCanvas
+                <LanesCanvas
                   result={cell.result}
                   options={{ ...options, ...cell.patch }}
                   colors={colors}

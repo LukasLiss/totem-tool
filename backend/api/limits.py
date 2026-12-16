@@ -42,22 +42,50 @@ def _project_limit_message() -> str:
     )
 
 
+def counted_projects(user):
+    """The projects of ``user`` that count toward the limit.
+
+    Example copies (``Project.example_id`` set) do not: a user has at most one
+    per shipped example, and they only count once the user adds them to their
+    projects (:func:`adopt_example_copy`).
+    """
+    return Project.objects.filter(users=user, example_id="")
+
+
 def check_project_limit(user) -> None:
     """Raise ``ProjectLimitReached`` if ``user`` cannot get another project."""
     limit = settings.MAX_PROJECTS_PER_USER
     if limit is None or user is None:
         return
-    if Project.objects.filter(users=user).count() >= limit:
+    if counted_projects(user).count() >= limit:
         raise ProjectLimitReached(_project_limit_message())
 
 
-def create_project(name: str, user) -> Project:
-    """Create a project owned by ``user``, enforcing the project limit."""
+def create_project(name: str, user, *, enforce_limit: bool = True) -> Project:
+    """Create a project owned by ``user``, enforcing the project limit.
+
+    ``enforce_limit=False`` only for example copies, which do not count.
+    """
     with _PROJECT_CREATE_LOCK:
-        check_project_limit(user)
+        if enforce_limit:
+            check_project_limit(user)
         project = Project.objects.create(name=name)
         if user:
             project.users.add(user)
+    return project
+
+
+def adopt_example_copy(project: Project, user, display_name: str) -> Project:
+    """Make an example copy an ordinary project of ``user``, named ``display_name``.
+
+    This is the moment it starts to count, so the limit is checked here, under
+    the same lock as a create.
+    """
+    with _PROJECT_CREATE_LOCK:
+        check_project_limit(user)
+        project.example_id = ""
+        project.display_name = display_name
+        project.save(update_fields=["example_id", "display_name"])
     return project
 
 

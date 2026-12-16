@@ -32,6 +32,7 @@ import { useFilterVersion } from "@/store/filterStore";
 import { useProcessAreaStore, useProcessAreasForFile } from "@/store/processAreaStore";
 import { useProcessAreaAssets } from "@/store/processAreaAssetsStore";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
+import { useExampleProject } from "@/components/example-project/exampleProjectContext";
 import { assetSnapshotAreas } from "./process-area/processAreaGroups";
 
 import { ProcessAreaSettingsPanel, ProcessAreaSourceSelect } from "./variants/ProcessAreaSettingsPanel";
@@ -216,6 +217,7 @@ export default function VariantsExplorer({
   /** Stored composition (PROCESS_AREAS asset) to use; null = the areas shown now. */
   const [areaAssetId, setAreaAssetId] = useState<number | null>(defaultProcessAreaAssetId);
   const { selectedFile } = useContext(SelectedFileContext);
+  const { requireOwnProject } = useExampleProject();
   const storedCompositions = useProcessAreaAssets(selectedFile?.project ?? null);
   const areaAsset = areaAssetId ? storedCompositions.assets.find((a) => a.id === areaAssetId) ?? null : null;
   const isAreaMode = mode === "process_areas";
@@ -700,6 +702,10 @@ export default function VariantsExplorer({
         ? "Recompute variants"
         : "Compute variants";
   const storesInLog = isAreaMode || store.enabled;
+  // A run that stores writes columns into the event log. An example project
+  // shares its log with everyone's copy, so it is added to the user's projects
+  // first (which gives it a log of its own); then the run goes ahead.
+  const runOrAdd = () => (storesInLog ? requireOwnProject(() => void run()) : void run());
   const modeOption = MODE_OPTIONS.find((o) => o.value === mode);
 
   const Wrapper = isDashboard || !embedded ? Card : "div";
@@ -753,7 +759,7 @@ export default function VariantsExplorer({
               {startShown ? null : (
                 <button
                   type="button"
-                  onClick={() => void run()}
+                  onClick={runOrAdd}
                   disabled={!canRun}
                   title={blocker ?? runLabel}
                   aria-label={runLabel}
@@ -834,7 +840,7 @@ export default function VariantsExplorer({
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => void run()}
+                  onClick={runOrAdd}
                   disabled={!canRun}
                   title={blocker ?? undefined}
                   className="shrink-0"
@@ -944,7 +950,7 @@ export default function VariantsExplorer({
             action={{
               label: runLabel,
               icon: Play,
-              onClick: () => void run(),
+              onClick: runOrAdd,
               disabled: !canRun,
               title: isAreaMode
                 ? "For every process area, the log is split into connected process executions, " +
@@ -993,7 +999,7 @@ export default function VariantsExplorer({
                   Show stored variants
                 </Button>
               ) : null}
-              <Button onClick={() => void run()} disabled={!canRun} className="min-w-[200px]" title={blocker ?? undefined}>
+              <Button onClick={runOrAdd} disabled={!canRun} className="min-w-[200px]" title={blocker ?? undefined}>
                 <Play className="h-4 w-4" />
                 {runLabel}
               </Button>
@@ -1057,7 +1063,7 @@ export default function VariantsExplorer({
                 {errorMsg ? <span className="mt-1 block text-xs text-red-500">{errorMsg}</span> : null}
               </>
             }
-            action={{ label: "Try again", icon: RefreshCw, onClick: () => void run(), disabled: !canRun }}
+            action={{ label: "Try again", icon: RefreshCw, onClick: runOrAdd, disabled: !canRun }}
           />
         ) : status === "error" ? (
           <div className="flex flex-col gap-2" role="alert">
@@ -1065,7 +1071,7 @@ export default function VariantsExplorer({
               {storesInLog && !loadingStored ? "Storing process executions failed" : "Failed to load variants"}
             </div>
             {errorMsg ? <div className="text-xs text-red-500">{errorMsg}</div> : null}
-            <Button variant="outline" size="sm" onClick={() => void run()} className="w-fit" disabled={!canRun}>
+            <Button variant="outline" size="sm" onClick={runOrAdd} className="w-fit" disabled={!canRun}>
               Retry
             </Button>
           </div>
@@ -1108,7 +1114,7 @@ export default function VariantsExplorer({
                 <span className="min-w-0 flex-1">
                   These variants are not stored in the event log yet.
                 </span>
-                <Button size="sm" variant="outline" onClick={() => void run()} disabled={!canRun}>
+                <Button size="sm" variant="outline" onClick={runOrAdd} disabled={!canRun}>
                   <Database className="h-4 w-4" />
                   Store in event log
                 </Button>

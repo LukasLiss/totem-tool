@@ -50,6 +50,11 @@ class Project(models.Model):
     # /api/projects/<id>/view-settings/<key>/; the frontend validates what it
     # reads and falls back to its defaults when an entry is unusable.
     view_settings = models.JSONField(default=dict, blank=True)
+    # Set while this project is a user's private copy of a shipped example
+    # (api/examples.py): the id of that example. Such a copy stays out of the
+    # project list and the project limit, and the frontend treats it as read
+    # only. "Add to my projects" clears it, which makes it an ordinary project.
+    example_id = models.CharField(max_length=64, blank=True, default="")
 
     def __str__(self):
         return f"{self.display_name or self.name}"

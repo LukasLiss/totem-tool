@@ -49,6 +49,7 @@ import { downloadJson, openJsonFile, toFilename } from "@/editors/shared/io"
 import { SelectedFileContext } from "@/contexts/SelectedFileContext"
 import { DashboardContext } from "@/contexts/DashboardContext";
 import { useSidebarSection } from "@/components/useSidebarSection"
+import { useExampleProject } from "@/components/example-project/exampleProjectContext"
 
 /**
  * Why a dropped file is not a dashboard, phrased for the user. Checked before
@@ -104,6 +105,8 @@ export function NavDashboard({
 
 
   const { selectedFile } = useContext(SelectedFileContext);
+  // In an example project, every change first asks to add it to the user's projects.
+  const { isExample, requireOwnProject } = useExampleProject();
 
   // Only one of these dialogs is open at a time, so one flag covers all three.
   // It keeps the submit button disabled for as long as the request is in
@@ -327,11 +330,13 @@ export function NavDashboard({
                         </DropdownMenuTrigger>
                         <DropdownMenuContent>
                           <DropdownMenuItem
-                            onClick={() => {
-                              setDashboardToRename(dashboard);
-                              setDashboardname(dashboard.name);
-                              setOpenRename(true);
-                            }}
+                            onClick={() =>
+                              requireOwnProject(() => {
+                                setDashboardToRename(dashboard);
+                                setDashboardname(dashboard.name);
+                                setOpenRename(true);
+                              })
+                            }
                           >
                             Rename
                           </DropdownMenuItem>
@@ -339,10 +344,12 @@ export function NavDashboard({
                             Export
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onClick={() => {
-                              setDashboardToDelete(dashboard);
-                              setOpenDelete(true);
-                            }}
+                            onClick={() =>
+                              requireOwnProject(() => {
+                                setDashboardToDelete(dashboard);
+                                setOpenDelete(true);
+                              })
+                            }
                           >
                             Delete
                           </DropdownMenuItem>
@@ -357,9 +364,16 @@ export function NavDashboard({
                       open={open}
                       onOpenChange={(next) => {
                         if (isSubmitting) return;
-                        setOpen(next);
-                        // Never reopen carrying the last attempt's text.
-                        if (next) setDashboardname("");
+                        if (!next) {
+                          setOpen(false);
+                          return;
+                        }
+                        // In an example project: add it to the user's projects first.
+                        requireOwnProject(() => {
+                          setOpen(true);
+                          // Never reopen carrying the last attempt's text.
+                          setDashboardname("");
+                        });
                       }}
                     >
                       <SidebarMenuSubButton asChild>
@@ -420,7 +434,12 @@ export function NavDashboard({
                     <SidebarMenuSubButton
                       aria-disabled={isSubmitting}
                       onClick={() => {
-                        if (!isSubmitting) handleImport();
+                        if (isSubmitting) return;
+                        // In an example project: only the add dialog. The file
+                        // picker is not opened after it, as browsers may refuse a
+                        // picker that a click did not open directly.
+                        if (isExample) requireOwnProject();
+                        else handleImport();
                       }}
                     >
                       <Upload className="size-4 shrink-0" />

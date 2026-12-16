@@ -88,10 +88,14 @@ import { useGridLayout } from './process-area/useGridLayout';
 import { detailActivityRestriction } from './process-area/detailActivities';
 import { useTouchMouseBridge } from '@/hooks/use-touch-mouse-bridge';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
+import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
+import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
 import { prefersReducedMotion } from '@/components/canvas/viewGlide';
 
 /** Every committed slider change is a backend round-trip; don't fire per pixel. */
 const PROCESS_AREA_PARAM_DEBOUNCE_MS = 350;
+/** Quiet time after the last pan / zoom step before the diagram is redrawn sharply. */
+const VIEW_SETTLE_MS = 300;
 
 export type TotemVisualizerControls = {
   processAreaScale: number;
@@ -4476,7 +4480,22 @@ function TotemVisualizer({
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
   const [viewZoom, setViewZoom] = useState(1);
-  const [panLocked, setPanLocked] = useState(true);
+  // True while the view pans or zooms and shortly after. Only then is the
+  // diagram promoted with `will-change: transform`: a promoted layer keeps the
+  // bitmap it was drawn at and only resamples it, so at a zoom other than 1 the
+  // text stays blurry (most visibly on 1x screens). At rest the browser redraws
+  // it sharply at the current zoom.
+  const [viewMoving, setViewMoving] = useState(false);
+  useEffect(() => {
+    setViewMoving(true);
+    const timer = window.setTimeout(() => setViewMoving(false), VIEW_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [panX, panY, viewZoom]);
+  // The lock: the page scrolls over the model; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
+  const lock = useCanvasLock(true);
+  // Locked and no ⌘/Ctrl held (holding one opens the lock while held).
+  const panLocked = !lock.open;
+  const setPanLocked = lock.setLocked;
   // A one-finger drag on a touch screen drives the mouse pan below; two
   // fingers (move and pinch) go through the shared canvas gestures.
   useTouchMouseBridge(scrollContainerRef, !panLocked, { pinch: false });
@@ -4702,7 +4721,13 @@ function TotemVisualizer({
    * pointer, two fingers on a touch screen do both. Dragging the background
    * stays as it is. Locked, none of it is on and the wheel scrolls the page.
    */
-  useCanvasGestures(scrollContainerRef, !panLocked, {
+  useCanvasGestures(scrollContainerRef, panLocked ? 'locked' : true, {
+    ...lock.gestures,
+    // A double-click fits the view, as the fit button.
+    onDoubleClick: () => {
+      hasManuallyInteractedRef.current = false;
+      fitToView(true);
+    },
     onPan: (dx, dy) => {
       beginGestureStep();
       const nextPanX = panXRef.current + dx;
@@ -4841,7 +4866,7 @@ function TotemVisualizer({
     onControlsReady({
       processAreaScale,
       onProcessAreaScaleChange: handleProcessAreaScaleChange,
-      autoZoomEnabled: !panLocked,
+      autoZoomEnabled: !lock.locked,
       onAutoZoomToggle: () => {
         setPanLocked((prev) => !prev);
       },
@@ -4856,9 +4881,10 @@ function TotemVisualizer({
     });
   }, [
     onControlsReady,
+    setPanLocked,
     processAreaScale,
     handleProcessAreaScaleChange,
-    panLocked,
+    lock.locked,
     algorithm,
     handleAlgorithmChange,
     params,
@@ -5666,6 +5692,7 @@ function TotemVisualizer({
 
   const visualizerContent = (
     <div className="relative flex-1" style={{ height: computedHeight, width: '100%' }}>
+      <CanvasLockHint hint={lock.hint} />
       {!eventLogId && (
         <VisualizerEmptyState
           label="Totem Visualizer"
@@ -5794,20 +5821,22 @@ function TotemVisualizer({
           <button
             data-totem-control
             onClick={(e) => { e.stopPropagation(); setPanLocked(prev => !prev); }}
-            title={panLocked ? 'Unlock panning' : 'Lock panning'}
+            title={lockButtonTitle(lock.locked)}
+            aria-label={lock.locked ? 'Unlock panning' : 'Lock panning'}
+            aria-pressed={lock.locked}
             style={{
               width: 36, height: 36, borderRadius: '50%', border: '1px solid #e2e8f0',
-              background: panLocked ? '#f1f5f9' : '#fff',
+              background: lock.locked ? '#f1f5f9' : '#fff',
               cursor: 'pointer', display: 'flex', alignItems: 'center',
               justifyContent: 'center',
-              color: panLocked ? '#2563eb' : '#475569',
+              color: lock.locked ? '#2563eb' : '#475569',
               transition: 'background 120ms, color 120ms, border-color 120ms',
               flexShrink: 0,
             }}
             onMouseEnter={e => { e.currentTarget.style.background = '#f1f5f9'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = panLocked ? '#f1f5f9' : '#fff'; }}
+            onMouseLeave={e => { e.currentTarget.style.background = lock.locked ? '#f1f5f9' : '#fff'; }}
           >
-            {panLocked ? (
+            {lock.locked ? (
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
                 <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
@@ -5873,7 +5902,7 @@ function TotemVisualizer({
             left: 0,
             transformOrigin: '0 0',
             transform: `translate(${panX}px, ${panY}px) scale(${viewZoom})`,
-            willChange: 'transform',
+            willChange: viewMoving || isPanning ? 'transform' : 'auto',
             // Loaded but not yet fitted into view: hidden, then (once fitted)
             // shown, the first time per log fading in. Opacity only, which the
             // browser animates by itself without re-rendering, and which
@@ -6354,6 +6383,8 @@ function TotemVisualizer({
                                       }}
                                       onMouseLeave={() => setTooltipState(null)}
                                       style={{
+                                        // Hover-only (a tooltip): the arrow, which points exactly; the closed hand while panning.
+                                        cursor: isPanning ? 'inherit' : 'default',
                                         padding: `${objectNodePaddingY}px ${objectNodePaddingX}px`,
                                         borderRadius: objectNodeRadius,
                                         fontSize: objectNodeFontSize,

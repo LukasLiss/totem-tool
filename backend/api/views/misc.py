@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from django.conf import settings
 
 from .. import jobs
+from ..limits import counted_projects
 from ..models import FilterRuleSet, Project, ProjectComponentFilter, UserSettings
 
 
@@ -131,7 +132,7 @@ def upload_limits(request):
         {
             "max_upload_bytes": settings.MAX_UPLOAD_BYTES,
             "max_projects_per_user": settings.MAX_PROJECTS_PER_USER,
-            "project_count": Project.objects.filter(users=request.user).count(),
+            "project_count": counted_projects(request.user).count(),
         }
     )
 

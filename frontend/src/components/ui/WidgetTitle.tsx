@@ -72,7 +72,7 @@ export function WidgetTitle({
 
   return (
     <div
-      className="flex min-h-[30px] min-w-0 items-center gap-1.5 text-left"
+      className="-mt-1 flex min-h-[22px] min-w-0 items-center gap-1.5 text-left"
       style={{ fontFamily: 'var(--font-primary, Inter, sans-serif)' }}
     >
       {label && (
