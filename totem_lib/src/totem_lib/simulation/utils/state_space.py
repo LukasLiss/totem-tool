@@ -15,13 +15,16 @@ Items it picks belong to the Order it involves).
 Two learned models drive it:
 
 - ``StatefulActivityVMM`` — ``P(activity | S)`` with the state ``S = (h, G)``:
-  the activity history ``h`` and the capped number of objects per group ``(type,
-  last activity)`` ``G``. Sparsity is resolved by the backoff ``(h, G) -> G -> h
+  the activity history ``h`` and the number of objects per group ``(type, last
+  activity)`` ``G``. Sparsity is resolved by the backoff ``(h, G) -> G -> h
   -> last(h) -> *``; a support threshold on the admissible continuations picks the
   first level with enough evidence.
-- ``ParticipationSignatureModel`` — ``P(participant signature | activity)``, the
-  joint count of participants per pre-event object group, so multi-object
-  dependencies are preserved and only pool-realizable signatures are drawn.
+- ``ParticipationSignatureModel`` — the participant signature, i.e. the joint count
+  of participants per pre-event object group, so multi-object dependencies are
+  preserved and only pool-realizable signatures are drawn. If the activity was
+  drawn from the full state ``(h, G)``, the signature is drawn from the
+  transitions observed in that state; after a backoff it is drawn from all
+  observations of the activity.
 
 ``ExecutionGenerator`` weaves both into a connected event graph, one event at a
 time, so the playout can drive generation lazily and  in the future can feed runtime
@@ -42,7 +45,7 @@ from totem_lib.variants.state_space_executions import extract_state_space_execut
 START = "__START__"
 END = "__END__"
 
-# Longest prefix (in activities) the VMM conditions on before backing off.
+# Longest prefix (in activities) the ControlFlowVMM conditions on before backing off.
 # k -> inf collapses toward whole-variant replay for rare long cases
 DEFAULT_MAX_ORDER = 4
 
@@ -207,13 +210,12 @@ class ObjectParticipationModel:
 
 
 class StateConfig:
-    """Parameters of the object-centric state ``S_j = (h_j, G_j)``.
+    """Parameters of the state space over the states ``S_j = (h_j, G_j)``.
 
-    ``h_j`` is the activity history, the last ``suffix_length`` elements of
-    ``<START, a_1, ..., a_j>``. ``G_j`` maps every object group ``(type, last
-    activity)`` to its number of objects, capped at ``group_cap``. A backoff level
-    is used only if its admissible continuations have at least ``min_support``
-    observations; the last level needs a single one.
+    ``h_j`` is the activity history ``<START, a_1, ..., a_j>``. ``G_j`` maps every
+    object group ``(type, last activity)`` to its number of objects. A backoff
+    level is used only if its admissible continuations have at least
+    ``min_support`` observations; the last level needs a single one.
 
     ``use_history`` and ``use_groups`` select the state components for the
     ablations ``history_only`` and ``groups_only``.
@@ -221,16 +223,12 @@ class StateConfig:
 
     def __init__(
         self,
-        suffix_length=DEFAULT_MAX_ORDER,
-        group_cap=3,
         min_support=3,
         use_history=True,
         use_groups=True,
     ):
         if not (use_history or use_groups):
             raise ValueError("the state needs the history, the groups or both")
-        self.suffix_length = suffix_length
-        self.group_cap = group_cap
         self.min_support = min_support
         self.use_history = use_history
         self.use_groups = use_groups
@@ -249,7 +247,7 @@ class StateConfig:
 _ActivityState = namedtuple("_ActivityState", ["history", "groups"])
 
 
-def _summarize_state(context, groups, config):
+def _summarize_state(context, groups):
     """The state ``S_j = (h_j, G_j)`` as hashable tuples.
 
     Shared by training and generation so their projection keys always match.
@@ -258,13 +256,10 @@ def _summarize_state(context, groups, config):
         context: ``<START, a_1, ..., a_j>``.
         groups: Number of objects per group ``(type, last activity)``, unused
             objects in ``(type, START)``.
-        config: The ``StateConfig``.
     """
-    history = tuple(context[-config.suffix_length :])
-    capped = tuple(
-        sorted((g, min(config.group_cap, n)) for g, n in groups.items() if n > 0)
+    return _ActivityState(
+        tuple(context), tuple(sorted((g, n) for g, n in groups.items() if n > 0))
     )
-    return _ActivityState(history, capped)
 
 
 def _activity_projections(state, config):
@@ -300,7 +295,7 @@ def _advance_groups(groups, last_act, object_types, activity, object_ids):
         last_act[oid] = activity
 
 
-def _execution_activity_examples(execution, config):
+def _execution_activity_examples(execution):
     """``(S_j, a_{j+1})`` for ``0 <= j < n`` and ``(S_n, END)`` of one execution."""
     object_types = execution.object_types
     groups = _initial_groups(object_types)
@@ -308,10 +303,10 @@ def _execution_activity_examples(execution, config):
     last_act = {}
     examples = []
     for activity, object_ids in execution.events:
-        examples.append((_summarize_state(context, groups, config), activity))
+        examples.append((_summarize_state(context, groups), activity))
         _advance_groups(groups, last_act, object_types, activity, object_ids)
         context.append(activity)
-    examples.append((_summarize_state(context, groups, config), END))
+    examples.append((_summarize_state(context, groups), END))
     return examples
 
 
@@ -332,10 +327,28 @@ class StatefulActivityVMM:
     def build(cls, executions, config):
         counts = defaultdict(Counter)
         for execution in executions:
-            for state, target in _execution_activity_examples(execution, config):
+            for state, target in _execution_activity_examples(execution):
                 for key in _activity_projections(state, config):
                     counts[key][target] += 1
         return cls(dict(counts), config)
+
+    def _select_level(self, state, admissible):
+        """The selected backoff level as ``(projection_key, admissible counts)``,
+        or ``(None, None)`` when no level has an admissible observation."""
+        keys = _activity_projections(state, self.config)
+        for level, key in enumerate(keys):
+            counts = self._counts.get(key)
+            if not counts:
+                continue
+            filtered = {
+                a: n for a, n in counts.items() if admissible is None or a in admissible
+            }
+            total = sum(filtered.values())
+            if total == 0:
+                continue
+            if total >= self.config.min_support or level == len(keys) - 1:
+                return key, filtered
+        return None, None
 
     def next_distribution(self, state, admissible=None):
         """Distribution over the admissible outcomes for ``state``.
@@ -349,20 +362,16 @@ class StatefulActivityVMM:
             ``{activity_or_END: probability}``, or ``{END: 1.0}`` when no level has
             an admissible observation.
         """
-        keys = _activity_projections(state, self.config)
-        for level, key in enumerate(keys):
-            counts = self._counts.get(key)
-            if not counts:
-                continue
-            filtered = {
-                a: n for a, n in counts.items() if admissible is None or a in admissible
-            }
-            total = sum(filtered.values())
-            if total == 0:
-                continue
-            if total >= self.config.min_support or level == len(keys) - 1:
-                return {a: n / total for a, n in filtered.items()}
-        return {END: 1.0}
+        _, counts = self._select_level(state, admissible)
+        if counts is None:
+            return {END: 1.0}
+        total = sum(counts.values())
+        return {a: n / total for a, n in counts.items()}
+
+    def uses_full_state(self, state, admissible):
+        """Whether ``state`` itself is the selected backoff level."""
+        key, _ = self._select_level(state, admissible)
+        return key == ("HG", state.history, state.groups)
 
     def sample_next(self, state, admissible, rng):
         distribution = self.next_distribution(state, admissible)
@@ -372,24 +381,31 @@ class StatefulActivityVMM:
 
 
 class ParticipationSignatureModel:
-    """Joint participant-count signatures per activity.
+    """Joint participant-count signatures per transition and per activity.
 
     For each activity, counts the observed *participant signature* — how many
     objects took part per pre-event object group ``(type, last_activity)``. Keeping
     the whole signature (rather than independent per-object/per-type decisions)
     preserves multi-object dependencies (e.g. "1 Order + 2-4 Items + 1 Package") and
-    cannot produce invalid mixes. Conditioned on the activity only (a deliberately
-    coarse context so signatures recur).
+    cannot produce invalid mixes.
+
+    The signatures are counted twice: per state and activity (the transitions of
+    the state space) and per activity only (a deliberately coarse context so
+    signatures recur), which is used where the state is not specific enough.
     """
 
-    def __init__(self, counts):
+    def __init__(self, counts, transition_counts):
         self._counts = counts
+        self._transition_counts = transition_counts
 
     @classmethod
     def build(cls, executions):
         counts = defaultdict(Counter)
+        transition_counts = defaultdict(Counter)
         for execution in executions:
             object_types = execution.object_types
+            groups = _initial_groups(object_types)
+            context = [START]
             last_act = {}
             for activity, object_ids in execution.events:
                 signature = Counter()
@@ -399,11 +415,16 @@ class ParticipationSignatureModel:
                         continue
                     signature[(obj_type, last_act.get(oid, START))] += 1
                 if signature:
-                    counts[activity][tuple(sorted(signature.items()))] += 1
-                for oid in object_ids:
-                    if object_types.get(oid) is not None:
-                        last_act[oid] = activity
-        return cls({a: dict(c) for a, c in counts.items()})
+                    key = tuple(sorted(signature.items()))
+                    state = _summarize_state(context, groups)
+                    counts[activity][key] += 1
+                    transition_counts[(state, activity)][key] += 1
+                _advance_groups(groups, last_act, object_types, activity, object_ids)
+                context.append(activity)
+        return cls(
+            {a: dict(c) for a, c in counts.items()},
+            {k: dict(c) for k, c in transition_counts.items()},
+        )
 
     @staticmethod
     def _realizable(signature, available_groups, require_active):
@@ -444,25 +465,32 @@ class ParticipationSignatureModel:
             for s in self._counts.get(activity, {})
         )
 
-    def sample_signature(self, activity, available_groups, require_active, rng):
+    def sample_signature(
+        self, activity, available_groups, require_active, rng, state=None
+    ):
         """Sample a participant signature realizable from ``available_groups``.
+
+        With ``state``, the signature is drawn from the transitions of ``activity``
+        observed in that state. If none of them is realizable, or without
+        ``state``, it is drawn from all observations of ``activity``.
 
         Returns the signature as a tuple of ``((group), count)`` or ``None`` when
         no observed signature fits the current object state.
         """
-        distribution = self._counts.get(activity)
-        if not distribution:
-            return None
-        candidates = {
-            s: n
-            for s, n in distribution.items()
-            if self._realizable(s, available_groups, require_active)
-        }
-        if not candidates:
-            return None
-        signatures = list(candidates)
-        weights = [candidates[s] for s in signatures]
-        return rng.choices(signatures, weights=weights, k=1)[0]
+        distributions = [self._counts.get(activity, {})]
+        if state is not None:
+            distributions.insert(0, self._transition_counts.get((state, activity), {}))
+        for distribution in distributions:
+            candidates = {
+                s: n
+                for s, n in distribution.items()
+                if self._realizable(s, available_groups, require_active)
+            }
+            if candidates:
+                signatures = list(candidates)
+                weights = [candidates[s] for s in signatures]
+                return rng.choices(signatures, weights=weights, k=1)[0]
+        return None
 
 
 def _build_case_graph(events, object_type_map):
@@ -561,7 +589,7 @@ class ExecutionGenerator:
         )
 
     def _state(self):
-        return _summarize_state(self.context, self.groups, self.config)
+        return _summarize_state(self.context, self.groups)
 
     def _available_groups(self):
         """Uncapped ``Av_j``: number of pool objects per group."""
@@ -614,11 +642,16 @@ class ExecutionGenerator:
             admissible = allowed
         else:
             admissible = allowed | {END}
-        activity = self.activity_model.sample_next(self._state(), admissible, self.rng)
+        state = self._state()
+        activity = self.activity_model.sample_next(state, admissible, self.rng)
         if activity == END:
             self.done = True
             return None
-        participants = self._select_participants(activity)
+        # An activity drawn from the full state follows one of its transitions.
+        full_state = self.activity_model.uses_full_state(state, admissible)
+        participants = self._select_participants(
+            activity, state if full_state else None
+        )
         event = (activity, participants)
         self.events.append(event)
         _advance_groups(
@@ -627,12 +660,13 @@ class ExecutionGenerator:
         self.context.append(activity)
         return event
 
-    def _select_participants(self, activity):
+    def _select_participants(self, activity, state=None):
         signature = self.participation_model.sample_signature(
             activity,
             self._available_groups(),
             require_active=bool(self.events),
             rng=self.rng,
+            state=state,
         )
         if signature is None:
             return self._enforce_invariants([])

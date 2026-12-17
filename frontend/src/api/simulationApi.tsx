@@ -244,8 +244,6 @@ export type DiscoveryParams = {
   allocation_busy_quantile: number;
   allocation_min_absolute_support: number;
   allocation_min_relative_support: number;
-  state_suffix_length: number;
-  state_group_cap: number;
   state_min_support: number;
 };
 

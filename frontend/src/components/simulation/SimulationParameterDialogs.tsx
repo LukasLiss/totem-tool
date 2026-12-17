@@ -93,10 +93,6 @@ const DISCOVERY_GROUPS: Group<keyof DiscoveryParams>[] = [
     description: "Only used by the advanced play-out.",
     advancedOnly: true,
     fields: [
-      { key: "state_suffix_length", symbol: "k_suf", label: "Length of the activity history",
-        hint: "Number of preceding activities in the state.", min: 1, integer: true },
-      { key: "state_group_cap", symbol: "k_cap", label: "Cap on objects per object group",
-        hint: "Larger counts are capped to this value.", min: 1, integer: true },
       { key: "state_min_support", symbol: "θ_ss", label: "Min. support of a backoff level",
         hint: "Min. observations before a less specific level is used.", min: 1, integer: true },
     ],

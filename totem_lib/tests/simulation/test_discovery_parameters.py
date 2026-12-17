@@ -21,17 +21,15 @@ def test_defaults_match_the_discovery_functions():
     default_state = StateConfig()
     assert params.constraint_support_threshold == 0.8
     assert params.calendar_cluster_threshold == 0.5
-    assert params.state_suffix_length == default_state.suffix_length
-    assert params.state_group_cap == default_state.group_cap
     assert params.state_min_support == default_state.min_support
 
 
 def test_from_dict_fills_missing_and_none_with_defaults_and_casts():
     params = DiscoveryParameters.from_dict(
-        {"constraint_support_threshold": "0.7", "state_group_cap": None}
+        {"constraint_support_threshold": "0.7", "state_min_support": None}
     )
     assert params.constraint_support_threshold == 0.7
-    assert params.state_group_cap == DiscoveryParameters().state_group_cap
+    assert params.state_min_support == DiscoveryParameters().state_min_support
     assert DiscoveryParameters.from_dict(None).to_dict() == DiscoveryParameters().to_dict()
 
 
@@ -41,14 +39,12 @@ def test_unknown_parameter_is_rejected():
 
 
 def test_advanced_factory_uses_the_state_space_parameters():
-    params = DiscoveryParameters(
-        state_suffix_length=2, state_group_cap=1, state_min_support=7
-    )
+    params = DiscoveryParameters(state_min_support=7)
     model = OCProcessAreaSimulationModel.for_advanced_simulation(
         _raw_order_log(), _process_area(), discovery_params=params
     )
     config = model.playout_strategy.state_space_model.config
-    assert (config.suffix_length, config.group_cap, config.min_support) == (2, 1, 7)
+    assert config.min_support == 7
 
 
 def test_calendar_thresholds_reach_the_calendar_discovery():

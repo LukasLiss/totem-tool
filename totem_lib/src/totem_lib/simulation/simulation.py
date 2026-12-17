@@ -853,8 +853,8 @@ class DiscoveryParameters:
     - Resource allocation: ``allocation_busy_quantile`` (quantile of the cooldown
       samples used as busy time), ``allocation_min_absolute_support`` and
       ``allocation_min_relative_support`` (when FIFO/LIFO is chosen).
-    - State space (advanced mode only): ``state_suffix_length``,
-      ``state_group_cap`` and ``state_min_support``, see ``StateConfig``.
+    - State space (advanced mode only): ``state_min_support``, see
+      ``StateConfig``.
     """
 
     FIELDS = {
@@ -872,8 +872,6 @@ class DiscoveryParameters:
         "allocation_busy_quantile": (float, BUSY_QUANTILE),
         "allocation_min_absolute_support": (int, MIN_ABSOLUTE_SUPPORT),
         "allocation_min_relative_support": (float, MIN_RELATIVE_SUPPORT),
-        "state_suffix_length": (int, StateConfig().suffix_length),
-        "state_group_cap": (int, StateConfig().group_cap),
         "state_min_support": (int, StateConfig().min_support),
     }
 
@@ -895,11 +893,7 @@ class DiscoveryParameters:
 
     def state_config(self):
         """The ``StateConfig`` of the advanced playout's state space."""
-        return StateConfig(
-            suffix_length=self.state_suffix_length,
-            group_cap=self.state_group_cap,
-            min_support=self.state_min_support,
-        )
+        return StateConfig(min_support=self.state_min_support)
 
 
 class OCProcessAreaSimulationModel:

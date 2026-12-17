@@ -276,11 +276,11 @@ def test_vmm_sampling_reproducible_and_terminates():
 
 def test_stateful_vmm_conditions_on_object_state():
     """The next activity depends on the object state, not just the suffix: after
-    picking one of two items another Pick follows; after both, Ship. With a length-1
-    suffix the pure-suffix context ("Pick",) is ambiguous, so the history-only
-    ablation mixes Pick and Ship where the full state tells them apart."""
+    picking one of two items another Pick follows; after both, Ship. The last
+    activity alone ("Pick") is ambiguous, so with a support threshold that the
+    single execution only reaches on that level, Pick and Ship are mixed."""
     model = StateSpaceModel.build(
-        _order_items_ocel(), config=StateConfig(suffix_length=1, min_support=1)
+        _order_items_ocel(), config=StateConfig(min_support=1)
     )
     gen = model.new_generator(_order_pool(), _rng(0))
 
@@ -296,7 +296,7 @@ def test_stateful_vmm_conditions_on_object_state():
     assert after_two == {"Ship": 1.0}
 
     flat = StateSpaceModel.build(
-        _order_items_ocel(), config=StateConfig.history_only(suffix_length=1)
+        _order_items_ocel(), config=StateConfig.history_only(min_support=2)
     )
     gen = flat.new_generator(_order_pool(), _rng(0))
     gen.step()  # Create
@@ -308,27 +308,27 @@ def test_stateful_vmm_conditions_on_object_state():
 def test_stateful_vmm_support_counts_only_admissible_continuations():
     """min_support is checked on the admissible observations; a level with enough
     observations in total but too few admissible ones is skipped."""
-    config = StateConfig.history_only(suffix_length=1, min_support=3)
+    config = StateConfig.history_only(min_support=3)
     counts = {
-        ("H", ("A",)): Counter({"B": 2, "C": 1}),
+        ("H", (START, "A")): Counter({"B": 2, "C": 1}),
         ("L", ("A",)): Counter({"B": 2, "C": 1}),
         ("*",): Counter({"C": 3, "D": 3}),
     }
     vmm = StatefulActivityVMM(counts, config)
-    state = _summarize_state([START, "A"], Counter(), config)
+    state = _summarize_state([START, "A"], Counter())
 
     assert vmm.next_distribution(state) == {"B": 2 / 3, "C": 1 / 3}
-    # Only one admissible observation (C) on ("A",) -> back off to "*".
+    # Only one admissible observation (C) after A -> back off to "*".
     assert vmm.next_distribution(state, admissible={"C", "D"}) == {"C": 0.5, "D": 0.5}
 
 
 def test_stateful_vmm_last_level_needs_no_min_support():
     """The global level is used with fewer than min_support admissible
     observations; without any admissible observation the model returns END."""
-    config = StateConfig.history_only(suffix_length=1, min_support=3)
-    counts = {("H", ("A",)): Counter({END: 5}), ("*",): Counter({"B": 1, END: 5})}
+    config = StateConfig.history_only(min_support=3)
+    counts = {("H", (START, "A")): Counter({END: 5}), ("*",): Counter({"B": 1, END: 5})}
     vmm = StatefulActivityVMM(counts, config)
-    state = _summarize_state([START, "A"], Counter(), config)
+    state = _summarize_state([START, "A"], Counter())
 
     assert vmm.next_distribution(state, admissible={"B"}) == {"B": 1.0}
     assert vmm.next_distribution(state, admissible={"C"}) == {END: 1.0}
@@ -337,22 +337,20 @@ def test_stateful_vmm_last_level_needs_no_min_support():
 # --- state and backoff chain ---
 
 
-def test_state_caps_groups_and_keeps_unused_objects():
-    """G_j counts every group, unused objects under (type, START), capped at
-    group_cap; the history keeps the last suffix_length elements incl. START."""
-    config = StateConfig(suffix_length=4, group_cap=3)
-    groups = Counter({("Item", START): 5, ("Order", "Create"): 1, ("Item", "Pick"): 0})
-    state = _summarize_state([START, "Create"], groups, config)
+def test_state_keeps_full_history_and_exact_group_counts():
+    """h_j is the complete history incl. START; G_j holds the exact number of
+    objects of every non-empty group, unused objects under (type, START)."""
+    groups = Counter({("Item", START): 5, ("Order", "F"): 1, ("Item", "Pick"): 0})
+    history = [START, "A", "B", "C", "D", "E", "F"]
+    state = _summarize_state(history, groups)
 
-    assert state.history == (START, "Create")
-    assert state.groups == ((("Item", START), 3), (("Order", "Create"), 1))
+    assert state.history == tuple(history)
+    assert state.groups == ((("Item", START), 5), (("Order", "F"), 1))
 
 
 def test_backoff_chain_order():
     """(h, G) -> G -> h -> last(h) -> *, and the ablations keep their levels."""
-    state = _summarize_state(
-        [START, "Create", "Pick"], Counter({("Order", "Pick"): 1}), StateConfig()
-    )
+    state = _summarize_state([START, "Create", "Pick"], Counter({("Order", "Pick"): 1}))
 
     def tags(config):
         return [key[0] for key in _activity_projections(state, config)]
@@ -438,6 +436,71 @@ def test_participation_signature_respects_availability():
         model.sample_signature("Ship", available, require_active=False, rng=_rng(0))
         is None
     )
+
+
+# --- transitions: participants of the full state ---
+
+
+def _pick_sizes_ocel():
+    """Orders with two or three Items whose Pick takes all of them at once."""
+    events, objects, t = [], [], 0
+    for c in range(6):
+        items = [f"i{c}_{k}" for k in range(2 + c % 2)]
+        objects += [_object(f"o{c}", "Order")] + [_object(i, "Item") for i in items]
+        events.append(_event(f"e{t}", "Pick", t, [f"o{c}", *items]))
+        t += 1
+    return make_ocel(events, objects)
+
+
+def test_signature_of_full_state_follows_its_transitions():
+    """With the state only its own transitions are drawn (Pick takes all three
+    Items); pooled over the activity the two-Item signature also occurs."""
+    executions = extract_state_space_executions(_pick_sizes_ocel())
+    model = ParticipationSignatureModel.build(executions)
+    available = Counter({("Order", START): 1, ("Item", START): 3})
+    state = _summarize_state([START], available)
+
+    def sizes(**kwargs):
+        rng = _rng(0)
+        return {
+            dict(model.sample_signature("Pick", available, False, rng, **kwargs))[
+                ("Item", START)
+            ]
+            for _ in range(50)
+        }
+
+    assert sizes(state=state) == {3}
+    assert sizes() == {2, 3}
+
+
+def test_signature_without_realizable_transition_is_pooled():
+    """An unknown state, or one whose transitions are not realizable, falls back
+    to all observations of the activity."""
+    executions = extract_state_space_executions(_pick_sizes_ocel())
+    model = ParticipationSignatureModel.build(executions)
+    available = Counter({("Order", START): 1, ("Item", START): 2})
+    for state in (
+        _summarize_state([START, "X"], available),
+        _summarize_state([START], Counter({("Order", START): 1, ("Item", START): 3})),
+    ):
+        signature = model.sample_signature("Pick", available, False, _rng(0), state)
+        assert dict(signature)[("Item", START)] == 2
+
+
+def test_generator_follows_transitions_only_without_backoff():
+    """The generator takes the transitions of the full state when it has enough
+    support, and the pooled signatures after a backoff."""
+    ocel = _pick_sizes_ocel()
+    pool = {"O": "Order", "I1": "Item", "I2": "Item", "I3": "Item"}
+
+    def sizes(min_support):
+        model = StateSpaceModel.build(ocel, StateConfig(min_support=min_support))
+        return {
+            len(model.new_generator(pool, _rng(seed)).step()[1]) for seed in range(40)
+        }
+
+    assert sizes(min_support=3) == {4}
+    assert sizes(min_support=4) == {3, 4}
 
 
 # --- execution generator: invariants (connectivity, coverage, determinism) ---
