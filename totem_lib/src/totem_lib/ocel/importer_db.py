@@ -692,6 +692,12 @@ def _sqlite_metadata(file_path: str):
     Returns ``(activities, object_types)`` as lists of
     ``(ocel_type, ocel_type_map, [attribute columns], has_time)``.
 
+    ``ocel_type`` is the name as the log states it ("Register Customer
+    Order") and is what gets stored. ``ocel_type_map`` is only the suffix of
+    the per-type table (``event_RegisterCustomerOrder``), which OCEL 2.0
+    writers derive by dropping characters such as spaces; it is used to find
+    that table and nothing else.
+
     ``has_time`` says whether the table has an ``ocel_time`` column. OCEL 2.0
     object tables may omit it when no attribute ever changes (e.g. the SAP
     collection logs); every value is then the initial one, at time 0.
@@ -790,12 +796,12 @@ def _stage_sqlite_scanner(file_path, stage, report, activities, object_types) ->
         n_steps = max(1, len(activities) + len(object_types) + 3)
         step = 0
 
-        for _ocel_type, suffix, cols, _has_time in activities:
+        for ocel_type, suffix, cols, _has_time in activities:
             table = f'src."event_{suffix}"'
             base = stage.next_seq_base()
             conn.execute(
                 f"INSERT INTO _src_events (seq, event_id, activity, ts_raw) "
-                f"SELECT {base} + row_number() OVER (), ocel_id, {_sql_str(suffix)}, ocel_time "
+                f"SELECT {base} + row_number() OVER (), ocel_id, {_sql_str(ocel_type)}, ocel_time "
                 f"FROM {table}"
             )
             if cols:
@@ -821,7 +827,7 @@ def _stage_sqlite_scanner(file_path, stage, report, activities, object_types) ->
         base = stage.next_seq_base()
         conn.execute(f"""
             INSERT INTO _src_objects (seq, obj_id, obj_type)
-            SELECT {base} + row_number() OVER (), o.ocel_id, omt.ocel_type_map
+            SELECT {base} + row_number() OVER (), o.ocel_id, o.ocel_type
             FROM src.object o
             JOIN src.object_map_type omt ON o.ocel_type = omt.ocel_type
         """)
@@ -868,7 +874,7 @@ def _stage_sqlite_python(file_path, stage, report, activities, object_types) -> 
         n_steps = max(1, len(activities) + len(object_types) + 3)
         step = 0
 
-        for _ocel_type, suffix, cols, _has_time in activities:
+        for ocel_type, suffix, cols, _has_time in activities:
             col_sql = "".join(f', "{c}"' for c in cols)
             cur.execute(f'SELECT ocel_id, ocel_time{col_sql} FROM "event_{suffix}"')
             while True:
@@ -877,7 +883,7 @@ def _stage_sqlite_python(file_path, stage, report, activities, object_types) -> 
                     break
                 for row in rows:
                     ev_id = _str_or_none(row[0])
-                    buffers.add_event(ev_id, suffix, _str_or_none(row[1]))
+                    buffers.add_event(ev_id, ocel_type, _str_or_none(row[1]))
                     for name, value in zip(cols, row[2:]):
                         if value is not None:
                             buffers.add_event_attr(ev_id, name, str(value))
@@ -897,7 +903,7 @@ def _stage_sqlite_python(file_path, stage, report, activities, object_types) -> 
         report(0.5 * step / n_steps, "Reading event-object relations")
 
         cur.execute("""
-            SELECT o.ocel_id, omt.ocel_type_map
+            SELECT o.ocel_id, o.ocel_type
             FROM object o
             JOIN object_map_type omt ON o.ocel_type = omt.ocel_type
         """)
