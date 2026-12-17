@@ -15,7 +15,9 @@ import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
 import { arcKey, DIMMED_ARC_OPACITY } from './tokenAnimation';
 import { FOCUS_FADE, graphFocus, useFocusTarget, type FocusTarget, type GraphFocus } from './hoverFocus';
-import type { ArcDeviation, LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
+import { deviationRows } from './deviationRows';
+import { MODEL_MOVE_CASING, MODEL_MOVE_CASING_EDGE, readableOnWhite, toGrey, vivid } from './deviationColors';
+import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
 
 export interface LanesCanvasHandle {
   fit: () => void;
@@ -107,65 +109,6 @@ function zoomedView(v: ViewBox, factor: number, cx?: number, cy?: number): ViewB
 }
 /** Pointer movement (px) from which pressing and moving counts as panning. */
 const DRAG_THRESHOLD = 3;
-/** `#rrggbb` -> [r, g, b]; anything unparseable falls back to slate. */
-function parseHex(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return [100, 116, 139];
-  const n = parseInt(m[1], 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-const toHex = (r: number, g: number, b: number) =>
-  '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
-
-/** Perceptual grey of a colour, so the model reads as "pushed back". */
-function toGrey(hex: string): string {
-  const [r, g, b] = parseHex(hex);
-  // Rec. 601 luma, then lifted towards white so greys stay light enough to
-  // sit under the deviations rather than compete with them.
-  const y = 0.299 * r + 0.587 * g + 0.114 * b;
-  const lifted = y + (255 - y) * 0.45;
-  return toHex(lifted, lifted, lifted);
-}
-
-/**
- * A punchier version of a palette colour, for the deviations. The plain
- * palette is tuned to sit calmly among many arcs; against a grey model it
- * reads as dim, so saturation is pushed up and the lightness pulled into a
- * narrow, vivid band.
- */
-function vivid(hex: string): string {
-  const [r, g, b] = parseHex(hex).map((v) => v / 255) as [number, number, number];
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  const d = max - min;
-  let h = 0;
-  let sat = 0;
-  if (d !== 0) {
-    sat = d / (1 - Math.abs(2 * l - 1));
-    if (max === r) h = ((g - b) / d) % 6;
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-  const s2 = Math.min(1, sat * 1.25 + 0.08);
-  const l2 = Math.min(0.55, Math.max(0.42, l));
-
-  const c = (1 - Math.abs(2 * l2 - 1)) * s2;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l2 - c / 2;
-  const [rr, gg, bb] =
-    h < 60 ? [c, x, 0]
-    : h < 120 ? [x, c, 0]
-    : h < 180 ? [0, c, x]
-    : h < 240 ? [0, x, c]
-    : h < 300 ? [x, 0, c]
-    : [c, 0, x];
-  return toHex((rr + m) * 255, (gg + m) * 255, (bb + m) * 255);
-}
-
 const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 
 const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function LanesCanvas(
@@ -410,6 +353,8 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
   const deviationColor =
     deviationEmphasis === 'none' ? baseColor : (t: string) => vivid(baseColor(t));
   const emphasised = deviationEmphasis !== 'none';
+  /** Type names (lane titles, start and end labels): readable, not greyed. */
+  const labelColor = emphasised ? (t: string) => readableOnWhite(baseColor(t)) : color;
   const isDeviation = (a: { deviation?: unknown }) => a.deviation !== undefined;
   const modelArcs = emphasised ? result.arcs.filter((a) => !isDeviation(a)) : result.arcs;
   const deviationArcs = emphasised ? result.arcs.filter(isDeviation) : [];
@@ -449,6 +394,9 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
     return (
       <g key={`self-${i}`} opacity={dim ? 0.15 : fullStrength ? 1 : o.arcOpacity} style={FOCUS_FADE} data-self-loop={`${s.node}@${s.type}`} {...hoverProps}>
         {o.arcHalo && <path d={pathD(s.points)} fill="none" stroke="#fff" strokeWidth={s.width + 3} />}
+        {s.deviation?.kind === 'modelMove' && (
+          <path d={pathD(pts)} fill="none" stroke={MODEL_MOVE_CASING} strokeWidth={s.width + 2 * MODEL_MOVE_CASING_EDGE} strokeLinecap="round" data-model-move-casing="" />
+        )}
         <path
           d={pathD(pts)}
           fill="none"
@@ -543,8 +491,8 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
                     dominantBaseline="middle"
                     fontSize={11}
                     fontWeight={active ? 700 : 600}
-                    fill={color(l.type)}
-                    opacity={active ? 1 : 0.8}
+                    fill={labelColor(l.type)}
+                    opacity={active || emphasised ? 1 : 0.8}
                     pointerEvents="none"
                     style={{ letterSpacing: 0.5, textTransform: 'uppercase' }}
                   >
@@ -630,6 +578,7 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
             node={n}
             options={o}
             color={color}
+            labelColor={emphasised ? labelColor : undefined}
             gradientId={`${gid}-g-${cssId(n.id)}`}
             dim={dimNode(n)}
             // While the animation runs, start and end places lie dimmed like the arcs (their flashes: lanesFlashes).
@@ -645,7 +594,7 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
         <g>
           {result.arcs.map((a) =>
             a.deviation && a.labelPos ? (
-              <g key={`dev-label-${a.id}`} pointerEvents="none">
+              <g key={`dev-label-${a.id}`} pointerEvents="none" opacity={dimArc(a) ? 0.2 : 1} style={FOCUS_FADE} data-deviation-label={a.id}>
                 <text
                   x={a.labelPos.x}
                   y={a.labelPos.y}
@@ -668,7 +617,8 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
         {o.arcLabels === 'frequency' && (
           <g opacity={dimArcs ? DIMMED_ARC_OPACITY : undefined}>
           {result.arcs.map((a) =>
-            a.labelPos && (!a.mergedGroup || a.mergedGroup.index === 0) ? (
+            // A deviation carries its object count (above), not a second label.
+            a.labelPos && !a.deviation && (!a.mergedGroup || a.mergedGroup.index === 0) ? (
               <text
                 key={`lbl-${a.id}`}
                 x={a.labelPos.x}
@@ -722,40 +672,6 @@ function tooltipTitle(result: LayoutResult, hover: NonNullable<Hover>): string {
   }
   const n = hover.node;
   return n.kind === 'activity' ? n.label : `${n.objectType} ${n.kind}`;
-}
-
-/** At most this many activity names before the rest become "+N more". */
-const MAX_LISTED_ACTIVITIES = 4;
-
-function listActivities(names: readonly string[]): string {
-  if (names.length <= MAX_LISTED_ACTIVITIES) return names.join(', ');
-  return `${names.slice(0, MAX_LISTED_ACTIVITIES).join(', ')} +${names.length - MAX_LISTED_ACTIVITIES} more`;
-}
-
-/**
- * Rows for a deviation. The arc is anchored between the activities that *did*
- * match, so without naming the offending activity the picture only says
- * "something went wrong between these two" -- and for a log move that
- * activity may not even be drawn on this layer.
- */
-function deviationRows(type: string, deviation: ArcDeviation): TooltipRow[] {
-  const rows: TooltipRow[] = [
-    { label: 'Deviation', value: deviation.kind === 'logMove' ? 'Log move' : 'Model move' },
-    { label: 'Object type', value: type },
-  ];
-  if (deviation.kind === 'modelMove') {
-    if (deviation.skippedNodes?.length) {
-      rows.push({ label: 'Model required', value: listActivities(deviation.skippedNodes) });
-    }
-    rows.push({ label: 'Objects that skipped it', value: deviation.objects.toLocaleString() });
-  } else {
-    if (deviation.activities?.length) {
-      rows.push({ label: 'Log recorded', value: listActivities(deviation.activities) });
-    }
-    rows.push({ label: 'Objects affected', value: deviation.objects.toLocaleString() });
-    rows.push({ label: 'Events', value: deviation.events.toLocaleString() });
-  }
-  return rows;
 }
 
 function tooltipRows(result: LayoutResult, hover: NonNullable<Hover>): TooltipRow[] {
@@ -893,7 +809,9 @@ function ArcShape({
   onEnter: (e: React.MouseEvent) => void;
   onLeave: () => void;
 }) {
-  const interleave = arc.cls === 'interleave' && o.parallelArcs === 'dimmed';
+  // A deviation is never dimmed or dashed as a parallel arc: the dots belong
+  // to log moves, and a model move between parallel branches stays solid.
+  const interleave = !arc.deviation && arc.cls === 'interleave' && o.parallelArcs === 'dimmed';
   const base = strength ?? o.arcOpacity;
   const opacity = dim ? 0.08 : interleave ? Math.min(0.45, base) : base;
   const head = arc.arrow && (!arc.mergedGroup || arc.mergedGroup.index === 0) ? arrowHead(arc.points, arc.width, o) : null;
@@ -912,6 +830,11 @@ function ArcShape({
       ? o.crossPlacement === 'columns' ? '5 4' : `${Math.max(3, arc.width * 2)} ${Math.max(3, arc.width * 2)}`
       : undefined;
   const headColor = arc.mergedGroup ? '#334155' : color;
+  // A model move is cased: a dark outline under the coloured line, so it is
+  // told from the solid model arcs by its shape, not by its colour alone.
+  const casing = arc.deviation?.kind === 'modelMove' ? (
+    <path d={pathD(pts)} fill="none" stroke={MODEL_MOVE_CASING} strokeWidth={arc.width + 2 * MODEL_MOVE_CASING_EDGE} strokeLinecap="round" strokeLinejoin="round" data-model-move-casing="" />
+  ) : null;
 
   let body: React.ReactNode;
   if (arc.mergedGroup) {
@@ -983,6 +906,7 @@ function ArcShape({
     <g opacity={opacity} style={FOCUS_FADE} onMouseEnter={onEnter} onMouseLeave={onLeave} data-arc-id={arc.id}>
       {/* Wide transparent hit area for hovering thin arcs. */}
       <path d={pathD(arc.points)} fill="none" stroke="transparent" strokeWidth={Math.max(8, arc.width + 6)} />
+      {casing}
       {body}
       {head && <HeadShape head={head} color={headColor} width={arc.width} />}
       {tail && <HeadShape head={tail} color={headColor} width={arc.width} />}
@@ -1018,6 +942,7 @@ function NodeShape({
   node: n,
   options: o,
   color,
+  labelColor,
   gradientId,
   dim,
   quiet = false,
@@ -1027,6 +952,8 @@ function NodeShape({
   node: PlacedNode;
   options: LayoutOptions;
   color: (t: string) => string;
+  /** Colour of the start and end names where the shapes are greyed (deviationEmphasis); unset: the shape's colour. */
+  labelColor?: (t: string) => string;
   gradientId: string;
   dim: boolean;
   /** Drawn faint (a start or end while the animation runs). */
@@ -1041,6 +968,7 @@ function NodeShape({
 
   if (n.kind !== 'activity') {
     const c = color(n.objectType ?? n.types[0]);
+    const lc = labelColor ? labelColor(n.objectType ?? n.types[0]) : c;
     const isStart = n.kind === 'start';
     // Label beside the terminal, away from the flow.
     const label = n.label;
@@ -1049,7 +977,7 @@ function NodeShape({
     const anchor = horizontal ? 'middle' : 'start';
     // Columns with lane titles: the lane already names the type.
     const text = o.terminalStyle !== 'pill' && !(o.crossPlacement === 'columns' && o.showLanes) && (
-      <text x={lx} y={ly} textAnchor={anchor} dominantBaseline="middle" fontSize={11} fontWeight={600} fill={c}>
+      <text x={lx} y={ly} textAnchor={anchor} dominantBaseline="middle" fontSize={11} fontWeight={600} fill={lc}>
         {label}
       </text>
     );
@@ -1057,7 +985,8 @@ function NodeShape({
       case 'pill':
         return (
           <g {...common}>
-            <rect x={x} y={y} width={n.width} height={n.height} rx={n.height / 2} fill={c} />
+            {/* Greyed (deviationEmphasis): the readable label colour as the fill, for the white text. */}
+            <rect x={x} y={y} width={n.width} height={n.height} rx={n.height / 2} fill={labelColor ? lc : c} />
             <text x={n.x} y={n.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={11} fontWeight={600} fill="#ffffff">
               {isStart ? `▶ ${label}` : `${label} ■`}
             </text>
