@@ -48,7 +48,8 @@ def discover_occn(
         - `loop_two_threshold`: Length-2 loop threshold for the internal Heuristics
           Miner (default: 0.5).
         - `combo_threshold`: Threshold for combinations to avoid combinatorial
-          explosion during binding mining (default: 1000).
+          explosion during binding mining (default: 1000). An event with more
+          partitions than this gets a greedy partition instead of the smallest.
         - `inconsumableObjects`: List of object types considered inconsumable
           (default: None).
         - `inconsumableThreshold`: Threshold for inconsumable objects (default: 1).
@@ -201,8 +202,9 @@ class OCCNDiscoveryInput:
     event_log: pd.DataFrame
     #: One row per event-object relation: ``event_activity``,
     #: ``event_timestamp``, ``object``, ``object_type``, ``event_id``, sorted by
-    #: timestamp. Relations to unknown objects are left out, and so are events
-    #: without objects and objects that no event refers to.
+    #: timestamp, event id and object, one row per event and object.
+    #: Relations to unknown objects are left out, and so are events without
+    #: objects and objects that no event refers to.
     event_log_for_miner: pd.DataFrame
 
 
@@ -226,7 +228,19 @@ def extract_occn_input(
         event_log, relations = _read_polars_tables(filter_dead_objects(ocel))
 
     relations = relations.dropna()
-    relations = relations.sort_values("event_timestamp", ignore_index=True)
+    # An event that names an object several times (with different
+    # qualifiers) uses it once. DuckDB already stores one row per pair; the
+    # Polars log keeps every qualifier and would otherwise repeat the event
+    # in the object's trace.
+    relations = relations.drop_duplicates(["event_id", "object"])
+    # Events of one object with equal timestamps are ordered by event id (and
+    # the objects of an event by id).
+    # Ordering by timestamp alone left ties in whatever order the rows were
+    # read, which differs between the Polars and DuckDB logs and between
+    # DuckDB runs, so the same log gave different nets.
+    relations = relations.sort_values(
+        ["event_timestamp", "event_id", "object"], kind="stable", ignore_index=True
+    )
     return OCCNDiscoveryInput(event_log=event_log, event_log_for_miner=relations)
 
 
@@ -883,24 +897,29 @@ def _sorted_k_partitions(seq: list, k: int):
         List of sorted k-partitions.
     """
     n = len(seq)
-    groups = []  # a list of lists, currently empty
 
-    def generate_partitions(i):
+    # Depth-first enumeration with an explicit stack: item i either joins one
+    # of the open parts or opens a new one. A recursive version needs one
+    # frame per item and raised RecursionError for an event with more
+    # obligations than the recursion limit, although k = 1 has a single
+    # partition and the combination check lets it through. Children are pushed in reverse, so partitions
+    # come out in the same order as the recursive version produced them.
+    result = []
+    stack = [(0, ())]
+    while stack:
+        i, groups = stack.pop()
         if i >= n:
-            yield list(map(tuple, groups))
-        else:
-            if n - i > k - len(groups):
-                for group in groups:
-                    group.append(seq[i])
-                    yield from generate_partitions(i + 1)
-                    group.pop()
-
-            if len(groups) < k:
-                groups.append([seq[i]])
-                yield from generate_partitions(i + 1)
-                groups.pop()
-
-    result = generate_partitions(0)
+            result.append(list(groups))
+            continue
+        children = []
+        if n - i > k - len(groups):
+            for g in range(len(groups)):
+                children.append(
+                    (i + 1, groups[:g] + (groups[g] + (seq[i],),) + groups[g + 1:])
+                )
+        if len(groups) < k:
+            children.append((i + 1, groups + ((seq[i],),)))
+        stack.extend(reversed(children))
 
     # Sort the parts in each partition in shortlex order
     result = [sorted(ps, key=lambda p: (len(p), p)) for ps in result]
@@ -910,18 +929,52 @@ def _sorted_k_partitions(seq: list, k: int):
     return result
 
 
+def _greedy_partition(seq: list) -> list:
+    """
+    One valid partition of the obligations `seq`, found greedily: largest
+    obligations first, each into the first part whose objects it does not
+    share. Used when there are too many partitions to search for the
+    smallest ones; it may use more parts than necessary.
+    """
+    parts = []  # (objects of the part, obligations of the part)
+    for obligation in sorted(
+        seq, key=lambda o: (-len(o[3]), str(o[0]), str(o[1]), sorted(map(str, o[3])))
+    ):
+        for objects, part in parts:
+            if objects.isdisjoint(obligation[3]):
+                objects.update(obligation[3])
+                part.append(obligation)
+                break
+        else:
+            parts.append((set(obligation[3]), [obligation]))
+
+    def part_key(part):
+        return (len(part), [(str(o[0]), str(o[1]), o[2]) for o in part])
+
+    groups = [tuple(sorted(part, key=lambda o: (str(o[0]), str(o[1]), o[2])))
+              for _, part in parts]
+    return sorted(groups, key=part_key)
+
+
 def _generate_partitions(seq: list, combo_threshold: int, event_id) -> tuple:
     """
     Helper function to generate partitions for a sequence of obligations.
     Handles the combinatorics check and index assignment.
 
+    When more than `combo_threshold` partitions would have to be searched,
+    the event gets a single greedy partition (see `_greedy_partition`)
+    instead of being dropped. Dropping it removed its bindings on one side
+    only: its neighbours still recorded their side of the shared obligations,
+    so the net held markers without a counterpart and the marker-group filter
+    failed with "no candidate marker group" (angular-github-commits).
+
     Returns
     -------
     tuple
-        (list_of_partitions, is_skipped)
+        (list_of_partitions, used_fallback)
     """
     partitions = []
-    is_skipped = False
+    used_fallback = False
     foundPartition = False
     totalCombinations = 0
 
@@ -929,10 +982,12 @@ def _generate_partitions(seq: list, combo_threshold: int, event_id) -> tuple:
         totalCombinations += scipy.special.stirling2(len(seq), k)
         if totalCombinations > combo_threshold:
             warnings.warn(
-                "Too many possibilities for bindings. Skipped event "
+                "Too many possibilities for bindings of event "
                 + str(event_id)
+                + "; using a greedy partition of its obligations."
             )
-            is_skipped = True
+            used_fallback = True
+            partitions = [copy.deepcopy(_greedy_partition(seq))]
             break
 
         for groups in _sorted_k_partitions(seq, k):
@@ -952,16 +1007,14 @@ def _generate_partitions(seq: list, combo_threshold: int, event_id) -> tuple:
     # of one part share a key and must therefore bind disjoint objects. Start
     # at 1 because marker key 0 means "no key constraint" everywhere else
     # (factory, playout engine, editors, canonical JSON format).
-    if not is_skipped:
-        for i in partitions:
-            indexID = 1
-            for j in i:
-                for k_item in j:
-                    k_item[3] = indexID
-                indexID += 1
-                
+    for i in partitions:
+        indexID = 1
+        for j in i:
+            for k_item in j:
+                k_item[3] = indexID
+            indexID += 1
 
-    return partitions, is_skipped
+    return partitions, used_fallback
 
 
 def _process_binding_statistics(raw_binding_list: list, events: set) -> dict:
@@ -1149,10 +1202,11 @@ def _mineOutputBindings(
     --------
     tuple
         - outputBindings: Dictionary of mined output bindings.
-        - skippedEvents: List of events skipped due to high combinatorics.
+        - fallbackEvents: Events with too many partitions to search, whose
+          bindings use a greedy partition instead (see `_generate_partitions`).
     """
     outputBindingList = []
-    skippedEvents = []
+    fallbackEvents = []
 
     # Pre-index DataFrames for efficient access
     event_objects_map = _index_event_log(eventLogForMiner)
@@ -1186,7 +1240,6 @@ def _mineOutputBindings(
         # Create a deep copy of the objects list because we remove items from it later
         allObjectsDict = {ot: list(objs) for ot, objs in current_event_objects.items()}
 
-        tooManyCombinations = False
 
         for objType in allObjectTypes:
             binding[2][objType] = []
@@ -1195,7 +1248,9 @@ def _mineOutputBindings(
             successors_map = event_relations.get(objType, {})
             succSet = set(successors_map.keys())
 
-            for succ in succSet:
+            # Sorted, so that marker keys (assigned in partition order) do not
+            # depend on set iteration order, which changes between processes.
+            for succ in sorted(succSet, key=str):
                 succActivity = eventToActivityDict[succ]
 
                 # Retrieve objects involved in this specific successor relation
@@ -1224,20 +1279,15 @@ def _mineOutputBindings(
 
             # Generate Partitions
             seq = copy.deepcopy(binding[2][objType])
-            partitions, is_skipped = _generate_partitions(seq, combo_threshold, event)
-
-            if is_skipped:
-                skippedEvents.append(event)
-                tooManyCombinations = True
-                warnings.warn(
-                    f"Skipping event {event} due to combinatorial explosion."
-                )
-                break
+            partitions, used_fallback = _generate_partitions(
+                seq, combo_threshold, event
+            )
+            if used_fallback:
+                fallbackEvents.append(event)
 
             allCombinations[2][objType] = partitions
 
-        if not tooManyCombinations:
-            outputBindingList.append(allCombinations)
+        outputBindingList.append(allCombinations)
 
     # Process Statistics
     outputBindings = _process_binding_statistics(outputBindingList, events)
@@ -1254,7 +1304,7 @@ def _mineOutputBindings(
                     ([(activity, objectType, 1, (1, float("inf")))], count)
                 ]
 
-    return outputBindings, skippedEvents
+    return outputBindings, fallbackEvents
 
 
 def _mineInputBindings(
@@ -1294,10 +1344,11 @@ def _mineInputBindings(
     --------
     tuple
         - inputBindings: Dictionary of mined input bindings.
-        - skippedEvents: List of events skipped due to high combinatorics.
+        - fallbackEvents: Events with too many partitions to search, whose
+          bindings use a greedy partition instead (see `_generate_partitions`).
     """
     inputBindingList = []
-    skippedEvents = []
+    fallbackEvents = []
 
     # Pre-index DataFrames for efficient access
     event_objects_map = _index_event_log(eventLogForMiner)
@@ -1328,7 +1379,6 @@ def _mineInputBindings(
         allObjectTypes = set(current_event_objects.keys())
         allObjectsDict = {ot: list(objs) for ot, objs in current_event_objects.items()}
 
-        tooManyCombinations = False
 
         for objType in allObjectTypes:
             binding[2][objType] = []
@@ -1337,7 +1387,8 @@ def _mineInputBindings(
             predecessors_map = event_relations.get(objType, {})
             predSet = set(predecessors_map.keys())
 
-            for pred in predSet:
+            # Sorted for process-independent marker keys (see output bindings).
+            for pred in sorted(predSet, key=str):
                 # Retrieve objects involved in this specific predecessor relation
                 objSet = frozenset(predecessors_map[pred])
 
@@ -1363,20 +1414,15 @@ def _mineInputBindings(
 
             # Generate Partitions
             seq = copy.deepcopy(binding[2][objType])
-            partitions, is_skipped = _generate_partitions(seq, combo_threshold, event)
-
-            if is_skipped:
-                skippedEvents.append(event)
-                tooManyCombinations = True
-                warnings.warn(
-                    f"Skipping event {event} due to combinatorial explosion."
-                )
-                break
+            partitions, used_fallback = _generate_partitions(
+                seq, combo_threshold, event
+            )
+            if used_fallback:
+                fallbackEvents.append(event)
 
             allCombinations[2][objType] = partitions
 
-        if not tooManyCombinations:
-            inputBindingList.append(allCombinations)
+        inputBindingList.append(allCombinations)
 
     # Process Statistics
     inputBindings = _process_binding_statistics(inputBindingList, events)
@@ -1393,7 +1439,7 @@ def _mineInputBindings(
                     ([(activity, objectType, 1, (1, float("inf")))], count)
                 ]
 
-    return inputBindings, skippedEvents
+    return inputBindings, fallbackEvents
 
 
 def _generateActivityCount(

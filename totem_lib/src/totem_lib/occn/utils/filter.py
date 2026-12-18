@@ -97,95 +97,83 @@ def filter4(input_marker_groups, output_marker_groups, threshold, activity_count
             key=lambda marker_group: (-marker_group.support_count, _canonical_key(marker_group)),
         )
 
-    def getSubsequentInputMarkerGroups(most_frequent_marker_group, activity):
+    def counterpart(marker_group, activity, side):
         """
-        For every marker in *most_frequent_marker_group* (which belongs to an
-        **output** marker group of *activity*) look up the corresponding input
-        marker groups of the marker's successor activity.
-        Keeps only the most frequent ones and adds them to the
-        *filtered_input_marker_groups* structure.
-
-        Parameters
-        ----------
-        most_frequent_marker_group : OCCausalNet.MarkerGroup
-        activity : str
+        Yields, per marker of *marker_group* (a group of *activity* on *side*,
+        "output" or "input"), the related activity and its most frequent group
+        on the opposite side that holds a marker back to *activity* for the
+        same object type. Related activities without groups on that side (the
+        synthetic START_/END_ activities) are skipped.
         """
-        for marker in most_frequent_marker_group.markers:
-            succ_activity = marker.related_activity
-            if succ_activity in input_marker_groups.keys():
-                possible_input_marker_groups = [
-                    x
-                    for x in input_marker_groups[succ_activity]
-                    if (activity, marker.object_type)
-                    in [(y.related_activity, y.object_type) for y in x.markers]
-                ]
-                most_frequent_marker_group = getMostFrequent(possible_input_marker_groups)
-                addToFilteredInputMarkerGroups(most_frequent_marker_group, succ_activity)
+        other_groups = input_marker_groups if side == "output" else output_marker_groups
+        for marker in marker_group.markers:
+            related = marker.related_activity
+            if related in other_groups:
+                key = (side, related, activity, marker.object_type)
+                if key not in best_counterpart:
+                    candidates = [
+                        x
+                        for x in other_groups[related]
+                        if (activity, marker.object_type)
+                        in [(y.related_activity, y.object_type) for y in x.markers]
+                    ]
+                    best_counterpart[key] = getMostFrequent(candidates)
+                yield best_counterpart[key], related
 
-    def addToFilteredOutputMarkerGroups(most_frequent_marker_group, activity):
+    # The counterpart depends only on the two activities, the object type and
+    # the side, not on the marker group asking: computing it once per key
+    # instead of once per marker took the filter on angular-github-commits
+    # from minutes to seconds.
+    best_counterpart = {}
+
+    filtered = {
+        "output": {act: [] for act in output_marker_groups.keys()},
+        "input": {act: [] for act in input_marker_groups.keys()},
+    }
+    seen = {"output": set(), "input": set()}
+
+    def add(marker_group, activity, side):
         """
-        Inserts *most_frequent_marker_group* into *filtered_output_marker_groups* and
-        triggers the recursive traversal to the input side.
+        Keeps *marker_group* of *activity* on *side* and repairs its markers:
+        every marker pulls in the most frequent counterpart group of its
+        related activity on the other side, which in turn repairs its own
+        markers, until nothing new is added.
 
-        Parameters
-        ----------
-        most_frequent_marker_group : OCCausalNet.MarkerGroup
-        activity : str
+        The traversal is depth-first like the recursive original (so the kept
+        groups come out in the same order) but runs on an explicit stack: on
+        large logs (windows-events) the repair chains are thousands of groups
+        long and overflowed Python's recursion limit.
         """
-        if most_frequent_marker_group not in filtered_output_marker_groups[activity]:
-            filtered_output_marker_groups[activity].append(most_frequent_marker_group)
-            getSubsequentInputMarkerGroups(most_frequent_marker_group, activity)
+        stack = []
 
-    def getSubsequentOutputMarkerGroups(most_frequent_marker_group, activity):
-        """
-        For every marker in *most_frequent_marker_group* (which belongs to an
-        **input** marker_group of *activity*) look up the corresponding output
-        marker groups of the marker's predecessor activity.
-        Keeps only the most frequent ones and adds them to the
-        *filtered_output_marker_groups* structure.
+        def keep(group, act, sd):
+            if (act, group) in seen[sd]:
+                return
+            seen[sd].add((act, group))
+            filtered[sd][act].append(group)
+            stack.append((counterpart(group, act, sd), sd))
 
-        Parameters
-        ----------
-        most_frequent_marker_group : OCCausalNet.MarkerGroup
-        activity : str
-        """
-        for marker in most_frequent_marker_group.markers:
-            pred_activity = marker.related_activity
-            if pred_activity in output_marker_groups.keys():
-                possible_output_marker_groups = [
-                    x
-                    for x in output_marker_groups[pred_activity]
-                    if (activity, marker.object_type)
-                    in [(y.related_activity, y.object_type) for y in x.markers]
-                ]
-                most_frequent_marker_group = getMostFrequent(possible_output_marker_groups)
-                addToFilteredOutputMarkerGroups(most_frequent_marker_group, pred_activity)
+        keep(marker_group, activity, side)
+        while stack:
+            pending, sd = stack[-1]
+            nxt = next(pending, None)
+            if nxt is None:
+                stack.pop()
+                continue
+            group, act = nxt
+            keep(group, act, "input" if sd == "output" else "output")
 
-    def addToFilteredInputMarkerGroups(most_frequent_marker_group, activity):
-        """
-        Inserts *most_frequent_marker_group* into *filtered_input_marker_groups* and
-        triggers the recursive traversal to the output side.
-
-        Parameters
-        ----------
-        most_frequent_marker_group : OCCausalNet.MarkerGroup
-        activity : str
-        """
-        if most_frequent_marker_group not in filtered_input_marker_groups[activity]:
-            filtered_input_marker_groups[activity].append(most_frequent_marker_group)
-            getSubsequentOutputMarkerGroups(most_frequent_marker_group, activity)
-
-    filtered_output_marker_groups = {act: [] for act in output_marker_groups.keys()}
-    filtered_input_marker_groups = {act: [] for act in input_marker_groups.keys()}
+    filtered_output_marker_groups = filtered["output"]
+    filtered_input_marker_groups = filtered["input"]
 
     for act in filtered_output_marker_groups.keys():
         filteredMarkerGroups = filterByTreshold(output_marker_groups[act], act)
         for marker_group in filteredMarkerGroups:
-            addToFilteredOutputMarkerGroups(marker_group, act)
+            add(marker_group, act, "output")
 
     for act in filtered_input_marker_groups.keys():
         filteredMarkerGroups = filterByTreshold(input_marker_groups[act], act)
         for marker_group in filteredMarkerGroups:
-            addToFilteredInputMarkerGroups(marker_group, act)
+            add(marker_group, act, "input")
 
     return filtered_input_marker_groups, filtered_output_marker_groups

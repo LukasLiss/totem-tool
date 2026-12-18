@@ -123,6 +123,8 @@ export interface OcdfgViewProps {
   layoutScope?: string;
   /** Show the layout button and panel. */
   layoutEditable?: boolean;
+  /** Push conformance deviations forward; see LanesCanvas for the modes. */
+  deviationEmphasis?: 'none' | 'greyscale';
   onSizeChange?: (size: OcdfgBoxSize) => void;
   /**
    * Where the animation card goes instead of the canvas' top right, e.g. an
@@ -166,6 +168,7 @@ export default function OcdfgView({
   saveLayout,
   layoutScope,
   layoutEditable = true,
+  deviationEmphasis = 'none',
   onSizeChange,
   animationHost = null,
   styleSwitchHost = null,
@@ -697,6 +700,7 @@ export default function OcdfgView({
           dimArcs={dimForTokens}
           onFocusChange={tokensShown ? setFocusArcs : undefined}
           hoverFocus={!recording}
+          deviationEmphasis={deviationEmphasis}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
           maxFitScale={detail ? 1 : 1.4}
