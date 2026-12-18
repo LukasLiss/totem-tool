@@ -9,13 +9,12 @@ it disagreed with the Polars importer and with its own JSON and XML readers,
 and OCCN nets discovered from the two backends differed in their names only.
 """
 
-import dataclasses
 import sqlite3
 from pathlib import Path
 
 import pytest
 
-from totem_lib import discover_occn, extract_occn_input, import_ocel
+from totem_lib import discover_occn, import_ocel
 from totem_lib.ocel import importer_db
 from totem_lib.ocel.importer_db import import_ocel_db
 
@@ -155,32 +154,15 @@ def test_sqlite_names_match_json_names_in_duckdb_importer(sqlite_reader):
     assert from_sqlite[2] == from_json[2]
 
 
-def _in_canonical_order(occn_input):
-    """The relations in one fixed order, whichever backend read them.
-
-    Discovery is sensitive to the order of events with equal timestamps, and
-    the two backends return rows in different orders. Fixing that order inside
-    ``extract_occn_input`` is a separate change; here it is fixed up front so
-    the test compares names only.
-    """
-    relations = (
-        occn_input.event_log_for_miner.drop_duplicates(["event_id", "object"])
-        .sort_values(["event_timestamp", "event_id", "object"], kind="stable", ignore_index=True)
-    )
-    return dataclasses.replace(occn_input, event_log_for_miner=relations)
-
-
 def test_occn_is_the_same_from_both_importers(sqlite_reader):
     """Found reviewing the OCCN crash fixes: identical relations, different nets."""
     path = str(TEST_DATA / "container_logistics.sqlite")
-    from_polars = _in_canonical_order(extract_occn_input(import_ocel(path)))
+    occn_polars = discover_occn(import_ocel(path), relativeOccuranceThreshold=0)
     ocel_db = import_ocel_db(path)
     try:
-        from_db = _in_canonical_order(extract_occn_input(ocel_db))
+        occn_db = discover_occn(ocel_db, relativeOccuranceThreshold=0)
     finally:
         ocel_db.close()
-    occn_polars = discover_occn(from_polars, relativeOccuranceThreshold=0)
-    occn_db = discover_occn(from_db, relativeOccuranceThreshold=0)
     assert "Register Customer Order" in occn_db.activities
     assert "Customer Order" in occn_db.object_types
     assert occn_db == occn_polars
