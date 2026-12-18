@@ -49,6 +49,7 @@ import type {
   Pt,
   RoutedArc,
   SelfLoop,
+  SelfLoopStyle,
   Side,
   Trunk,
   TypeSummary,
@@ -721,7 +722,10 @@ export function computeLayout(
   const groupMap = new Map<string, Group>();
   for (const a of arcs) {
     const tc = typedClass.get(a.id)!;
-    if (tc === "interleave" && opts.parallelArcs === "hidden") continue;
+    // Hidden parallel arcs: the model's only. A conformance deviation is
+    // always drawn, whatever the layout options say.
+    if (tc === "interleave" && opts.parallelArcs === "hidden" && !a.deviation)
+      continue;
     const rs = rank.get(a.source)!;
     const rt = rank.get(a.target)!;
     const cls: ArcClass =
@@ -2172,10 +2176,19 @@ export function computeLayout(
   }
 
   const selfLoops: SelfLoop[] = [];
-  if (opts.selfLoopStyle !== "hidden") {
+  // A deviating self loop is always drawn as a loop, so it keeps its dotted
+  // line and its count: "hidden" and "badge" are for the model's loops only,
+  // and a deviation then takes the corner ring, which reserves no space.
+  const loopStyleOf = (a: LabArc): SelfLoopStyle =>
+    a.deviation &&
+    (opts.selfLoopStyle === "hidden" || opts.selfLoopStyle === "badge")
+      ? "cornerRing"
+      : opts.selfLoopStyle;
+  {
     const byNode = new Map<string, LabArc[]>();
     for (const a of selfArcs) {
       if (!nodeItem.has(a.source)) continue;
+      if (loopStyleOf(a) === "hidden") continue;
       const list = byNode.get(a.source) ?? [];
       list.push(a);
       byNode.set(a.source, list);
@@ -2190,10 +2203,11 @@ export function computeLayout(
       const hh = flowSize(id) / 2;
       list.forEach((a, k) => {
         const width = widthOf(a.weight, a.type);
+        const style = loopStyleOf(a);
         let points: Pt[] = [];
         let center: Pt = { x: cx + hw, y: cy - hh };
         let radius = 0;
-        if (opts.selfLoopStyle === "cornerRing") {
+        if (style === "cornerRing") {
           radius = 7 + k * (5 + width);
           center = { x: cx + hw - 2, y: cy - hh + 2 };
           for (let i = 0; i <= 28; i++) {
@@ -2203,7 +2217,7 @@ export function computeLayout(
               y: center.y + radius * Math.sin(th),
             });
           }
-        } else if (opts.selfLoopStyle === "sideLoop") {
+        } else if (style === "sideLoop") {
           const side = selfSide(id, a.type);
           const sideKey = `${id}\u0001${side > 0 ? "right" : "left"}`;
           const L = 20 + k * (9 + width);
@@ -2234,7 +2248,7 @@ export function computeLayout(
           weight: a.weight,
           avgLeadTime: a.avgLeadTime,
           width,
-          style: opts.selfLoopStyle,
+          style,
           points,
           center,
           radius,

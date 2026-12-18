@@ -80,10 +80,14 @@ at either end.
 The two self-loop cases are checked **in that order** — the paper checks `a` first, and when
 `a == b` the choice is visible.
 
-A model move becomes a double-line arc from the previous anchor to the next, recording the
+A model move becomes an arc from the previous anchor to the next, recording the
 nodes it bypassed. The paper gives no rule for a *chain* of model moves; here every model move
 between the same pair of anchors collapses into **one** arc listing every skipped node, because
 drawing one arc per skipped node would multiply a single deviation into several.
+
+Hovering a deviation names the activity behind it — `skipped_nodes` for a model move,
+`activities` for a log move — because the arc is anchored between the moves that *matched* and
+so never points at the offending node itself.
 
 Each arc carries both an **object** count and an **event** count. The paper labels event
 counts in Fig. 5(g) and object counts in its case study; the UI shows objects on the arc and
@@ -123,13 +127,30 @@ Conformance), `OcdfgAssetSelector`, `useOcdfgConformanceWorkflow`, `visualizatio
 
 The canvas is the **existing** OC-DFG renderer (`react_component/ocdfg-layout/`), which is
 bespoke SVG, not React Flow. `assetToLabGraph` builds a `LabGraph` from the stored model and
-appends the deviations as arcs carrying `ArcDeviation`; `LabCanvas`'s `ArcShape` draws a log
-move dotted and a model move as a wide stroke with a background-coloured core (the double-line
-trick the OCPN editor uses for variable arcs), both in the object type's colour.
+appends the deviations as arcs carrying `ArcDeviation`; `LanesCanvas`'s `ArcShape` draws a log
+move **dotted** and a model move **solid with a dark casing** (a slate-800 outline under the
+coloured line), both in a brightened (`vivid`, `deviationColors.ts`) version of the object
+type's colour and at full opacity, so they carry against the model. The casing tells a model
+move from the solid model arcs by shape, not by colour alone. `vivid` raises the saturation and
+then lowers the lightness until the colour has at least **3:1** contrast against white (the WCAG
+minimum for graphics), so light types (lime, green, amber, cyan) do not fade into the pale grey
+model. A deviation is never styled as a parallel ("interleave") arc: no dash, no dimming.
+
+`deviationEmphasis` controls how far the model is pushed back. The conformance view always
+asks for `greyscale`, which renders every model arc and node in grey so only the deviations
+carry colour; `none` is the ordinary per-type colouring and stays the default, so the OC-DFG
+discovery views are unaffected. Under `greyscale` the lane titles and start/end labels keep the
+type colour, darkened to at least 4.5:1 (`readableOnWhite`), so they stay legible.
+Deviations are rendered in a sibling SVG group **outside** the one the token animation fades,
+so pressing play dims the model and leaves the deviations at full strength.
 
 Deviation arcs are **exempt from the coverage and weight sliders** (`filterGraph`): a deviation
 is usually rare by definition, so the sliders would hide exactly what the view exists to show.
-Only hiding its object type hides it.
+Only hiding its object type hides it. Likewise `computeLayout` keeps them under the layout
+options that hide arcs: `parallelArcs: 'hidden'` hides only model arcs, and under
+`selfLoopStyle: 'hidden'` or `'badge'` a deviating self loop is drawn as a `cornerRing`, keeping
+its dotted line and its count. A deviation's count label follows hover focus like the arc, and
+the frequency labels (`arcLabels: 'frequency'`) skip deviations so they carry one number.
 
 ## Limitations, inherited from the method
 
