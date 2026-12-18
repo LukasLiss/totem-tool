@@ -34,6 +34,9 @@ a = Analysis(
         # runtime relative to sys._MEIPASS, which is what this destination is
         # relative to as well.
         ('backend/sample_data/container_logistics.duckdb', 'sample_data'),
+        # The start page's example projects (api/examples.py): examples.json
+        # and the .totem files under projects/.
+        ('backend/sample_data/examples', 'sample_data/examples'),
     ] + pulp_solver_files + tzdata_files,
     # openpyxl is imported lazily, only when an Excel log is read (flat_log.py).
     hiddenimports=simplejwt_hidden_imports + whitenoise_hidden_imports + ['tzdata', 'openpyxl'],

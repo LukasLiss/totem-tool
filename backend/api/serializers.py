@@ -239,11 +239,16 @@ class EventLogSerializer(serializers.ModelSerializer):
      display_name = serializers.CharField(
          source="project.display_name", read_only=True
      )
+     # Non-empty while the project is a user's copy of a shipped example
+     # (api/examples.py); the frontend shows it read only until it is added.
+     example_id = serializers.CharField(
+         source="project.example_id", read_only=True
+     )
 
      class Meta:
         #not including user to ensure security
         model = EventLog
-        fields = ["id", "project", "display_name", "file", "uploaded_at"]
+        fields = ["id", "project", "display_name", "example_id", "file", "uploaded_at"]
         read_only_fields = ["project", "uploaded_at"]
 
 

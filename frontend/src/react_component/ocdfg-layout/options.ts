@@ -2,7 +2,7 @@
  * The option catalogue of the layout lab: every swappable aspect with its
  * variants, the defaults and a few hand-picked presets.
  */
-import type { LayoutOptions } from './types';
+import type { LayoutOptions, MapStyle } from './types';
 
 export interface Choice<V extends string = string> {
   value: V;
@@ -19,6 +19,47 @@ export interface Aspect {
 }
 
 export type AspectGroup = 'Structure' | 'Object types' | 'Arcs' | 'Look';
+
+/**
+ * Which options each map style offers (layout panel, dashboard settings).
+ * The metro map reads only these (besides the legend's data filters,
+ * DATA_OPTIONS); the lanes read every option but `METRO_ONLY_OPTIONS`.
+ */
+export const METRO_OPTIONS = [
+  'blockDetection',
+  'blockNoise',
+  'flowMethod',
+  'parallelArcs',
+  'metroWidthScope',
+  'showFrequencies',
+] as const satisfies ReadonlyArray<keyof LayoutOptions>;
+
+/** Options about which data is shown, not how: the views' legends own them (never stored with the layout). */
+export const DATA_OPTIONS = ['hiddenTypes', 'variantCoverage', 'arcThreshold'] as const satisfies ReadonlyArray<keyof LayoutOptions>;
+
+/** Everything the metro layout reads: a change of any of them lays the map out again. */
+export const METRO_LAYOUT_OPTIONS = [...METRO_OPTIONS, ...DATA_OPTIONS] as const;
+export type MetroLayoutOption = (typeof METRO_LAYOUT_OPTIONS)[number];
+
+/**
+ * The metro map's options in its "Advanced" section of the layout panel (not
+ * in the dashboard settings), as the lanes keep them under their "Advanced".
+ */
+export const METRO_ADVANCED_OPTIONS = new Set<keyof LayoutOptions>(['blockDetection', 'blockNoise', 'flowMethod', 'parallelArcs']);
+
+/** Options only the metro map reads: never offered with the lanes (panel, gallery, export legend). */
+export const METRO_ONLY_OPTIONS = new Set<keyof LayoutOptions>(['metroWidthScope']);
+
+/** The lanes' main settings, shown outside "Advanced" in the layout panel. */
+export const LANES_MAIN_OPTIONS = new Set<keyof LayoutOptions>([
+  'direction',
+  'laneOrder',
+  'showFrequencies',
+  'arcLabels',
+]);
+
+/** The aspects (selects) the metro style follows; the others only shape the lanes style. */
+export const METRO_ASPECTS = new Set<string>(METRO_OPTIONS);
 
 export const ASPECTS: Aspect[] = [
   // ------------------------------------------------------------- Structure
@@ -97,6 +138,11 @@ export const ASPECTS: Aspect[] = [
     group: 'Object types',
     choices: [
       { value: 'lanes', label: 'Strict lanes', hint: 'Each type keeps its own column; shared activities sit between their types.' },
+      {
+        value: 'columns',
+        label: 'Columns (straight main flows)',
+        hint: "Activities stand in fixed columns inside their lane; each type's main flow is one straight column. A shared activity stands in the lane of a type whose main flow passes it; each type's arcs enter and leave in its stretch of the node's stripe. Detours run on the side away from the type's loop-backs; parallel arcs in both directions share one line with two heads; terminals carry no name when the lane titles show. Replaces 'Shared activities', 'Arcs of several types' and the flow-side ports of 'Ports on a side'.",
+      },
       { value: 'lanesBarycenter', label: 'Lanes + barycentre', hint: 'Lane positions blended with the neighbours\' positions to reduce crossings.' },
       { value: 'sugiyama', label: 'Sugiyama (no lanes)', hint: 'Classic barycentre crossing minimisation, lanes only as start order.' },
     ],
@@ -130,6 +176,11 @@ export const ASPECTS: Aspect[] = [
       { value: 'left', label: 'Left side', hint: 'Redo parts and loop-back channels on the left of the flow.' },
       { value: 'outer', label: 'Outer side', hint: 'Away from the middle of the drawing.' },
       { value: 'inner', label: 'Inner side', hint: 'Towards the middle of the drawing.' },
+      {
+        value: 'quiet',
+        label: 'Quieter side',
+        hint: 'Columns: towards the neighbouring lane that fewer lines and activities cross into near the loops. Otherwise like the outer side.',
+      },
     ],
   },
   // ------------------------------------------------------------------ Arcs
@@ -231,6 +282,23 @@ export const ASPECTS: Aspect[] = [
     ],
   },
   {
+    key: 'metroWidthScope',
+    label: 'Line width scale',
+    group: 'Arcs',
+    choices: [
+      {
+        value: 'type',
+        label: 'Within each object type',
+        hint: "Every object type's busiest line is the widest: compare lines of one type.",
+      },
+      {
+        value: 'map',
+        label: 'Across the whole map',
+        hint: 'One scale for all lines: compare lines of different types; rare types get thin lines.',
+      },
+    ],
+  },
+  {
     key: 'arrowStyle',
     label: 'Arrow head',
     group: 'Arcs',
@@ -241,6 +309,11 @@ export const ASPECTS: Aspect[] = [
       { value: 'circle', label: 'Dot', hint: 'Dot at the target.' },
       { value: 'chevrons', label: 'Chevrons along the arc', hint: 'Small chevrons repeated along the arc, no head.' },
       { value: 'tapered', label: 'Tapered arc', hint: 'The arc gets thinner towards its target.' },
+      {
+        value: 'plug',
+        label: 'Small, one size',
+        hint: "A small head of one size on every arc and self loop, however thick the line. With the column placement it points into the arc's type colour on the node's stripe.",
+      },
       { value: 'none', label: 'None', hint: 'Direction only from the layout.' },
     ],
   },
@@ -270,8 +343,21 @@ export const ASPECTS: Aspect[] = [
   },
 ];
 
-/** Project view-settings key of the analysis/overview OC-DFG layout. */
+/** The map styles, for the layout panel's switch and the view's quick switch. */
+export const MAP_STYLES: Array<{ value: MapStyle; label: string; hint: string }> = [
+  { value: 'lanes', label: 'Lanes', hint: 'Activities in lanes per object type; more layout options under Advanced.' },
+  {
+    value: 'metro',
+    label: 'Metro',
+    hint: 'A metro map: one station per activity, one line per object type, every arc on a track of its own. Always top to bottom.',
+  },
+];
+
+/** Project view-settings key of the analysis OC-DFG layout (it was shared with the overview's before). */
 export const OCDFG_PROJECT_LAYOUT_KEY = 'ocdfg-variants';
+
+/** Project view-settings key of the overview's OC-DFG layout: each view keeps its own (style included). */
+export const OCDFG_OVERVIEW_LAYOUT_KEY = 'ocdfg-overview';
 
 /** Width of the layout panel of an OC-DFG view (px). */
 export const LAYOUT_PANEL_WIDTH = 320;
@@ -296,13 +382,18 @@ export const NUMERIC_BOUNDS = {
 export type NumericOption = keyof typeof NUMERIC_BOUNDS;
 
 /** Switches among the options. */
-export const BOOLEAN_OPTIONS = ['mergePoints', 'arcHalo', 'arcDurationShade', 'fitNodeWidth', 'showFrequencies', 'showLanes', 'showRanks'] as const satisfies ReadonlyArray<keyof LayoutOptions>;
+export const BOOLEAN_OPTIONS = ['mergePoints', 'arcHalo', 'fitNodeWidth', 'showFrequencies', 'showLanes', 'showRanks'] as const satisfies ReadonlyArray<keyof LayoutOptions>;
 
 export const ASPECT_BY_KEY: Partial<Record<keyof LayoutOptions, Aspect>> = Object.fromEntries(
   ASPECTS.map((a) => [a.key, a]),
 );
 
+/**
+ * The defaults: the "Clean lanes" look (lanes and blocks on a column grid,
+ * see PRESETS) in the lanes style.
+ */
 export const DEFAULT_OPTIONS: LayoutOptions = {
+  mapStyle: 'lanes',
   direction: 'TB',
   flowMethod: 'blocks',
   blockDetection: 'light',
@@ -311,10 +402,10 @@ export const DEFAULT_OPTIONS: LayoutOptions = {
   terminalPlacement: 'laneTop',
   laneOrder: 'minSpan',
   manualLaneOrder: [],
-  crossPlacement: 'lanes',
+  crossPlacement: 'columns',
   sharedPlacement: 'centroid',
   branchPlacement: 'mainStraight',
-  loopSide: 'outer',
+  loopSide: 'quiet',
   edgeStyle: 'bezier',
   cornerRadius: 10,
   backArcStyle: 'sideChannel',
@@ -326,21 +417,21 @@ export const DEFAULT_OPTIONS: LayoutOptions = {
   selfLoopStyle: 'sideLoop',
   widthScale: 'sqrt',
   widthNormalization: 'perType',
-  minWidth: 1.2,
-  maxWidth: 6,
-  arrowStyle: 'triangle',
-  arrowSize: 1,
+  metroWidthScope: 'type',
+  minWidth: 0.8,
+  maxWidth: 4.5,
+  arrowStyle: 'plug',
+  arrowSize: 0.8,
   arcHalo: true,
   arcOpacity: 0.9,
   arcLabels: 'none',
-  arcDurationShade: false,
   nodeStyle: 'box',
   terminalStyle: 'circle',
-  fitNodeWidth: true,
+  fitNodeWidth: false,
   showFrequencies: true,
-  rankGap: 56,
-  nodeGap: 28,
-  laneGap: 48,
+  rankGap: 64,
+  nodeGap: 44,
+  laneGap: 56,
   trackGap: 5,
   showLanes: true,
   showRanks: false,
@@ -356,36 +447,42 @@ export interface Preset {
   options: Partial<LayoutOptions>;
 }
 
+/**
+ * Strict lanes, the defaults before "Clean lanes" took their place: the
+ * other presets build on them, so each keeps the look it was made with.
+ */
+const STRICT_LANES: Partial<LayoutOptions> = {
+  crossPlacement: 'lanes',
+  loopSide: 'outer',
+  minWidth: 1.2,
+  maxWidth: 6,
+  arrowStyle: 'triangle',
+  arrowSize: 1,
+  fitNodeWidth: true,
+  rankGap: 56,
+  nodeGap: 28,
+  laneGap: 48,
+};
+
 export const PRESETS: Preset[] = [
   {
-    id: 'default',
-    label: 'Lanes & blocks',
-    description: 'The proposed default: one lane per type, block structure, loops in side channels, highways.',
+    id: 'clean',
+    label: 'Clean lanes (default)',
+    description: "Lanes & blocks on a column grid: each type's main flow runs in one straight column, shared activities stand in a home lane, arcs enter in their type's colour. Finer lines and heads, more room around the activities for self loops.",
     options: {},
   },
   {
-    id: 'metro',
-    label: 'Metro map',
-    description: 'Subway routing, one track per type through every station, highways and terminus bars.',
-    options: {
-      edgeStyle: 'octilinear',
-      portSpread: 'byType',
-      bundling: 'highway',
-      nodeStyle: 'station',
-      terminalStyle: 'bar',
-      widthScale: 'constant',
-      minWidth: 3,
-      maxWidth: 3,
-      arrowStyle: 'chevrons',
-      trackGap: 4,
-      selfLoopStyle: 'sideLoop',
-    },
+    id: 'lanes',
+    label: 'Lanes & blocks',
+    description: 'One lane per type, block structure, loops in side channels, highways.',
+    options: { ...STRICT_LANES },
   },
   {
     id: 'orthogonal',
     label: 'Engineering',
     description: 'Orthogonal arcs on their own tracks, top-in/bottom-out, merge points.',
     options: {
+      ...STRICT_LANES,
       edgeStyle: 'orthogonal',
       portMode: 'flowOnly',
       portSpread: 'byType',
@@ -401,6 +498,7 @@ export const PRESETS: Preset[] = [
     label: 'Classic Sugiyama',
     description: 'Baseline: no lanes, no blocks, back arcs through the layers.',
     options: {
+      ...STRICT_LANES,
       blockDetection: 'none',
       flowMethod: 'greedyFas',
       crossPlacement: 'sugiyama',
@@ -418,6 +516,7 @@ export const PRESETS: Preset[] = [
     label: 'Minimal ink',
     description: 'Labels only, thin merged arcs, tapered direction.',
     options: {
+      ...STRICT_LANES,
       nodeStyle: 'minimal',
       terminalStyle: 'dot',
       bundling: 'merged',
@@ -435,6 +534,7 @@ export const PRESETS: Preset[] = [
     label: 'Left to right',
     description: 'Horizontal flow with flow curves, loops breaking out on the outer side.',
     options: {
+      ...STRICT_LANES,
       direction: 'LR',
       edgeStyle: 'bezier',
       loopSide: 'outer',
@@ -453,6 +553,7 @@ export function withDefaults(partial: Partial<LayoutOptions> | null | undefined)
       (merged as unknown as Record<string, unknown>)[aspect.key] = DEFAULT_OPTIONS[aspect.key];
     }
   }
+  if (merged.mapStyle !== 'lanes' && merged.mapStyle !== 'metro') merged.mapStyle = DEFAULT_OPTIONS.mapStyle;
   if (!Array.isArray(merged.hiddenTypes)) merged.hiddenTypes = [];
   if (!Array.isArray(merged.manualLaneOrder)) merged.manualLaneOrder = [];
   return merged;

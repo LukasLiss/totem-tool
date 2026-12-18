@@ -21,6 +21,7 @@ import {
 } from "@/components/sql-widgets/chartLegendUtils";
 import { categoryFills, colorsDependOnLabels, previewColors, type ChartColors } from "@/components/sql-widgets/chartColors";
 import { useCategoryList } from "@/components/sql-widgets/chartSettingsUtils";
+import { useObjectTypeChartColors } from "@/components/sql-widgets/objectTypeChartColors";
 import PieChartSketch from "./PieChartSketch";
 import WidgetDraftTile from "./WidgetDraftTile";
 import PieChartSettingsDialog, { type PieChartSettings } from "./PieChartSettingsDialog";
@@ -189,17 +190,29 @@ const PieChartComponent: React.FC<ComponentProps> = ({
     groupRest: true,
   });
   const error = data.error;
+  const slices = React.useMemo(
+    () =>
+      labelColumn && valueColumn
+        ? limitCategories(rowsToCategories(data.rows, labelColumn, valueColumn), maxCategories)
+        : [],
+    [data.rows, labelColumn, valueColumn, maxCategories]
+  );
+  // "Object types" colors: the slices named exactly like an object type of the
+  // log (the sketch's categories in edit mode, the chart's otherwise).
+  const typeColors = useObjectTypeChartColors(
+    fileId,
+    colors,
+    (isEditMode ? sketchCategories.slices : slices).filter((slice) => !slice.other).map((slice) => slice.label)
+  );
   const chartData = React.useMemo(() => {
-    if (!labelColumn || !valueColumn) return [];
-    const slices = limitCategories(rowsToCategories(data.rows, labelColumn, valueColumn), maxCategories);
     // A pie chart always colors per category.
-    const fills = categoryFills(slices, { ...colors, mode: "category" });
+    const fills = categoryFills(slices, { ...colors, mode: "category" }, typeColors);
     return slices.map((slice, index): Record<string, unknown> => ({
       [labelColumn]: slice.label,
       [valueColumn]: slice.value,
       fill: fills[index],
     }));
-  }, [data.rows, labelColumn, valueColumn, colors, maxCategories]);
+  }, [slices, labelColumn, valueColumn, colors, typeColors]);
   // Categories in the query result, before grouping into "Other".
   const categoryCount = labelColumn && valueColumn ? data.rows.length : 0;
 
@@ -351,7 +364,7 @@ const PieChartComponent: React.FC<ComponentProps> = ({
             legendPosition={legendPosition}
             legendValues={legendValues}
             showCategoryCount={showCategoryCount}
-            colors={previewColors(colors, sketchCategories.slices.map((slice) => slice.label))}
+            colors={previewColors(colors, sketchCategories.slices.map((slice) => slice.label), typeColors)}
             className="h-full w-full"
           />
         }

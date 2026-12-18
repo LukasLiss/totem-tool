@@ -40,6 +40,7 @@ import { DashboardSettingsDialog } from "@/components/DashboardSettingsDialog";
 import { toast } from "sonner"
 import FilterChipStack from "@/components/FilterChipStack";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useExampleProject } from "@/components/example-project/exampleProjectContext";
 // Type-safe layout items
 // Removed initialWidgets - grid starts empty now
 
@@ -110,6 +111,7 @@ const GridContent: React.FC<{
     registerUnsavedChangesProbe,
   } = useContext(DashboardContext);
   const { isEditMode, setIsEditMode } = useGridMode();
+  const { requireOwnProject } = useExampleProject();
   // A phone shows the dashboard as one stacked column. Editing there would
   // save that column as the dashboard's layout, so it is view-only.
   const isMobile = useIsMobile();
@@ -581,7 +583,8 @@ const GridContent: React.FC<{
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => setIsEditMode(true)}
+            // In an example project: add it to the user's projects first.
+            onClick={() => requireOwnProject(() => setIsEditMode(true))}
             title="Edit dashboard"
           >
             <Pencil />

@@ -9,14 +9,31 @@
  * graph and reports its size so the surrounding box can follow it.
  */
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { LockIcon, MinusIcon, Play, PlusIcon, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
+import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
+import { lockButtonTitle, useCanvasLock } from '@/components/canvas/useCanvasLock';
+import { ChevronDown, Download, Loader2, LockIcon, MinusIcon, Play, PlusIcon, Route, ScanIcon, SlidersHorizontal, UnlockIcon } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
+import { downloadBlob, downloadSvgView, exportFileName } from '@/components/canvas/exportImage';
+import { recordSvgAnimation } from '@/components/canvas/exportVideo';
+import { fmtPlaybackStamp } from '@/components/canvas/playback';
+import { ocdfgExportLegend } from './ocdfgExportLegend';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { ExportPanel } from '@/components/canvas/ExportPanel';
+import { CANVAS_PANEL_SHELL } from '@/components/canvas/panelHeader';
 import { PillToggle } from '@/components/canvas/PillToggle';
 import { useFadeIn } from '@/components/canvas/fadeIn';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import SaveModelAssetButton from '@/components/SaveModelAssetDialog';
 import { ControlPill, type PillRegion, type PillSpot } from '@/components/canvas/ControlPill';
-import { roomBelowForPill } from '@/components/canvas/pillSpots';
+import { panelAtPill, roomBelowForPill } from '@/components/canvas/pillSpots';
 import { FIT_GAP, pillRect, TITLE_LEGEND_GAP, type FitRect } from './fitMargins';
 import { ObjectTypePanel } from '@/components/canvas/ObjectTypePanel';
 import { useLegendCollapsed } from '@/components/canvas/legendStart';
@@ -24,15 +41,20 @@ import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 import OcdfgLayoutStatusCard from '../OcdfgLayoutStatusCard';
 import Gallery from './Gallery';
 import { subgraph } from './graph';
-import LabCanvas, { type LabCanvasHandle } from './LabCanvas';
+import LanesCanvas, { type LanesCanvasHandle } from './LanesCanvas';
 import LayoutPanel from './LayoutPanel';
 import { computeLayout } from './layout';
-import { LAYOUT_PANEL_WIDTH, MAX_AUTO_LAYOUT_ARCS, type Aspect } from './options';
+import { LAYOUT_PANEL_WIDTH, MAP_STYLES, MAX_AUTO_LAYOUT_ARCS, type Aspect } from './options';
 import type { LabGraph, LayoutOptions, LayoutResult } from './types';
 import { useLayoutExtras } from './useLayoutExtras';
 import { useLayoutOptions, type SaveLayout } from './useLayoutOptions';
-import AnimationPanel from './AnimationPanel';
+import AnimationPanel, { type AnimationControl } from './AnimationPanel';
+import { arcPaths, metroArcPaths } from './tokenAnimation';
+import { metroAnimationEffects } from './metro/metroPulses';
+import { lanesAnimationEffects } from './lanesFlashes';
 import { useOcdfgFlows } from './useOcdfgFlows';
+import MetroDfgCanvas from './metro/MetroDfgCanvas';
+import { useMetroDfgLayout } from './metro/useMetroDfgLayout';
 
 /** How far the legend column reaches from the left edge: its 16 px offset plus the panel's widest 280 px. */
 const LEGEND_PANEL_REACH = 16 + 280;
@@ -50,7 +72,30 @@ const HELD_CARD_BOX = { width: 280, height: 150 };
  * pixels the host takes as is (the held graph's card).
  */
 export type OcdfgBoxSize = { width: number; height: number; screen?: boolean };
-/** Free places for the control pill: the legend holds the top left, the animation panel the top right. */
+/** What the DFG's exports carry below the map: nothing, or the legend (the handover also has settings). */
+type OcdfgExportDetail = 'graph' | 'legend';
+const OCDFG_EXPORT_DETAILS: ReadonlyArray<{ value: OcdfgExportDetail; label: string }> = [
+  { value: 'graph', label: 'Graph only' },
+  { value: 'legend', label: 'Legend' },
+];
+/** Longest video the export records (at the playback's speed). */
+const MAX_VIDEO_SECONDS = 600;
+function fmtVideoLength(seconds: number) {
+  const s = Math.round(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`;
+}
+/** Distance of the style switch (top right) from the canvas' edges, without a host. */
+const STYLE_SWITCH_EDGE = 16;
+/** Height of the style switch (h-7), as the process areas' source chip. */
+const STYLE_SWITCH_HEIGHT = 28;
+/** Space between the style switch and the animation card below it. */
+const STYLE_SWITCH_GAP = 8;
+/** Where the animation card starts below the style switch on the canvas. */
+const BELOW_STYLE_SWITCH = STYLE_SWITCH_EDGE + STYLE_SWITCH_HEIGHT + STYLE_SWITCH_GAP;
+/** The style switch's look: the process areas' source chip (ProcessArea). */
+const STYLE_SWITCH_CLASS =
+  'flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background/90 px-2.5 text-xs text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground disabled:opacity-50';
+/** Free places for the control pill: the legend holds the top left, the style switch and the animation panel the top right. */
 const OCDFG_PILL_SPOTS: readonly PillSpot[] = ['bottom-left', 'bottom-right', 'left', 'right'];
 
 export interface OcdfgViewProps {
@@ -78,7 +123,25 @@ export interface OcdfgViewProps {
   layoutScope?: string;
   /** Show the layout button and panel. */
   layoutEditable?: boolean;
+  /** Push conformance deviations forward; see LanesCanvas for the modes. */
+  deviationEmphasis?: 'none' | 'greyscale';
   onSizeChange?: (size: OcdfgBoxSize) => void;
+  /**
+   * Where the animation card goes instead of the canvas' top right, e.g. an
+   * overlay over the analysis card, so it sits in its header.
+   */
+  animationHost?: HTMLElement | null;
+  /**
+   * Where the quick Lanes/Metro switch goes instead of the canvas' top right,
+   * e.g. the card header's action slot, as the process areas' source chip.
+   */
+  styleSwitchHost?: HTMLElement | null;
+  /**
+   * Lanes style only: no Lanes/Metro switch (quick switch or layout panel),
+   * and the lanes style whatever the options say. For views whose drawing
+   * only the lanes canvas knows, e.g. the conformance deviations.
+   */
+  lanesOnly?: boolean;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
 }
@@ -105,15 +168,23 @@ export default function OcdfgView({
   saveLayout,
   layoutScope,
   layoutEditable = true,
+  deviationEmphasis = 'none',
   onSizeChange,
+  animationHost = null,
+  styleSwitchHost = null,
+  lanesOnly = false,
   children,
 }: OcdfgViewProps) {
   const detail = variant === 'detail';
   const chrome = !detail && showControls;
-  const canvasRef = useRef<LabCanvasHandle>(null);
+  const canvasRef = useRef<LanesCanvasHandle>(null);
 
   // --- layout options -------------------------------------------------------
-  const { options, update, reset } = useLayoutOptions(layoutDefaults, storedLayout, saveLayout, layoutScope);
+  const { options: chosenOptions, update, reset } = useLayoutOptions(layoutDefaults, storedLayout, saveLayout, layoutScope);
+  const options = useMemo(
+    () => (lanesOnly && chosenOptions.mapStyle !== 'lanes' ? { ...chosenOptions, mapStyle: 'lanes' as const } : chosenOptions),
+    [lanesOnly, chosenOptions],
+  );
   const deferredOptions = useDeferredValue(options);
   const [panelOpen, setPanelOpen] = useState(false);
   const [galleryAspect, setGalleryAspect] = useState<Aspect | null>(null);
@@ -179,16 +250,21 @@ export default function OcdfgView({
   const arcCount = visibleGraph?.arcs.length ?? 0;
   const [approvedGraph, setApprovedGraph] = useState<LabGraph | null>(null);
   const held = arcCount > MAX_AUTO_LAYOUT_ARCS && approvedGraph !== graph;
+  // The map style: the lanes layout (computeLayout) or the metro map (rows and columns, metroGridLayout).
+  const metro = deferredOptions.mapStyle === 'metro';
   const layout = useMemo((): { result: LayoutResult | null; error?: string } => {
-    if (!visibleGraph || held) return { result: null };
+    if (!visibleGraph || held || metro) return { result: null };
     try {
       return { result: computeLayout(visibleGraph, deferredOptions, extras) };
     } catch (e) {
       console.error('OC-DFG layout failed', e);
       return { result: null, error: e instanceof Error ? e.message : String(e) };
     }
-  }, [visibleGraph, held, deferredOptions, extras]);
+  }, [visibleGraph, held, metro, deferredOptions, extras]);
   const result = layout.result;
+  const metroState = useMetroDfgLayout(metro && !held ? visibleGraph : null, deferredOptions, extras);
+  const metroLayout = metro ? metroState.layout : null;
+  const layoutError = metro ? (metroState.status === 'error' ? metroState.message : undefined) : layout.error;
 
   // The drill-down boxes take their size from the graph.
   const onSizeChangeRef = useRef(onSizeChange);
@@ -200,6 +276,12 @@ export default function OcdfgView({
     if (held) {
       // Not laid out: the box makes room for the card instead.
       size = { ...HELD_CARD_BOX, screen: true };
+    } else if (metroLayout) {
+      if (metroLayout.stations.length === 0) return;
+      size = {
+        width: Math.ceil(metroLayout.width + 2 * DETAIL_PADDING),
+        height: Math.ceil(metroLayout.height + 2 * DETAIL_PADDING),
+      };
     } else {
       if (!result || result.nodes.length === 0) return;
       const b = result.bounds;
@@ -212,10 +294,9 @@ export default function OcdfgView({
     if (key === lastSize.current) return;
     lastSize.current = key;
     onSizeChangeRef.current(size);
-  }, [result, held]);
+  }, [result, metroLayout, held]);
 
   // --- toolbar state ----------------------------------------------------------
-  const [locked, setLocked] = useState(initialInteractionLocked);
   // The token animation's panel, opened from the pill; starts closed.
   const [animationOpen, setAnimationOpen] = useState(false);
   // The fit mode: on until the user zooms or pans, on again with the fit button.
@@ -226,7 +307,8 @@ export default function OcdfgView({
   const legendRoomBelow = roomBelowForPill(pillRegion, true, { reach: LEGEND_PANEL_REACH });
 
   // --- token animation: objects replaying the log on their arcs ---------------
-  // Its steps are only loaded while it is switched on.
+  // Its steps are only loaded while it is switched on. On the lanes and on
+  // the metro map alike: the tokens run along the arcs as drawn.
   const canAnimateTokens = chrome && fileId != null;
   const [tokensOn, setTokensOn] = useState(false);
   const tokenLayer = useRef<SVGGElement | null>(null);
@@ -237,6 +319,27 @@ export default function OcdfgView({
     localFilterParams,
     variantRanks: sliderMode === 'variants',
   });
+  const tokensShown = tokensOn && canAnimateTokens;
+  const tokenPaths = useMemo(
+    () => (!tokensShown ? null : metroLayout ? metroArcPaths(metroLayout) : result ? arcPaths(result) : null),
+    [tokensShown, metroLayout, result],
+  );
+  const dimForTokens = tokensShown && flows.status === 'ready' && flows.tokens.count > 0;
+  // The hover highlight (shared by both canvases, hoverFocus): the tokens and flashes fade with the lines.
+  const [focusArcs, setFocusArcs] = useState<ReadonlySet<string> | null>(null);
+  // The start and end places flash (terminalFlashes); on the metro map the self loops count too (metroPulses).
+  const pulseLayer = useRef<SVGGElement | null>(null);
+  const tokenEffects = useMemo(
+    () =>
+      !tokensShown
+        ? null
+        : metroLayout
+          ? metroAnimationEffects(metroLayout, colors, pulseLayer)
+          : result
+            ? lanesAnimationEffects(result, pulseLayer)
+            : null,
+    [tokensShown, metroLayout, result, colors],
+  );
   const [hoverType, setHoverType] = useState<string | null>(null);
 
   // --- per-type filter, folded into the object type panel ----------------------
@@ -277,6 +380,130 @@ export default function OcdfgView({
       ? { text: `≥ ${value}`, active: value > 0 }
       : { text: `${value}/${max}`, active: value < max };
   };
+  /** The export's legend: the map's types (and filters) and settings. */
+  const legendForExport = () => {
+    const arcs = metroLayout ? metroLayout.arcs : result?.arcs;
+    return arcs
+      ? ocdfgExportLegend({
+          types,
+          colors,
+          drawn: new Set(arcs.map((a) => a.type)),
+          style: metroLayout ? 'metro' : 'lanes',
+          sliderMode,
+          slider: (t) => (sliderMax[t] === undefined ? null : { value: sliderOf(t), max: sliderMax[t] }),
+          options: deferredOptions,
+          // The flashes are part of the picture only while the animation runs.
+          flashSeconds: canRecord ? (animationControl.current?.flashSeconds() ?? null) : null,
+        })
+      : null;
+  };
+  /** Stamp exports with the animation's moment (bottom right; in the legend strip when there is one). */
+  const [includeTimestamp, setIncludeTimestamp] = useState(false);
+  /** Download the map (metro or lanes) as on screen; with the legend below it. */
+  const downloadView = (withLegend: boolean) => {
+    const svg = canvasRef.current?.svg();
+    if (!svg) return;
+    const control = animationControl.current;
+    downloadSvgView(svg, 'ocdfg', 'png', {
+      legend: withLegend ? legendForExport() : null,
+      timestamp: includeTimestamp && canRecord && control ? fmtPlaybackStamp(control.time()) : null,
+    }).catch((err) => {
+      console.error(err);
+      toast.error('Export failed');
+    });
+  };
+
+  // --- video export -------------------------------------------------------------
+  const animationControl = useRef<AnimationControl | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [videoFps, setVideoFps] = useState(30);
+  /** The download panel (ExportPanel) and what its exports carry. */
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportDetail, setExportDetail] = useState<OcdfgExportDetail>('legend');
+  /** The video's length at the playback's speed, read when the download menu opens. */
+  const [videoSeconds, setVideoSeconds] = useState<number | null>(null);
+  const canRecord = dimForTokens;
+  /** How long the animation plays at the playback's speed: the video's length. */
+  const videoLengthOf = (control: AnimationControl) =>
+    (control.timeline.end - control.timeline.start) / Math.max(control.speed(), 1e-9);
+  /**
+   * Record the animation from its start to its end at the playback's speed, as
+   * the map shows it (with the legend below it). Meanwhile the hover highlights
+   * are off, so the video shows every line.
+   */
+  const recordVideo = async (withLegend: boolean) => {
+    const svg = canvasRef.current?.svg();
+    const control = animationControl.current;
+    if (!svg || !control || recording) return;
+    const { start, end } = control.timeline;
+    const seconds = videoLengthOf(control);
+    if (seconds > MAX_VIDEO_SECONDS) {
+      toast.error(`At this speed the video would last ${fmtVideoLength(seconds)}: speed the animation up first.`);
+      return;
+    }
+    const fps = videoFps;
+    const frames = Math.max(2, Math.round(seconds * fps));
+    const resumeAt = control.time();
+    control.pause();
+    const abort = new AbortController();
+    // The playback card turns into the recorder: open it, and close it after if it was closed.
+    const wasOpen = animationOpen;
+    setAnimationOpen(true);
+    setPanelOpen(false);
+    const id = 'ocdfg-video';
+    // Once Cancel is clicked the toast says so until the recording has stopped.
+    let cancelling = false;
+    const progress = (pct: number) => {
+      if (cancelling) return;
+      toast.loading(`Recording a ${fmtVideoLength(seconds)} video… ${pct} %`, {
+        id,
+        duration: Infinity,
+        action: {
+          label: 'Cancel',
+          onClick: (e) => {
+            // The toast stays open (it closes on its action otherwise).
+            e.preventDefault();
+            cancelling = true;
+            toast.loading('Cancelling the recording…', { id, duration: Infinity, action: undefined });
+            abort.abort();
+          },
+        },
+      });
+    };
+    progress(0);
+    setRecording(true);
+    // Let the highlights clear from the map before the first frame.
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    let lastPct = 0;
+    try {
+      const { blob, ext } = await recordSvgAnimation(svg, {
+        frames,
+        fps,
+        drawFrame: (i) => control.drawAt(start + ((end - start) * i) / (frames - 1)),
+        legend: withLegend ? legendForExport() : null,
+        timestamp: includeTimestamp ? (i) => fmtPlaybackStamp(start + ((end - start) * i) / (frames - 1)) : null,
+        signal: abort.signal,
+        onProgress: (f) => {
+          const pct = Math.floor(f * 100);
+          if (pct !== lastPct) progress((lastPct = pct));
+        },
+      });
+      downloadBlob(blob, exportFileName('ocdfg-animation', ext));
+      toast.success('Video saved', { id, duration: 3000, action: undefined });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        // A success toast: a plain one replacing the loading toast kept its spinner.
+        toast.success('Recording cancelled', { id, duration: 3000, action: undefined });
+      } else {
+        console.error(err);
+        toast.error(err instanceof Error ? err.message : 'Video export failed', { id, duration: 5000, action: undefined });
+      }
+    } finally {
+      setRecording(false);
+      if (!wasOpen) setAnimationOpen(false);
+      control.drawAt(resumeAt);
+    }
+  };
   const resetTypeFilters = useCallback(
     () =>
       setSliderValue(() => {
@@ -295,6 +522,8 @@ export default function OcdfgView({
 
   const notes = [
     ...(result?.notes ?? []),
+    ...(metroLayout?.notes ?? []),
+    ...(metro && metroState.status === 'loading' ? ['Laying out the metro map…'] : []),
     ...(trees.status === 'loading' ? ['Running the inductive miner…'] : []),
     ...(trees.status === 'error' ? [`Inductive miner: ${trees.message}`] : []),
     ...(areas.status === 'loading' ? ['Computing the process areas…'] : []),
@@ -304,6 +533,9 @@ export default function OcdfgView({
   // The view's size, for the automatic fit and the legend's default; the
   // layout panel keeps the graph clear when there is room for that.
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  // The lock: the page scrolls over the graph; Ctrl/⌘ + wheel, a pinch and a double-click still reach it.
+  const lock = useCanvasLock(initialInteractionLocked);
+  const locked = lock.locked;
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const el = wrapRef.current;
@@ -351,6 +583,49 @@ export default function OcdfgView({
     // The legend swaps between its chip and its panel when it collapses.
   }, [chrome, titleShown, legendCollapsed, types.length]);
 
+  // The quick style switch: in its host (a card header) or top right on the
+  // canvas, where it is measured for the fit like the title.
+  const styleSwitchShown = editable && graph != null && !lanesOnly;
+  const styleSwitchOnCanvas = styleSwitchShown && !styleSwitchHost;
+  const styleSwitchRef = useRef<HTMLButtonElement | null>(null);
+  const [styleSwitchRect, setStyleSwitchRect] = useState<FitRect | null>(null);
+  useEffect(() => {
+    const el = styleSwitchRef.current;
+    if (!styleSwitchOnCanvas || !el || typeof ResizeObserver === 'undefined') {
+      setStyleSwitchRect(null);
+      return;
+    }
+    const measure = () => {
+      const next = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
+      setStyleSwitchRect((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    // Its left edge follows the canvas' width.
+    if (wrapRef.current) observer.observe(wrapRef.current);
+    return () => observer.disconnect();
+  }, [styleSwitchOnCanvas]);
+  // Both in the same card (switch in its header, animation card over it): the
+  // animation card starts below the switch.
+  const [hostedAnimationTop, setHostedAnimationTop] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const el = styleSwitchRef.current;
+    if (!styleSwitchShown || !styleSwitchHost || !animationHost || !el || typeof ResizeObserver === 'undefined') {
+      setHostedAnimationTop(undefined);
+      return;
+    }
+    const measure = () => {
+      const top = Math.round(el.getBoundingClientRect().bottom - animationHost.getBoundingClientRect().top + STYLE_SWITCH_GAP);
+      setHostedAnimationTop((prev) => (prev === top ? prev : top));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(animationHost);
+    return () => observer.disconnect();
+  }, [styleSwitchShown, styleSwitchHost, animationHost]);
+
   // The fit mode (the fit button pressed): the graph is placed clear of the
   // canvas controls (see bestFit: only the view, never the layout), centred
   // while it has room and moved or shrunk only as far as a control would
@@ -369,13 +644,15 @@ export default function OcdfgView({
             ? [legendCollapsed ? { ...chromeRects.legend, corner: true } : { ...chromeRects.legend, optional: true }]
             : []),
           ...(chrome && pillRegion ? [pillRect(pillRegion)] : []),
+          // The style switch: a chip in the header row, top right.
+          ...(styleSwitchOnCanvas && styleSwitchRect ? [{ ...styleSwitchRect, header: true }] : []),
         ];
-  const fitKey = `${options.direction}|${types.join(',')}`;
+  const fitKey = `${options.mapStyle}|${options.direction}|${types.join(',')}`;
 
   // The graph fades in the first time it appears for a log (fadeIn); kept
   // here, as the canvas goes while no type is shown and comes back after.
   const { hidden: fadeHidden, hideFirstFor, reveal: revealGraph } = useFadeIn();
-  const graphShown = Boolean(result && result.nodes.length > 0);
+  const graphShown = Boolean((result && result.nodes.length > 0) || (metroLayout && metroLayout.stations.length > 0));
   // Before the paint, so a first graph never flashes unfitted.
   useLayoutEffect(() => {
     if (graphShown) hideFirstFor(fileId ?? null);
@@ -387,15 +664,14 @@ export default function OcdfgView({
       style={{ height: resolveHeight(height), width: '100%', position: 'relative', overflow: 'hidden', background: '#fff' }}
       data-testid="ocdfg-view"
     >
-      {result && result.nodes.length > 0 && (
-        <LabCanvas
+      {metroLayout && metroLayout.stations.length > 0 && (
+        <MetroDfgCanvas
           ref={canvasRef}
-          result={result}
-          options={deferredOptions}
+          layout={metroLayout}
           colors={colors}
-          panZoom={!detail && !locked}
-          tokenLayerRef={tokensOn && canAnimateTokens ? tokenLayer : undefined}
-          dimArcs={tokensOn && canAnimateTokens && flows.status === 'ready' && flows.tokens.count > 0}
+          panZoom={!detail && lock.open}
+          lockGestures={detail ? undefined : lock.gestures}
+          showFrequencies={deferredOptions.showFrequencies}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
           maxFitScale={detail ? 1 : 1.4}
@@ -403,14 +679,45 @@ export default function OcdfgView({
           onFittedChange={setFitted}
           fadeHidden={fadeHidden}
           onSized={revealGraph}
-          highlightType={hoverType}
+          highlightType={recording ? null : hoverType}
+          hoverFocus={!recording}
+          tokenLayerRef={tokensShown ? tokenLayer : undefined}
+          pulseLayerRef={tokensShown ? pulseLayer : undefined}
+          dimArcs={dimForTokens}
+          onFocusChange={tokensShown ? setFocusArcs : undefined}
+        />
+      )}
+      {!metro && result && result.nodes.length > 0 && (
+        <LanesCanvas
+          ref={canvasRef}
+          result={result}
+          options={deferredOptions}
+          colors={colors}
+          panZoom={!detail && lock.open}
+          lockGestures={detail ? undefined : lock.gestures}
+          tokenLayerRef={tokensShown ? tokenLayer : undefined}
+          pulseLayerRef={tokensShown ? pulseLayer : undefined}
+          dimArcs={dimForTokens}
+          onFocusChange={tokensShown ? setFocusArcs : undefined}
+          hoverFocus={!recording}
+          deviationEmphasis={deviationEmphasis}
+          fitPadding={fitPadding}
+          fitAvoid={fitAvoid}
+          maxFitScale={detail ? 1 : 1.4}
+          fitKey={fitKey}
+          onFittedChange={setFitted}
+          fadeHidden={fadeHidden}
+          onSized={revealGraph}
+          highlightType={recording ? null : hoverType}
         />
       )}
 
       {children}
 
-      {layout.error && (
-        <div className="absolute inset-x-0 top-1/2 z-10 text-center text-sm text-red-600">The layout failed: {layout.error}</div>
+      {!detail && <CanvasLockHint hint={lock.hint} />}
+
+      {layoutError && (
+        <div className="absolute inset-x-0 top-1/2 z-10 text-center text-sm text-red-600">The layout failed: {layoutError}</div>
       )}
 
       {noActivitiesMessage && (
@@ -473,7 +780,9 @@ export default function OcdfgView({
           }}
         >
           {/* No inset of its own: the title starts at the canvas's 16 px margin
-              like the panels, as tall as their collapsed chips (30 px). */}
+              like on the other cards (top aligned, not centred, so it sits at the
+              same height as a chart card's title); the box keeps the height of
+              the panels' collapsed chips (30 px), so the legend stays put. */}
           {titleShown && (
             <div
               data-testid="ocdfg-title"
@@ -481,7 +790,7 @@ export default function OcdfgView({
                 // As wide as the title (not the column), for the fit.
                 alignSelf: 'flex-start',
                 display: 'flex',
-                alignItems: 'center',
+                alignItems: 'flex-start',
                 minHeight: 30,
                 fontFamily: 'var(--font-primary, Inter, sans-serif)',
                 textAlign: 'left',
@@ -508,6 +817,51 @@ export default function OcdfgView({
 
         </div>
       )}
+
+      {styleSwitchShown &&
+        (() => {
+          // Lanes or metro, quickly: the same option as the layout panel's switch, stored with this view only.
+          const label = MAP_STYLES.find((st) => st.value === options.mapStyle)?.label;
+          const menu = (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  ref={styleSwitchRef}
+                  type="button"
+                  disabled={recording}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  aria-label={`Map style: ${label}`}
+                  title="Lanes or metro map (this view only)"
+                  data-testid="ocdfg-style-switch"
+                  className={STYLE_SWITCH_CLASS}
+                  style={
+                    styleSwitchHost
+                      ? undefined
+                      : { position: 'absolute', top: STYLE_SWITCH_EDGE, right: STYLE_SWITCH_EDGE, zIndex: 15 }
+                  }
+                >
+                  <Route className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{label}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuRadioGroup value={options.mapStyle} onValueChange={(v) => update({ mapStyle: v as LayoutOptions['mapStyle'] })}>
+                  {MAP_STYLES.map((st) => (
+                    <DropdownMenuRadioItem key={st.value} value={st.value} className="items-start">
+                      <span className="flex flex-col gap-0.5">
+                        <span className="text-xs font-medium">{st.label}</span>
+                        <span className="text-[11px] leading-snug text-muted-foreground">{st.hint}</span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          );
+          return styleSwitchHost ? createPortal(menu, styleSwitchHost) : menu;
+        })()}
 
       {/* Only with a graph (also while every type is hidden in the legend):
           before it the status in the middle holds what there is to do. */}
@@ -540,11 +894,13 @@ export default function OcdfgView({
               type="button"
               variant={locked ? 'secondary' : 'outline'}
               size="icon"
-              onClick={() => setLocked((prev) => !prev)}
+              onClick={() => lock.setLocked((prev) => !prev)}
               className="rounded-full h-9 w-9"
-              title={locked ? 'Unlock interactions' : 'Lock interactions'}
+              title={lockButtonTitle(locked)}
+              aria-label={locked ? 'Unlock interactions' : 'Lock interactions'}
+              aria-pressed={locked}
             >
-              {locked ? <UnlockIcon className="h-4 w-4" /> : <LockIcon className="h-4 w-4" />}
+              {locked ? <LockIcon className="h-4 w-4" /> : <UnlockIcon className="h-4 w-4" />}
             </Button>
             {canAnimateTokens && (
               // The token animation's panel (top right); one of it and the layout panel at a time.
@@ -552,6 +908,8 @@ export default function OcdfgView({
                 label="Animation"
                 open={animationOpen}
                 onToggle={() => {
+                  // While recording the card is the recorder: it stays open.
+                  if (recording) return;
                   // Opening starts the animation (no extra "Animate" click);
                   // closing leaves it running.
                   if (!animationOpen) setTokensOn(true);
@@ -573,12 +931,36 @@ export default function OcdfgView({
                   setPanelOpen((prev) => !prev);
                   setAnimationOpen(false);
                 }}
+                disabled={recording}
                 className="rounded-full h-9 w-9"
                 title={panelOpen ? 'Close the layout settings' : 'Change the layout'}
                 aria-label="Change the layout"
                 aria-pressed={panelOpen}
               >
                 <SlidersHorizontal className="h-4 w-4" />
+              </Button>
+            )}
+            {graphShown && (
+              // What the canvas shows, as a PNG or (the animation) a video; with the legend in a
+              // strip below. The download panel the handover has too (ExportPanel).
+              <Button
+                type="button"
+                variant={exportOpen ? 'secondary' : 'outline'}
+                size="icon"
+                className="rounded-full h-9 w-9"
+                disabled={recording}
+                onClick={() => {
+                  if (!exportOpen) {
+                    const control = animationControl.current;
+                    setVideoSeconds(control ? videoLengthOf(control) : null);
+                  }
+                  setExportOpen(!exportOpen);
+                }}
+                title={recording ? 'Recording the video…' : 'Download the view'}
+                aria-label="Download the view"
+                aria-expanded={exportOpen}
+              >
+                {recording ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               </Button>
             )}
             {canSaveAsset && fileId != null && (
@@ -594,12 +976,65 @@ export default function OcdfgView({
         </ControlPill>
       )}
 
+      {/* The download panel opens at the pill, as the handover's (panelAtPill); a click beside it closes it. */}
+      {chrome && graph && graphShown && exportOpen && (
+        <>
+          <div style={{ position: 'absolute', inset: 0, zIndex: 19 }} onClick={() => setExportOpen(false)} />
+          <div
+            style={{
+              position: 'absolute',
+              ...panelAtPill(pillRegion),
+              width: 272,
+              zIndex: 20,
+              ...CANVAS_PANEL_SHELL,
+              border: '1px solid #E2E8F0',
+              boxShadow: '0 10px 24px rgba(15,23,42,0.14)',
+              overflow: 'hidden',
+              overflowY: 'auto',
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <ExportPanel<OcdfgExportDetail>
+              idPrefix="ocdfg"
+              details={OCDFG_EXPORT_DETAILS}
+              detail={exportDetail}
+              onDetailChange={setExportDetail}
+              timestamp={includeTimestamp}
+              onTimestampChange={setIncludeTimestamp}
+              // Each download closes the panel, as the menu it replaced did.
+              onImage={() => {
+                setExportOpen(false);
+                downloadView(exportDetail === 'legend');
+              }}
+              fps={videoFps}
+              onFpsChange={setVideoFps}
+              onVideo={() => {
+                setExportOpen(false);
+                void recordVideo(exportDetail === 'legend');
+              }}
+              canRecord={canRecord}
+              recording={recording}
+              hint={
+                canRecord && videoSeconds != null
+                  ? `${fmtVideoLength(videoSeconds)} at the current playback speed, recorded in real time. Change the speed to change the length.`
+                  : 'Start the animation to record it or to stamp its time.'
+              }
+              onClose={() => setExportOpen(false)}
+            />
+          </div>
+        </>
+      )}
+
       {canAnimateTokens && (
         <AnimationPanel
           open={animationOpen}
           onClose={() => setAnimationOpen(false)}
           pillRegion={pillRegion}
-          highlightType={hoverType}
+          host={animationHost}
+          // Below the style switch, on the canvas or in the card holding both.
+          top={styleSwitchOnCanvas && !animationHost ? BELOW_STYLE_SWITCH : animationHost ? hostedAnimationTop : undefined}
+          highlightType={recording ? null : hoverType}
           active={tokensOn}
           onStop={() => {
             setTokensOn(false);
@@ -607,7 +1042,11 @@ export default function OcdfgView({
           }}
           state={flows}
           layer={tokenLayer}
-          result={result}
+          paths={tokenPaths}
+          effects={tokenEffects}
+          focusArcs={recording ? null : focusArcs}
+          controlRef={animationControl}
+          recording={recording}
           colors={colors}
           variantLimit={sliderMode === 'variants' ? sliderValue : undefined}
         />
@@ -619,8 +1058,9 @@ export default function OcdfgView({
           defaults={layoutDefaults}
           onChange={update}
           onReset={reset}
+          showMapStyle={!lanesOnly}
           onClose={() => setPanelOpen(false)}
-          onGallery={visibleGraph ? setGalleryAspect : undefined}
+          onGallery={visibleGraph && !metro ? setGalleryAspect : undefined}
           laneOrder={result?.laneOrder ?? []}
           colors={colors}
           metrics={result?.metrics}

@@ -1,6 +1,7 @@
 import { useContext, useState } from "react";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -11,7 +12,7 @@ import { LocalFilterDropdown } from "@/components/ui/LocalFilterDropdown";
 import { SelectedFileContext } from "@/contexts/SelectedFileContext";
 import ProcessArea from "@/react_component/ProcessArea";
 import NewOCDFGVariantsVisualizer from "@/react_component/NewOCDFGVariantsVisualizer";
-import { OCDFG_PROJECT_LAYOUT_KEY } from "@/react_component/ocdfg-layout/options";
+import { OCDFG_OVERVIEW_LAYOUT_KEY } from "@/react_component/ocdfg-layout/options";
 import { useProjectLayoutStorage } from "@/react_component/ocdfg-layout/useLayoutOptions";
 import LogStatistics from "@/components/LogStatistics";
 import { usePersistedLocalFilter } from "@/hooks/usePersistedLocalFilter";
@@ -32,10 +33,12 @@ export function DevDashboard() {
   const { selectedFile } = useContext(SelectedFileContext);
   const projectId = selectedFile?.project ?? null;
   const [dfgFilterEnabled, setDfgFilterEnabled] = useState(true);
+  // The DFG's Lanes/Metro switch goes into its card header's top right, as the process areas' source chip.
+  const [dfgStyleHost, setDfgStyleHost] = useState<HTMLDivElement | null>(null);
   const [processAreaFilter, setProcessAreaFilter] = usePersistedLocalFilter(projectId, "overview_processArea");
   const [dfgLocalFilter, setDfgLocalFilter] = usePersistedLocalFilter(projectId, "overview_dfg");
   // Same project-stored layout as Analysis → OC-DFG.
-  const ocdfgLayout = useProjectLayoutStorage(selectedFile?.project, OCDFG_PROJECT_LAYOUT_KEY);
+  const ocdfgLayout = useProjectLayoutStorage(selectedFile?.project, OCDFG_OVERVIEW_LAYOUT_KEY);
   // Opening a project from the start page, the DFG mounts once the page
   // transition has finished (its card keeps its height meanwhile). Only the
   // moment it mounts changes.
@@ -61,7 +64,7 @@ export function DevDashboard() {
         {/* No padding below the canvas: it runs to the card's edge (the card
             clips it at the rounded corners), so the pill sits at the bottom
             of the card and its shadow isn't cut off above an empty strip. */}
-        <Card className="@container/card gap-0 overflow-hidden pb-0" data-testid="overview-dfg-card">
+        <Card className="@container/card gap-0 overflow-hidden pt-4 pb-0" data-testid="overview-dfg-card">
           {/* px-4: the title lines up with the canvas's legend (its 16 px inset). */}
           <CardHeader className="items-center relative z-10 justify-between px-4">
             <div className="flex flex-wrap items-center gap-2">
@@ -70,6 +73,10 @@ export function DevDashboard() {
               <LocalFilterDropdown fileId={selectedFile?.id} onFilterChange={setDfgLocalFilter} value={dfgLocalFilter} />
             </div>
             <CardDescription>Directly-follows relations per object type with arc weights and automatic layout</CardDescription>
+            {/* Top right: lanes or metro map. */}
+            <CardAction>
+              <div ref={setDfgStyleHost} />
+            </CardAction>
           </CardHeader>
           <CardContent className="h-[min(640px,70svh)] p-0">
             {transitionDone && <NewOCDFGVariantsVisualizer
@@ -85,6 +92,7 @@ export function DevDashboard() {
               storedLayout={ocdfgLayout.stored}
               onLayoutChange={ocdfgLayout.save}
               layoutScope={ocdfgLayout.scope}
+              styleSwitchHost={dfgStyleHost}
             />}
           </CardContent>
         </Card>

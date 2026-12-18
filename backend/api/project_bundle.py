@@ -571,8 +571,11 @@ def unique_display_name(user, desired):
     base = (desired or "").strip()[:limit]
     if not base:
         return ""
+    # Example copies are hidden from the list, so they cannot cause a clash.
     taken = set(
-        Project.objects.filter(users=user).values_list("display_name", flat=True)
+        Project.objects.filter(users=user, example_id="").values_list(
+            "display_name", flat=True
+        )
     )
     if base not in taken:
         return base

@@ -134,10 +134,28 @@ class OcdfgFlowsEndpointTests(APITestCase):
                 counts = Counter((t, s, g) for t, s, g, _, _ in _steps(self._flows(**params)))
                 self.assertEqual(dict(counts), self._dfg_arc_weights(**params))
 
+    def test_starts_and_ends_add_up_to_the_graph_endpoint(self):
+        for params in ({}, {"object_types": "order"}, {"activities": "place,pack"}, {"after": 0, "before": 60}):
+            with self.subTest(params=params):
+                payload = self._flows(**params)
+                acts, types, obj_types = payload["activities"], payload["object_types"], payload["objects"]["type"]
+                counts = Counter()
+                for kind in ("starts", "ends"):
+                    e = payload[kind]
+                    counts.update((kind, types[obj_types[o]], acts[a]) for o, a in zip(e["object"], e["activity"]))
+                response = self.client.get("/api/new-ocdfg/", {"file_id": self.log.pk, **params})
+                weights = {}
+                for link in response.json()["dfg"]["links"]:
+                    if str(link["source"]).startswith("__start__:"):
+                        weights[("starts", link["key"], link["target"])] = link["weight"]
+                    elif str(link["target"]).startswith("__end__:"):
+                        weights[("ends", link["key"], link["source"])] = link["weight"]
+                self.assertEqual(dict(counts), weights)
+
     def test_variant_ranks(self):
         payload = self._flows(variant_ranks=1)
         ranks = payload["objects"]["variant_rank"]
-        self.assertEqual(len(ranks), payload["total_objects"])
+        self.assertEqual(len(ranks), len(payload["objects"]["type"]))
         self.assertTrue(all(r >= 1 for r in ranks))
 
     def test_missing_file_id(self):

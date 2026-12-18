@@ -1,8 +1,8 @@
 /**
  * The chart of the canvas animations (PlaybackPanel): the curves of a metric
  * over the whole log, which is also the timeline. Clicking or dragging on it
- * jumps to a moment, the keys move like on a slider; the moment is shown
- * above the playhead. The highest value is marked by a faint dashed line
+ * jumps to a moment, the keys move like on a slider (the moment itself is
+ * shown by the card, PlaybackPanel). The highest value is marked by a faint dashed line
  * (and for signed bars the lowest too). Clicking a legend entry shows only
  * that line.
  *
@@ -23,6 +23,7 @@ import {
   ACTIVITY_W,
   NEUTRAL_CURVE_COLOR,
   fmtSigned,
+  timelineKeyTarget,
   type ActivityMetricOption,
   type ActivitySeries,
 } from './playback';
@@ -41,10 +42,10 @@ export interface ActivityChartProps<M extends string> {
   time: number;
   onScrub: (time: number) => void;
   height?: number;
-  /** The current moment as text, shown above the playhead. */
+  /** The current moment as text, read out by screen readers for the timeline. */
   timeLabel?: string;
   /**
-   * Set to a function that moves the playhead (and its label) to a moment
+   * Set to a function that moves the playhead to a moment
    * directly, without a render: playback calls it on every frame.
    */
   moverRef?: RefObject<((time: number) => void) | null>;
@@ -127,12 +128,10 @@ export function ActivityChart<M extends string>({
     onScrub(start + frac * span);
   };
 
-  // The playhead and its label are moved directly (on every frame while
-  // playing), the line snapped to whole screen pixels so it does not shimmer
-  // between two; the label centred on it, kept inside the chart.
+  // The playhead is moved directly (on every frame while playing), snapped
+  // to whole screen pixels so it does not shimmer between two.
   const plotRef = useRef<HTMLDivElement | null>(null);
   const lineRef = useRef<HTMLDivElement | null>(null);
-  const labelRef = useRef<HTMLSpanElement | null>(null);
   const shownTime = useRef(time);
   const place = useCallback(
     (t: number) => {
@@ -144,18 +143,13 @@ export function ActivityChart<M extends string>({
       const width = plot.clientWidth;
       const x = snap(Math.min(1, Math.max(0, (t - start) / span)) * width);
       if (lineRef.current) lineRef.current.style.transform = `translateX(${x}px)`;
-      const label = labelRef.current;
-      if (label) {
-        const w = label.offsetWidth;
-        label.style.transform = `translateX(${snap(Math.min(Math.max(x - w / 2, 0), Math.max(0, width - w)))}px)`;
-      }
     },
     [start, span],
   );
   useLayoutEffect(() => {
     place(time);
     if (moverRef) moverRef.current = place;
-  }, [place, time, timeLabel, moverRef]);
+  }, [place, time, moverRef]);
   useEffect(() => {
     const plot = plotRef.current;
     if (!plot || typeof ResizeObserver === 'undefined') return;
@@ -165,19 +159,16 @@ export function ActivityChart<M extends string>({
   }, [place]);
   /** Keyboard on the chart, as on a slider: arrows 1 %, page keys 10 %, Home/End. */
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const step = { ArrowRight: 0.01, ArrowUp: 0.01, ArrowLeft: -0.01, ArrowDown: -0.01, PageUp: 0.1, PageDown: -0.1 }[e.key];
-    let next: number | null = null;
-    if (step != null) next = time + step * span;
-    else if (e.key === 'Home') next = start;
-    else if (e.key === 'End') next = end;
+    const next = timelineKeyTarget(e.key, time, timeline);
     if (next == null) return;
     e.preventDefault();
-    onScrub(Math.min(end, Math.max(start, next)));
+    onScrub(next);
   };
 
   return (
     <div className="flex flex-col gap-2" data-testid={`${testIdPrefix}-activity-chart`}>
-      <div className="flex items-center justify-between text-[11px] text-slate-500">
+      {/* The metric, on the right (the card's controls above are left and right aligned too). */}
+      <div className="flex items-center justify-end text-[11px] text-slate-500">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button className="flex items-center gap-0.5 text-xs text-slate-700 transition-colors hover:text-slate-900" title={metricInfo.hint}>
@@ -185,7 +176,7 @@ export function ActivityChart<M extends string>({
               <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
+          <DropdownMenuContent align="end">
             <DropdownMenuRadioGroup
               value={metric}
               onValueChange={(v) => {
@@ -202,18 +193,6 @@ export function ActivityChart<M extends string>({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {timeLabel != null && (
-        // Above the playhead; near the edges it keeps inside the chart.
-        <div className="relative mx-2 h-3.5">
-          <span
-            ref={labelRef}
-            data-testid={`${testIdPrefix}-animation-time`}
-            className="absolute left-0 top-0 whitespace-nowrap text-[11px] leading-3.5 font-medium tabular-nums text-slate-600 will-change-transform"
-          >
-            {timeLabel}
-          </span>
-        </div>
-      )}
       <div className="px-2">
         {/* The timeline: click or drag to a moment, or use the keys like a slider. */}
         <div

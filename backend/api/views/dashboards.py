@@ -137,7 +137,7 @@ def _validated_int(raw, default, minimum, maximum):
 _LEGEND_POSITIONS = {"none", "bottom", "columns", "callouts"}
 _LEGEND_VALUES = {"none", "value", "percent", "both"}
 _COLOR_MODES = {"single", "category", "value"}
-_COLOR_SCHEMES = {"greyscale", "categorical", "shades"}
+_COLOR_SCHEMES = {"greyscale", "categorical", "shades", "objectTypes"}
 _POINT_SIZES = {"small", "medium", "large"}
 _MAX_CATEGORIES_LIMIT = 500
 _MAX_COLOR_OVERRIDES = 500

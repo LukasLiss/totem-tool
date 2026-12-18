@@ -28,8 +28,10 @@ import { cn } from "@/lib/utils";
 import { ColumnInput, QuerySection, SegmentedControl } from "./shared";
 import type { ColumnDiscovery } from "./sqlWidgetUtils";
 import { CHART_SKETCH_HINT } from "./constants";
+import { matchObjectTypes, objectTypeMatchNotice, typeColorsFor } from "./objectTypeChartColors";
 import {
   COLOR_SCHEME_OPTIONS,
+  OBJECT_TYPE_SCHEME_OPTION,
   DEFAULT_COLOR_SCHEME,
   DEFAULT_HIGH_COLOR,
   DEFAULT_LOW_COLOR,
@@ -533,11 +535,19 @@ export function ColorSettings({
   singleColorLabel,
   singleOnly = false,
   byValue,
+  objectTypes,
 }: {
   idPrefix: string;
   colors: ChartColors;
   onChange: (colors: ChartColors) => void;
   categories: CategoryList;
+  /**
+   * Also offer the "Object types" scheme, when every category is named
+   * exactly like one of the log's object types (`logTypes`, null while
+   * loading): each gets its type's color. The chart must then color with
+   * useObjectTypeChartColors as well.
+   */
+  objectTypes?: { logTypes: string[] | null };
   /**
    * Offer "Single color" next to "Per category" (bar charts), with this label
    * for its color, e.g. "Bar color". Single color is then the default.
@@ -569,7 +579,27 @@ export function ColorSettings({
       : "category";
   const scheme = colors.scheme ?? DEFAULT_COLOR_SCHEME;
   const overrides = colors.overrides ?? {};
-  const fills = categoryFills(categories.slices, { ...colors, mode });
+  // The categories to match against the object types ("Other" is no category of the log).
+  const ownLabels = categories.slices.filter((slice) => !slice.other).map((slice) => slice.label);
+  const logTypes = objectTypes?.logTypes ?? null;
+  // "Object types" is only offered when every loaded category is exactly an
+  // object type; once chosen it stays, so its notice can say when the query
+  // no longer returns only types.
+  const categoriesReady = !categories.needsColumns && !categories.loading && !categories.error;
+  const offerObjectTypes =
+    Boolean(objectTypes) &&
+    (scheme === "objectTypes" ||
+      (categoriesReady &&
+        logTypes != null &&
+        ownLabels.length > 0 &&
+        matchObjectTypes(ownLabels, logTypes).unmatched.length === 0));
+  const schemeOptions = offerObjectTypes ? [...COLOR_SCHEME_OPTIONS, OBJECT_TYPE_SCHEME_OPTION] : COLOR_SCHEME_OPTIONS;
+  const typeColors = objectTypes ? typeColorsFor(colors, ownLabels, logTypes) : undefined;
+  const typeNotice =
+    scheme === "objectTypes" && logTypes && categoriesReady
+      ? objectTypeMatchNotice(ownLabels, logTypes)
+      : null;
+  const fills = categoryFills(categories.slices, { ...colors, mode }, typeColors);
   const update = (patch: Partial<ChartColors>) => onChange({ ...colors, ...patch });
   const setOverride = (label: string, color: string | null) => {
     const next = { ...overrides };
@@ -632,8 +662,12 @@ export function ColorSettings({
           </SettingRow>
         ) : (
           <>
-            <div role="radiogroup" aria-label="Color scheme" className="grid grid-cols-3 gap-2">
-              {COLOR_SCHEME_OPTIONS.map((option) => (
+            <div
+              role="radiogroup"
+              aria-label="Color scheme"
+              className={cn("grid gap-2", schemeOptions.length > 3 ? "grid-cols-4" : "grid-cols-3")}
+            >
+              {schemeOptions.map((option) => (
                 <button
                   key={option.value}
                   type="button"
@@ -667,6 +701,27 @@ export function ColorSettings({
                   The color follows the category name instead of its position, so a category
                   keeps its color across logs and when the data changes.
                 </p>
+              </div>
+            )}
+            {scheme === "objectTypes" && objectTypes && (
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">
+                  A category named exactly like an object type of this log (same spelling, case and
+                  spaces) gets the type&apos;s color from the process graphs. Any other category stays grey.
+                </p>
+                {categories.needsColumns ? null : !logTypes || categories.loading ? (
+                  <p className="text-xs text-muted-foreground">Checking the categories against the object types…</p>
+                ) : typeNotice ? (
+                  <p
+                    role="status"
+                    className={cn(
+                      "text-xs",
+                      typeNotice.tone === "ok" ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400"
+                    )}
+                  >
+                    {typeNotice.text}
+                  </p>
+                ) : null}
               </div>
             )}
             {scheme === "shades" && (

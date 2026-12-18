@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GridStack, type GridItemHTMLElement } from "gridstack";
-import { Copy } from "lucide-react";
+import { Copy, X } from "lucide-react";
 import { useGrid } from "./gridContext";
 import {
   clearDashboardClipboard,
@@ -330,11 +330,11 @@ const ClipboardMiniature: React.FC<{ preview: ClipboardPreview }> = ({ preview }
 };
 
 /**
- * The clipboard slot under the drop target: empty, a dashed box with the copy
- * icon; holding a widget (copied with the icon on it, see
- * dashboardClipboard.ts), that widget's tile, dragged onto the dashboard as
- * often as wanted. Dashed either way, so it reads as a holding place rather
- * than one of the widget types below.
+ * The clipboard slot under the drop target: only there while it holds a
+ * widget (copied with the icon on it, see dashboardClipboard.ts), as that
+ * widget's tile, dragged onto the dashboard as often as wanted; the × in its
+ * corner empties it again. Dashed, so it reads as a holding place rather than
+ * one of the widget types below.
  */
 const ClipboardSlot: React.FC = () => {
   const clip = useDashboardClipboard();
@@ -359,19 +359,7 @@ const ClipboardSlot: React.FC = () => {
     };
   }, [clip]);
 
-  if (!clip) {
-    return (
-      <div
-        className={`sidepanel-item shrink-0 flex flex-col justify-center items-center gap-1 border p-2 m-2 rounded-md text-sm font-medium text-muted-foreground ${CLIPBOARD_BORDER}`}
-        title="Copy a widget with the copy icon in its corner; it then waits here to be dragged onto the dashboard."
-      >
-        <div className="flex h-12 items-center justify-center">
-          <Copy className="size-6" />
-        </div>
-        <div>Clipboard</div>
-      </div>
-    );
-  }
+  if (!clip) return null;
 
   const known = PANEL_WIDGETS[clip.componentName];
   const label = known?.label ?? (typeof clip.template.content === "string" ? clip.template.content : "Widget");
@@ -392,8 +380,18 @@ const ClipboardSlot: React.FC = () => {
       className={`${TILE_CLASS} shrink-0 cursor-grab ${CLIPBOARD_BORDER}`}
       title="Drag onto the dashboard to place a copy, with all its settings"
     >
-      <div className="self-stretch text-left text-xs font-normal text-muted-foreground">
-        Copied{size && ` · ${size}`}
+      <div className="flex items-center justify-between gap-2 self-stretch text-left text-xs font-normal text-muted-foreground">
+        <span>Copied{size && ` · ${size}`}</span>
+        {/* A button: GridStack starts no drag from inside one. */}
+        <button
+          type="button"
+          onClick={clearDashboardClipboard}
+          aria-label="Remove from clipboard"
+          title="Remove from clipboard"
+          className="-my-1 -mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
       </div>
       {clip.preview ? (
         <ClipboardMiniature preview={clip.preview} />

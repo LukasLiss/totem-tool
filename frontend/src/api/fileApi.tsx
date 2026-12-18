@@ -243,6 +243,43 @@ export async function importProject(
   return data;
 }
 
+/** An example project shipped with the tool (backend/api/examples.py). */
+export interface ExampleProject {
+  id: string;
+  name: string;
+  description: string;
+}
+
+/** The example projects for the start page's Examples tab. */
+export async function getExampleProjects(): Promise<ExampleProject[]> {
+  const { data } = await axios.get("/api/files/examples/", { _skipGlobalFilter: true });
+  return data;
+}
+
+/**
+ * Open an example: the user's private copy of it, made on the first open and
+ * reused after that. Answers with the event log, shaped like the project
+ * list's rows, with `example_id` set.
+ */
+export async function openExampleProject(exampleId: string) {
+  const { data } = await axios.post(
+    `/api/files/examples/${encodeURIComponent(exampleId)}/open/`,
+    {},
+    { _skipGlobalFilter: true }
+  );
+  return data.file;
+}
+
+/** Add an example copy to the user's projects under `name`. */
+export async function adoptExampleProject(fileId: string | number, name: string) {
+  const { data } = await axios.post(
+    `/api/files/${fileId}/adopt/`,
+    { name },
+    { _skipGlobalFilter: true }
+  );
+  return data;
+}
+
 /** Rename the project an event log belongs to (its switcher label). */
 export async function renameProject(fileId: string | number, name: string) {
   const { data } = await axios.patch(

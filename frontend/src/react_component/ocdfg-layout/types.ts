@@ -99,10 +99,10 @@ export type LaneOrder =
   | 'firstAppearance'
   | 'processAreas'
   | 'manual';
-export type CrossPlacement = 'lanes' | 'lanesBarycenter' | 'sugiyama';
+export type CrossPlacement = 'lanes' | 'columns' | 'lanesBarycenter' | 'sugiyama';
 export type SharedPlacement = 'centroid' | 'dominant' | 'median';
 export type BranchPlacement = 'mainStraight' | 'centered' | 'none';
-export type LoopSide = 'right' | 'left' | 'outer' | 'inner';
+export type LoopSide = 'right' | 'left' | 'outer' | 'inner' | 'quiet';
 export type EdgeStyle = 'straight' | 'polyline' | 'orthogonal' | 'octilinear' | 'spline' | 'bezier';
 export type BackArcStyle = 'sideChannel' | 'curve' | 'reversed';
 export type PortMode = 'center' | 'flowOnly' | 'flowAndSides' | 'nearest';
@@ -110,14 +110,19 @@ export type PortSpread = 'distributed' | 'single' | 'byType';
 export type Bundling = 'separate' | 'highway' | 'merged' | 'fanned';
 export type SelfLoopStyle = 'cornerRing' | 'sideLoop' | 'badge' | 'hidden';
 export type WidthScale = 'constant' | 'linear' | 'sqrt' | 'log' | 'rank';
+export type MetroWidthScope = 'type' | 'map';
 export type WidthNormalization = 'global' | 'perType';
-export type ArrowStyle = 'triangle' | 'open' | 'stealth' | 'circle' | 'chevrons' | 'tapered' | 'none';
+export type ArrowStyle = 'triangle' | 'open' | 'stealth' | 'circle' | 'chevrons' | 'tapered' | 'plug' | 'none';
 export type NodeStyle = 'box' | 'gradient' | 'pill' | 'station' | 'minimal';
 export type TerminalStyle = 'circle' | 'pill' | 'dot' | 'bar';
 export type ParallelArcs = 'normal' | 'dimmed' | 'hidden';
 export type ArcLabels = 'none' | 'frequency';
+/** How the OC-DFG is drawn: the lanes layout of this lab, or the metro map (metro/). */
+export type MapStyle = 'lanes' | 'metro';
 
 export interface LayoutOptions {
+  /** Lanes layout (all options below) or metro map (uses the structure and data options). */
+  mapStyle: MapStyle;
   // Structure
   direction: Direction;
   flowMethod: FlowMethod;
@@ -145,6 +150,8 @@ export interface LayoutOptions {
   selfLoopStyle: SelfLoopStyle;
   widthScale: WidthScale;
   widthNormalization: WidthNormalization;
+  /** Metro style: line widths scaled within each object type, or on one scale for the whole map. */
+  metroWidthScope: MetroWidthScope;
   minWidth: number;
   maxWidth: number;
   arrowStyle: ArrowStyle;
@@ -152,12 +159,6 @@ export interface LayoutOptions {
   arcHalo: boolean;
   arcOpacity: number;
   arcLabels: ArcLabels;
-  /**
-   * Arc strength by duration: each arc keeps its object type's color, its
-   * opacity follows its average time (faint = fast, strong = slow), like
-   * the handover graph's time metric.
-   */
-  arcDurationShade: boolean;
   // Nodes
   nodeStyle: NodeStyle;
   terminalStyle: TerminalStyle;
@@ -196,6 +197,12 @@ export interface PlacedNode {
   height: number;
   /** Object type of a start/end node. */
   objectType?: string;
+  /**
+   * Columns: the stretch of the node's type stripe (on the side where the
+   * flow enters) that belongs to each type, as offsets from the centre along
+   * that side. Each type's arcs enter inside its stretch.
+   */
+  typeBands?: Array<{ type: string; from: number; to: number }>;
 }
 
 export type ArcClass = 'forward' | 'back' | 'flat' | 'interleave' | 'self';
@@ -217,6 +224,12 @@ export interface RoutedArc {
   bundleSize: number;
   avgLeadTime?: number | null;
   labelPos?: Pt;
+  /**
+   * Columns: interleaving arcs a→b and b→a of one type share one line with a
+   * head at each end. The drawn one carries it; the other (drawn: false) has
+   * the same line reversed, for its tokens, and is not drawn itself.
+   */
+  twoWay?: { partner: string; drawn: boolean };
   /** Passed through from the LabArc, so the renderer can style deviations. */
   deviation?: ArcDeviation;
 }

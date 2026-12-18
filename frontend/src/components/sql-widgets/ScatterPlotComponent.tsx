@@ -40,6 +40,7 @@ import {
   scatterColors,
   valueGradient,
 } from "./scatterUtils";
+import { useObjectTypeChartColors } from "./objectTypeChartColors";
 import WidgetDraftTile from "@/components/WidgetDraftTile";
 import ScatterPlotSketch from "./ScatterPlotSketch";
 import VerticalAxisLabel from "./VerticalAxisLabel";
@@ -178,13 +179,54 @@ const ScatterPlotComponent: React.FC<SqlWidgetProps<ScatterPlotNodeFields>> = ({
     localFilterParams: Object.keys(localFilterParams).length > 0 ? localFilterParams : undefined,
   });
 
-  const { series, xKey, yKey, seriesKey, config, legendItems, valueRange, notice } = useMemo(() => {
-    // "By value" colors need numbers in the series column; without them the
-    // points are colored by category, with a notice below the chart.
-    const orderability =
-      seriesColumn !== "" && colors.mode === "value" ? columnOrderability(data.rows, seriesColumn) : null;
+  const hasSeries = seriesColumn !== "";
+  // "By value" colors need numbers in the series column; without them the
+  // points are colored by category, with a notice below the chart.
+  const orderability = useMemo(
+    () => (hasSeries && colors.mode === "value" ? columnOrderability(data.rows, seriesColumn) : null),
+    [hasSeries, colors.mode, data.rows, seriesColumn]
+  );
+  // The points grouped into series, unless they are colored by value.
+  const categoryBuilt = useMemo(
+    () =>
+      orderability?.orderable
+        ? null
+        : buildScatterSeries(data.rows, data.columns, { xColumn, yColumn, seriesColumn, maxSeries }),
+    [orderability, data.rows, data.columns, xColumn, yColumn, seriesColumn, maxSeries]
+  );
 
-    if (orderability?.orderable) {
+  // The real series for the edit-mode sketch, loaded like the settings popup
+  // does, so per-series colors show on the tile too. Only needed when the
+  // colors depend on the series names.
+  const sketchColors = scatterColors(colors, hasSeries);
+  const sketchData = useSqlQueryData({
+    fileId,
+    query,
+    queryAssetId: linked?.id,
+    enabled: isEditMode && hasSeries && colorsDependOnLabels(sketchColors),
+    limit: 5000,
+  });
+  const sketchSlices = useMemo(
+    () =>
+      hasSeries
+        ? buildScatterSeries(sketchData.rows, sketchData.columns, { xColumn, yColumn, seriesColumn, maxSeries }).slices
+        : [],
+    [hasSeries, sketchData.rows, sketchData.columns, xColumn, yColumn, seriesColumn, maxSeries]
+  );
+  const sketchLabels = useMemo(() => sketchSlices.map((slice) => slice.label), [sketchSlices]);
+
+  // "Object types" colors: the series named exactly like an object type of
+  // the log (the sketch's series in edit mode, the chart's otherwise).
+  const typeColors = useObjectTypeChartColors(
+    fileId,
+    hasSeries ? colors : undefined,
+    (isEditMode ? sketchSlices : categoryBuilt?.slices ?? [])
+      .filter((slice) => !slice.other)
+      .map((slice) => slice.label)
+  );
+
+  const { series, xKey, yKey, seriesKey, config, legendItems, valueRange, notice } = useMemo(() => {
+    if (!categoryBuilt) {
       const built = buildValuePoints(data.rows, data.columns, { xColumn, yColumn, seriesColumn });
       const points = built.points.map((p) => ({ ...p, fill: valueFill(colors, p.c, built.min, built.max) }));
       const name = seriesColumn;
@@ -205,11 +247,12 @@ const ScatterPlotComponent: React.FC<SqlWidgetProps<ScatterPlotNodeFields>> = ({
       };
     }
 
-    const built = buildScatterSeries(data.rows, data.columns, { xColumn, yColumn, seriesColumn, maxSeries });
+    const built = categoryBuilt;
     const seriesColors = scatterColors(colors, Boolean(built.seriesKey));
     const fills = categoryFills(
       built.slices,
-      seriesColors.mode === "value" ? { ...seriesColors, mode: "category" } : seriesColors
+      seriesColors.mode === "value" ? { ...seriesColors, mode: "category" } : seriesColors,
+      typeColors
     );
     // Each point carries its series and color, for the tooltip's top row.
     const series = built.series.map((s, i) => ({
@@ -230,33 +273,12 @@ const ScatterPlotComponent: React.FC<SqlWidgetProps<ScatterPlotNodeFields>> = ({
       valueRange: null,
       notice: orderability && data.rows.length > 0 ? notOrderableNotice(seriesColumn, orderability.example) : undefined,
     };
-  }, [data.rows, data.columns, xColumn, yColumn, seriesColumn, maxSeries, colors]);
+  }, [data.rows, data.columns, xColumn, yColumn, seriesColumn, colors, orderability, categoryBuilt, typeColors]);
 
-  // The real series for the edit-mode sketch, loaded like the settings popup
-  // does, so per-series colors show on the tile too. Only needed when the
-  // colors depend on the series names.
   // The y axis as wide as its tick numbers (and the y label) need, from the data only.
   const yAxisWidth = useMemo(
     () => yAxisWidthFor(series.flatMap((s) => s.points.map((p) => p.y)), Boolean(yLabel)),
     [series, yLabel]
-  );
-
-  const hasSeries = seriesColumn !== "";
-  const sketchColors = scatterColors(colors, hasSeries);
-  const sketchData = useSqlQueryData({
-    fileId,
-    query,
-    queryAssetId: linked?.id,
-    enabled: isEditMode && hasSeries && colorsDependOnLabels(sketchColors),
-    limit: 5000,
-  });
-  const sketchLabels = useMemo(
-    () =>
-      hasSeries
-        ? buildScatterSeries(sketchData.rows, sketchData.columns, { xColumn, yColumn, seriesColumn, maxSeries })
-            .slices.map((slice) => slice.label)
-        : [],
-    [hasSeries, sketchData.rows, sketchData.columns, xColumn, yColumn, seriesColumn, maxSeries]
   );
 
   if (isEditMode) {
@@ -274,7 +296,7 @@ const ScatterPlotComponent: React.FC<SqlWidgetProps<ScatterPlotNodeFields>> = ({
             legendPosition={legendPosition}
             pointSize={pointSize}
             transparentPoints={transparentPoints}
-            colors={previewColors(sketchColors, sketchLabels)}
+            colors={previewColors(sketchColors, sketchLabels, typeColors)}
             gradient={hasSeries && colors.mode === "value" ? valueGradient(colors) : undefined}
             className="h-full w-full"
           />

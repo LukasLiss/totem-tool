@@ -41,6 +41,7 @@ import {
 import { categoryFills, colorsDependOnLabels, previewColors, type ChartColors } from "./chartColors";
 import { limitCategories } from "./chartData";
 import { useCategoryList } from "./chartSettingsUtils";
+import { useObjectTypeChartColors } from "./objectTypeChartColors";
 import type { ChartStyle } from "./chartLegendUtils";
 import BarChartSketch from "./BarChartSketch";
 import TitledTick from "./TitledTick";
@@ -168,7 +169,7 @@ const BarChartComponent: React.FC<SqlWidgetProps<BarChartNodeFields>> = ({
     localFilterParams: Object.keys(localFilterParams).length > 0 ? localFilterParams : undefined,
   });
 
-  const { chartData, valueKey } = useMemo(() => {
+  const { bars, valueKey } = useMemo(() => {
     const valueKey = valueColumn || firstNumericColumn(data.rows, data.columns) || data.columns[1] || "";
     const labelKey = labelColumn || data.columns.find((c) => c !== valueKey) || data.columns[0] || "";
     const bars = limitCategories(
@@ -179,10 +180,19 @@ const BarChartComponent: React.FC<SqlWidgetProps<BarChartNodeFields>> = ({
       maxCategories,
       { groupRest: false }
     );
-    const fills = categoryFills(bars, barColors);
-    const chartData = bars.map((bar, i) => ({ ...bar, fill: fills[i] }));
-    return { chartData, valueKey };
-  }, [data.rows, data.columns, labelColumn, valueColumn, maxCategories, barColors]);
+    return { bars, valueKey };
+  }, [data.rows, data.columns, labelColumn, valueColumn, maxCategories]);
+  // "Object types" colors: the bars named exactly like an object type of the
+  // log (the sketch's categories in edit mode, the chart's otherwise).
+  const typeColors = useObjectTypeChartColors(
+    fileId,
+    barColors.mode === "category" ? barColors : undefined,
+    (isEditMode ? sketchCategories.slices : bars).map((bar) => bar.label)
+  );
+  const chartData = useMemo(() => {
+    const fills = categoryFills(bars, barColors, typeColors);
+    return bars.map((bar, i) => ({ ...bar, fill: fills[i] }));
+  }, [bars, barColors, typeColors]);
 
   const chartConfig: ChartConfig = useMemo(
     () => ({ value: { label: valueKey || "value", color: "var(--foreground)" } }),
@@ -204,7 +214,7 @@ const BarChartComponent: React.FC<SqlWidgetProps<BarChartNodeFields>> = ({
             title={title}
             horizontal={horizontal}
             showValues={showValues}
-            colors={previewColors(barColors, sketchCategories.slices.map((slice) => slice.label))}
+            colors={previewColors(barColors, sketchCategories.slices.map((slice) => slice.label), typeColors)}
             className="h-full w-full"
           />
         }
