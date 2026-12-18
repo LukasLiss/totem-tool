@@ -164,8 +164,9 @@ def _sorted(df):
 
 
 def test_extract_occn_input_duckdb_matches_polars():
-    """Both log backends yield the same tables (row order aside: DuckDB does
-    not guarantee one, the miner orders by timestamp itself)."""
+    """Both log backends yield the same tables. The relations come out in
+    the same order too (timestamp, event id, object), although DuckDB
+    returns rows in no particular order."""
     import pandas as pd
     from totem_lib import extract_occn_input
 
@@ -175,10 +176,12 @@ def test_extract_occn_input_duckdb_matches_polars():
     from_db = extract_occn_input(ocel_db)
     ocel_db.close()
 
-    for name in ("event_log", "event_log_for_miner"):
-        pd.testing.assert_frame_equal(
-            _sorted(getattr(from_polars, name)), _sorted(getattr(from_db, name))
-        )
+    pd.testing.assert_frame_equal(
+        _sorted(from_polars.event_log), _sorted(from_db.event_log)
+    )
+    pd.testing.assert_frame_equal(
+        from_polars.event_log_for_miner, from_db.event_log_for_miner
+    )
     relations = from_db.event_log_for_miner
     assert list(relations.columns) == [
         "event_activity", "event_timestamp", "object", "object_type", "event_id",
