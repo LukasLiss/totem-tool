@@ -1,0 +1,65 @@
+import json
+
+from evaluation.occn_net_statistics import collect, net_statistics
+
+
+def _marker(activity, object_type, key=1, low=1, high=1):
+    return {"related_activity": activity, "object_type": object_type,
+            "min_count": low, "max_count": high, "marker_key": key}
+
+
+def _net():
+    return {
+        "activities": ["START_items", "START_orders", "place order", "confirm order",
+                       "pick item", "item out of stock", "END_items", "END_orders"],
+        "dependency_graph": {"edges": [{"source": "a", "target": "b", "object_type": "items"}] * 4},
+        "input_marker_groups": {
+            "place order": [{"support_count": 5, "markers": [
+                _marker("START_items", "items", high=None),
+                _marker("START_orders", "orders")]}],
+            # items only, although confirm order also handles orders: partial
+            "confirm order": [
+                {"support_count": 3, "markers": [_marker("place order", "items", low=2, high=7),
+                                                 _marker("place order", "orders")]},
+                {"support_count": 1, "markers": [_marker("place order", "items")]}],
+            "END_items": [{"support_count": 1, "markers": [_marker("pick item", "items")]}],
+        },
+        "output_marker_groups": {
+            # items distributed between pick item and item out of stock (same key 2)
+            "place order": [{"support_count": 5, "markers": [
+                _marker("confirm order", "items", key=1, high=None),
+                _marker("confirm order", "orders"),
+                _marker("pick item", "items", key=2, high=8),
+                _marker("item out of stock", "items", key=2)]}],
+            "START_items": [{"support_count": 1, "markers": [_marker("place order", "items")]}],
+        },
+    }
+
+
+def test_counts_every_statistic():
+    assert net_statistics(_net()) == {
+        "nodes": 8,
+        "arcs": 4,
+        "marker_groups": 6,
+        # (2,7) and (1,8); (1,1) and (1,inf) are standard
+        "non_standard_markers": 2,
+        "shared_key_groups": 1,
+        "partial_type_activities": 1,
+    }
+
+
+def test_artificial_nodes_never_count_as_partial():
+    net = _net()
+    net["input_marker_groups"]["confirm order"].pop()
+    assert net_statistics(net)["partial_type_activities"] == 0
+
+
+def test_collect_reads_the_artifacts_of_a_run(tmp_path):
+    for log in ("order-management", "github-pm4py"):
+        folder = tmp_path / "artifacts" / log
+        folder.mkdir(parents=True)
+        (folder / "discover_occn_db.json").write_text(json.dumps({"occn": _net()}))
+    rows = collect(tmp_path)
+    # ordered by events: GitHub is the smaller log
+    assert [r["log_name"] for r in rows] == ["github-pm4py", "order-management"]
+    assert rows[0]["log"] == "GitHub" and rows[0]["shared_key_groups"] == 1
