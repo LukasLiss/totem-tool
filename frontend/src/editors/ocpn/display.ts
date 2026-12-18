@@ -72,3 +72,17 @@ export function toDisplay(state: FlowState): {
   return { nodes, edges };
 }
 
+/**
+ * The same net drawn in other type colors (e.g. the log's, see
+ * useObjectTypeColors); types without a given color keep theirs. Node data
+ * beyond the colors (such as replay statistics) is kept.
+ */
+export function recolorTypes<T extends FlowState>(state: T, colors: Record<string, string>): T {
+  const objectTypes = state.objectTypes.map((type) => ({
+    ...type,
+    color: colors[type.name] ?? type.color,
+  }));
+  if (objectTypes.every((type, index) => type.color === state.objectTypes[index].color)) return state;
+  return { ...state, objectTypes, ...toDisplay({ ...state, objectTypes }) };
+}
+

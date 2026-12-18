@@ -30,7 +30,7 @@ import {
 import { WidgetStatus } from "@/components/ui/WidgetStatus";
 import { CANVAS_PANEL_SHELL, PANEL_CHIP_ICON_CLASS } from "@/components/canvas/panelHeader";
 import { CanvasSelect } from "@/react_component/orgamining/canvas";
-import { OcpnNetCanvas, type OcpnNet } from "@/react_component/OcpnNetCanvas";
+import { OcpnNetCanvas, useLogColoredNet, type OcpnNet } from "@/react_component/OcpnNetCanvas";
 import { parseOcpnModelFile } from "@/editors/shared/model-types";
 import { modelToFlow } from "@/editors/ocpn/model";
 import { layoutOcpn } from "@/editors/ocpn/layout";
@@ -121,6 +121,8 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
   const [state, setState] = useState<ReplayState>({ status: "idle" });
   // The replayed net with its place statistics; the canvas (OcpnNetCanvas) draws it.
   const [net, setNet] = useState<OcpnNet | null>(null);
+  // Drawn in the log's type colors, like every other view.
+  const coloredNet = useLogColoredNet(fileId, net);
   const [hover, setHover] = useState<HoverState | null>(null);
   const [resultsCollapsed, setResultsCollapsed] = useState(false);
   const requestSeq = useRef(0);
@@ -272,7 +274,7 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
   );
   const hidePlaceHover = useCallback(() => setHover(null), []);
 
-  const objectTypes = net?.objectTypes;
+  const objectTypes = coloredNet?.objectTypes;
   const typeColors = useMemo(
     () => Object.fromEntries((objectTypes ?? []).map((t) => [t.name, t.color])),
     [objectTypes]
@@ -383,7 +385,7 @@ const OcpnFlattenedReplayInner: React.FC<OcpnFlattenedReplayProps> = ({
     <>
       <OcpnNetCanvas
         height={height}
-        net={net}
+        net={coloredNet}
         placeholder={renderPlaceholder()}
         title={
           showTitle
