@@ -15,11 +15,15 @@ Reads the canonical OCCN JSON artifacts a run saved
   activity's object types are the union over all its input and output marker groups;
   at relative occurrence threshold 0 this equals the types it has in the log.
 
+The last three also come as percentages: of all markers, of all marker groups, and of
+all activities (START_/END_ nodes left out, since they can never be partial).
+
 Run from the totem_lib/ directory:
     python evaluation/occn_net_statistics.py evaluation/results/runs/<run folder>
 
 Writes net_statistics.{csv,md,tex} next to the run's other OCCN discovery tables
-(`<run>/figures/occn-discovery/`), or to --out.
+(`<run>/figures/occn-discovery/`), or to --out. The .tex is the complete table
+environment of the dissertation; it needs the makecell package.
 """
 
 from __future__ import annotations
@@ -42,10 +46,28 @@ COLUMNS = [
     ("nodes", "Nodes"),
     ("arcs", "Arcs"),
     ("marker_groups", "Marker groups"),
+    ("markers", "Markers"),
     ("non_standard_markers", "Markers not (1,1)/(1,inf)"),
+    ("non_standard_markers_pct", "% of markers"),
     ("shared_key_groups", "Groups with shared keys"),
+    ("shared_key_groups_pct", "% of groups"),
+    ("activities", "Activities"),
     ("partial_type_activities", "Activities with partial groups"),
+    ("partial_type_activities_pct", "% of activities"),
 ]
+
+_TEX_HEAD = r"""\begin{table}[]
+\centering
+\small
+\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}rrrrrr@{}}
+\hline
+\textbf{log} & \textbf{nodes} & \textbf{arcs} & \makecell[r]{\textbf{marker}\\\textbf{groups}} & \makecell[r]{\textbf{markers}\\\textbf{not} $(1,1)$ /\\$(1,\infty)$} & \makecell[r]{\textbf{groups}\\\textbf{with shared}\\\textbf{keys}} & \makecell[r]{\textbf{nodes}\\\textbf{with partial}\\\textbf{groups}} \\ \hline
+"""
+_TEX_FOOT = r"""\end{tabular*}
+\caption{Structure of the discovered OCCNs on the evaluated object-centric event logs. Percentages are relative to all markers, all marker groups, and all nodes except the artificial start and end nodes, respectively.}
+\label{tab:occn-structure}
+\end{table}
+"""
 
 _ARTIFICIAL = ("START_", "END_")
 
@@ -60,7 +82,11 @@ def _has_shared_key(group: dict) -> bool:
     return any(count > 1 for count in per_key.values())
 
 
-def net_statistics(occn: dict) -> dict[str, int]:
+def _percent(part: int, whole: int) -> float:
+    return 100 * part / whole if whole else 0.0
+
+
+def net_statistics(occn: dict) -> dict[str, int | float]:
     """The counts above for one net, given as the `occn` object of the canonical JSON."""
     groups_by_activity: dict[str, list[dict]] = {}
     for side in ("input_marker_groups", "output_marker_groups"):
@@ -78,14 +104,37 @@ def net_statistics(occn: dict) -> dict[str, int]:
         if any(types < every_type for types in types_per_group):
             partial += 1
 
+    activities = sum(not a.startswith(_ARTIFICIAL) for a in occn["activities"])
+    non_standard = sum(not _is_standard(m) for m in markers)
+    shared = sum(_has_shared_key(g) for g in groups)
     return {
         "nodes": len(occn["activities"]),
         "arcs": len(occn["dependency_graph"]["edges"]),
         "marker_groups": len(groups),
-        "non_standard_markers": sum(not _is_standard(m) for m in markers),
-        "shared_key_groups": sum(_has_shared_key(g) for g in groups),
+        "markers": len(markers),
+        "non_standard_markers": non_standard,
+        "non_standard_markers_pct": _percent(non_standard, len(markers)),
+        "shared_key_groups": shared,
+        "shared_key_groups_pct": _percent(shared, len(groups)),
+        "activities": activities,
         "partial_type_activities": partial,
+        "partial_type_activities_pct": _percent(partial, activities),
     }
+
+
+def latex_table(rows: list[dict]) -> str:
+    """The rows in the dissertation's table layout, counts with their percentages."""
+    def number(value: int) -> str:
+        return f"{value:,}".replace(",", "{,}")
+
+    def share(row: dict, key: str) -> str:
+        return f"{number(row[key])} ({row[key + '_pct']:.1f}\\%)"
+
+    lines = [" & ".join([row["log"], *(number(row[k]) for k in ("nodes", "arcs", "marker_groups")),
+                         *(share(row, k) for k in ("non_standard_markers", "shared_key_groups",
+                                                   "partial_type_activities"))]) + r" \\"
+             for row in rows]
+    return _TEX_HEAD + "\n".join(lines) + " \\hline\n" + _TEX_FOOT
 
 
 def collect(run_dir: Path, algorithm: str = OCCN_DISCOVERY) -> list[dict]:
@@ -113,7 +162,9 @@ def main() -> None:
     if not rows:
         sys.exit(f"No {args.algorithm}.json artifacts under {args.run_dir / 'artifacts'}")
     out = args.out or args.run_dir / "figures" / "occn-discovery"
-    for path in write_table(rows, out, "net_statistics", COLUMNS):
+    paths = write_table(rows, out, "net_statistics", COLUMNS)
+    (out / "net_statistics.tex").write_text(latex_table(rows), encoding="utf-8")
+    for path in paths:
         print(path)
 
 

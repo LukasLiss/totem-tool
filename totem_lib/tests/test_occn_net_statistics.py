@@ -1,6 +1,8 @@
 import json
 
-from evaluation.occn_net_statistics import collect, net_statistics
+import pytest
+
+from evaluation.occn_net_statistics import collect, latex_table, net_statistics
 
 
 def _marker(activity, object_type, key=1, low=1, high=1):
@@ -42,9 +44,15 @@ def test_counts_every_statistic():
         "arcs": 4,
         "marker_groups": 6,
         # (2,7) and (1,8); (1,1) and (1,inf) are standard
+        "markers": 11,
         "non_standard_markers": 2,
+        "non_standard_markers_pct": pytest.approx(100 * 2 / 11),
         "shared_key_groups": 1,
+        "shared_key_groups_pct": pytest.approx(100 / 6),
+        # START_/END_ nodes are not activities
+        "activities": 4,
         "partial_type_activities": 1,
+        "partial_type_activities_pct": 25.0,
     }
 
 
@@ -63,3 +71,8 @@ def test_collect_reads_the_artifacts_of_a_run(tmp_path):
     # ordered by events: GitHub is the smaller log
     assert [r["log_name"] for r in rows] == ["github-pm4py", "order-management"]
     assert rows[0]["log"] == "GitHub" and rows[0]["shared_key_groups"] == 1
+
+
+def test_latex_rows_show_counts_with_percentages():
+    table = latex_table([{"log": "Demo", **net_statistics(_net()), "marker_groups": 1234}])
+    assert r"Demo & 8 & 4 & 1{,}234 & 2 (18.2\%) & 1 (16.7\%) & 1 (25.0\%) \\ \hline" in table
