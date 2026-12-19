@@ -12,11 +12,14 @@ Reads the canonical OCCN JSON artifacts a run saved
   type and the same key, so the objects of that type are distributed among them
 - partial-type activities: activities (START_/END_ left out) with at least one marker
   group that covers fewer object types than the activity is involved with at all. The
-  activity's object types are the union over all its input and output marker groups;
-  at relative occurrence threshold 0 this equals the types it has in the log.
+  activity's object types are the union over all its input and output marker groups.
+  This does NOT mean the type is optional: discovery also leaves a type out of a group
+  when its objects have no matching predecessor or successor event. CSV/Markdown only.
+- optional-type activities: activities with an object type that some, but not all, of
+  their events in the log involve. Counted on the log, because of the above.
 
-The last three also come as percentages: of all markers, of all marker groups, and of
-all activities (START_/END_ nodes left out, since they can never be partial).
+Percentages are of all markers, of all marker groups, and of all activities (START_/END_
+nodes left out).
 
 Run from the totem_lib/ directory:
     python evaluation/occn_net_statistics.py evaluation/results/runs/<run folder>
@@ -32,14 +35,16 @@ import argparse
 import json
 import sys
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evaluation import style  # noqa: E402
 from evaluation.algorithms import OCCN_DISCOVERY  # noqa: E402
-from evaluation.datasets import LOGS  # noqa: E402
+from evaluation.datasets import LOGS, get_log  # noqa: E402
 from evaluation.figures import write_table  # noqa: E402
+from totem_lib.ocel.importer_db import import_ocel_db  # noqa: E402
 
 COLUMNS = [
     ("log", "Log"),
@@ -54,6 +59,8 @@ COLUMNS = [
     ("activities", "Activities"),
     ("partial_type_activities", "Activities with partial groups"),
     ("partial_type_activities_pct", "% of activities"),
+    ("optional_type_activities", "Activities with optional types"),
+    ("optional_type_activities_pct", "% of activities"),
 ]
 
 _TEX_HEAD = r"""\begin{table}[]
@@ -61,7 +68,7 @@ _TEX_HEAD = r"""\begin{table}[]
 \small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}rrrrrr@{}}
 \hline
-\textbf{log} & \textbf{nodes} & \textbf{arcs} & \makecell[r]{\textbf{marker}\\\textbf{groups}} & \makecell[r]{\textbf{markers}\\\textbf{not} $(1,1)$ /\\$(1,\infty)$} & \makecell[r]{\textbf{groups}\\\textbf{with shared}\\\textbf{keys}} & \makecell[r]{\textbf{nodes}\\\textbf{with partial}\\\textbf{groups}} \\ \hline
+\textbf{log} & \textbf{nodes} & \textbf{arcs} & \makecell[r]{\textbf{marker}\\\textbf{groups}} & \makecell[r]{\textbf{markers}\\\textbf{not} $(1,1)$ /\\$(1,\infty)$} & \makecell[r]{\textbf{groups}\\\textbf{with shared}\\\textbf{keys}} & \makecell[r]{\textbf{nodes with}\\\textbf{optional}\\\textbf{object types}} \\ \hline
 """
 _TEX_FOOT = r"""\end{tabular*}
 \caption{Structure of the discovered OCCNs on the evaluated object-centric event logs. Percentages are relative to all markers, all marker groups, and all nodes except the artificial start and end nodes, respectively.}
@@ -132,9 +139,37 @@ def latex_table(rows: list[dict]) -> str:
 
     lines = [" & ".join([row["log"], *(number(row[k]) for k in ("nodes", "arcs", "marker_groups")),
                          *(share(row, k) for k in ("non_standard_markers", "shared_key_groups",
-                                                   "partial_type_activities"))]) + r" \\"
+                                                   "optional_type_activities"))]) + r" \\"
              for row in rows]
     return _TEX_HEAD + "\n".join(lines) + " \\hline\n" + _TEX_FOOT
+
+
+def optional_type_activities(conn) -> set[str]:
+    """Activities with an object type that only some of their events involve."""
+    return {activity for (activity,) in conn.execute("""
+        WITH typed AS (
+            SELECT DISTINCT e.event_id, e.activity, o.obj_type
+            FROM events e JOIN event_object USING (event_id) JOIN objects o USING (obj_id)
+        ), totals AS (
+            SELECT activity, count(DISTINCT event_id) AS n FROM typed GROUP BY activity
+        )
+        SELECT DISTINCT activity
+        FROM (SELECT activity, obj_type, count(*) AS k FROM typed GROUP BY ALL)
+        JOIN totals USING (activity)
+        WHERE k < n""").fetchall()}
+
+
+def _optional_count(log_name: str) -> int:
+    ocel_db = import_ocel_db(str(get_log(log_name).path))
+    return len(optional_type_activities(ocel_db.conn))
+
+
+def add_optional_types(rows: list[dict], jobs: int = 4) -> None:
+    """Add the counts that need the logs themselves; imports `jobs` logs at a time."""
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        for row, count in zip(rows, pool.map(_optional_count, [r["log_name"] for r in rows])):
+            row["optional_type_activities"] = count
+            row["optional_type_activities_pct"] = _percent(count, row["activities"])
 
 
 def collect(run_dir: Path, algorithm: str = OCCN_DISCOVERY) -> list[dict]:
@@ -161,6 +196,7 @@ def main() -> None:
     rows = collect(args.run_dir, args.algorithm)
     if not rows:
         sys.exit(f"No {args.algorithm}.json artifacts under {args.run_dir / 'artifacts'}")
+    add_optional_types(rows)
     out = args.out or args.run_dir / "figures" / "occn-discovery"
     paths = write_table(rows, out, "net_statistics", COLUMNS)
     (out / "net_statistics.tex").write_text(latex_table(rows), encoding="utf-8")

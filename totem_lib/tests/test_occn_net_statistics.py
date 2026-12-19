@@ -1,8 +1,10 @@
 import json
 
+import duckdb
 import pytest
 
-from evaluation.occn_net_statistics import collect, latex_table, net_statistics
+from evaluation.occn_net_statistics import (
+    collect, latex_table, net_statistics, optional_type_activities)
 
 
 def _marker(activity, object_type, key=1, low=1, high=1):
@@ -74,5 +76,18 @@ def test_collect_reads_the_artifacts_of_a_run(tmp_path):
 
 
 def test_latex_rows_show_counts_with_percentages():
-    table = latex_table([{"log": "Demo", **net_statistics(_net()), "marker_groups": 1234}])
+    table = latex_table([{"log": "Demo", **net_statistics(_net()), "marker_groups": 1234,
+                          "optional_type_activities": 1, "optional_type_activities_pct": 25.0}])
     assert r"Demo & 8 & 4 & 1{,}234 & 2 (18.2\%) & 1 (16.7\%) & 1 (25.0\%) \\ \hline" in table
+
+
+def test_optional_types_are_those_only_some_events_involve():
+    conn = duckdb.connect()
+    conn.execute("CREATE TABLE events AS SELECT * FROM (VALUES "
+                 "('e1','send'),('e2','send'),('e3','pack'),('e4','pack')) t(event_id, activity)")
+    conn.execute("CREATE TABLE objects AS SELECT * FROM (VALUES "
+                 "('i1','item'),('i2','item'),('b1','box')) t(obj_id, obj_type)")
+    # every event has items (e3 two of them); only one send has a box
+    conn.execute("CREATE TABLE event_object AS SELECT * FROM (VALUES ('e1','i1'),('e1','b1'),"
+                 "('e2','i2'),('e3','i1'),('e3','i2'),('e4','i1')) t(event_id, obj_id)")
+    assert optional_type_activities(conn) == {"send"}
