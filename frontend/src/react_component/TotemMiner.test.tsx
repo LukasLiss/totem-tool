@@ -13,6 +13,7 @@ vi.mock('axios', () => ({
 }));
 
 import TotemMiner from './TotemMiner';
+import { extractEdges } from './TotemMinerVisualizer';
 
 const get = vi.mocked(axios.get);
 
@@ -66,5 +67,62 @@ describe('TotemMiner', () => {
     expect(screen.getByText('TOTeM Model')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Fit to view' })).toBeNull();
     expect(get).not.toHaveBeenCalledWith(expect.stringContaining('/discover_totem/'), expect.anything());
+  });
+});
+
+describe('cardinality labels', () => {
+  // Four different values, so a label taken from the wrong direction shows.
+  const stat = (from: string, to: string, lc: string, ec: string, tr: string) => ({
+    from,
+    to,
+    lc_total: 1,
+    ec_total: 1,
+    tr_total: 1,
+    lc_percentages: { [lc]: 1 },
+    ec_percentages: { [ec]: 1 },
+    tr_percentages: { [tr]: 1 },
+  });
+  const cardinalities = [
+    { from: 'orders', to: 'products', log_cardinality: '1', event_cardinality: '0...*' },
+    { from: 'products', to: 'orders', log_cardinality: '1..*', event_cardinality: '0...1' },
+  ];
+
+  it.each([
+    ['D', ['orders', 'products']],
+    ['Di', ['products', 'orders']],
+  ])('puts each direction at the end of the type it counts (%s)', (key, pair) => {
+    const [edge] = extractEdges({ [key]: [pair] }, cardinalities);
+    expect(edge).toMatchObject({
+      from: 'orders',
+      to: 'products',
+      sourceLabel: '1..*',
+      targetLabel: '1',
+      bubbleLabel: '0...1|0...*',
+    });
+  });
+
+  it('draws the log cardinality of both directions and both event cardinalities', async () => {
+    get.mockImplementation(async (url: string) =>
+      url.includes('/discover_totem/')
+        ? {
+            data: {
+              tempgraph: { nodes: ['orders', 'products'] },
+              type_relations: [['orders', 'products']],
+              relations_stats: [
+                stat('orders', 'products', '1', '0...*', 'D'),
+                stat('products', 'orders', '1..*', '0...1', 'Di'),
+              ],
+              cardinalities: [],
+            },
+          }
+        : { data: [] },
+    );
+    const { container } = render(<TotemMiner fileId={1} height="100%" />);
+    await findFit();
+    const texts = [...container.querySelectorAll('svg text')].map((t) => t.textContent);
+    expect(texts).toContain('1..*');
+    expect(texts).toContain('1');
+    // The two halves swap when the line runs right to left.
+    expect(texts.some((t) => t === '0...1|0...*' || t === '0...*|0...1')).toBe(true);
   });
 });
