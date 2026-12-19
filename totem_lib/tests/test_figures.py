@@ -197,6 +197,7 @@ def test_every_chapter_gets_its_folder_figures_and_tables(tmp_path):
     assert {name.split("/")[0] for name in names} == set(CHAPTERS)
     expected = {
         "totem-discovery/runtime.pdf", "totem-discovery/over_tau.pdf",
+        "totem-discovery/memory.pdf", "totem-conformance/conformance_memory.pdf",
         "totem-discovery/discovery.tex",
         "totem-conformance/conformance_time.pdf", "totem-conformance/metrics_over_tau.pdf",
         "occn-discovery/runtime.pdf", "occn-discovery/runtime_log.png",
@@ -208,6 +209,35 @@ def test_every_chapter_gets_its_folder_figures_and_tables(tmp_path):
     }
     assert expected <= names
     assert all(p.exists() and p.stat().st_size > 0 for p in written)
+
+
+def test_runtime_points_with_repeats_get_confidence_bars(tmp_path):
+    import matplotlib.pyplot as plt
+    from evaluation.figures import _error_bars
+
+    points = [p for p in to_points(_run(tmp_path)) if p.algorithm == "process_areas"]
+    assert all(p.ci95 for p in points)  # two repeats each
+    fig, ax = plt.subplots()
+    ax.set_yscale("log")
+    _error_bars(ax, "ocel2-p2p", points, "events", log_y=True)
+    assert ax.containers, "no error bars drawn"
+    single = [replace(p, ci95=None) for p in points]
+    fig, ax = plt.subplots()
+    _error_bars(ax, "ocel2-p2p", single, "events", log_y=True)
+    assert not ax.containers  # one repeat: no interval, no bar
+    plt.close("all")
+
+
+def test_count_ticks_are_written_short():
+    from evaluation.figures import _thousands
+    assert [_thousands(v) for v in (0, 500, 50_000, 150_000, 1_500_000)] == \
+        ["0", "500", "50k", "150k", "1.5M"]
+
+
+def test_memory_is_reported_before_and_at_the_peak(tmp_path):
+    draw_all(_run(tmp_path), tmp_path / "figures")
+    rows = list(csv.DictReader(open(tmp_path / "figures/totem-discovery/discovery.csv")))
+    assert (rows[0]["input_mb"], rows[0]["peak_mb"]) == ("50.0", "100.0")
 
 
 def test_the_process_area_table_has_the_papers_columns(tmp_path):
