@@ -52,7 +52,7 @@ from totem_lib.variants import find_variants
 
 SCRIPT_DIR = Path(__file__).parent
 DEFAULT_DB  = SCRIPT_DIR.parent / "test_data" / "small" / "container_logistics.duckdb"
-DEFAULT_LEADING_TYPE = "CustomerOrder"
+DEFAULT_LEADING_TYPE = "Customer Order"
 
 
 # ---------------------------------------------------------------------------
