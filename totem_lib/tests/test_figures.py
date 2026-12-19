@@ -169,6 +169,21 @@ def test_points_carry_parameters_properties_and_log_size(tmp_path):
     assert point.get("events") == SIZES[point.log]
 
 
+def test_an_older_run_gets_the_connected_objects_recorded_since():
+    from evaluation.datasets import get_log
+    recorded = get_log("ocel2-p2p").statistics
+    older = replace(recorded, num_connected_object_pairs=None)
+    row = _row("ocel2-p2p", "totemDiscovery_db", 1.0)
+
+    [point] = to_points([replace(row, statistics=older)])
+    assert point.connected_objects == pytest.approx(recorded.avg_connected_objects)
+    assert point.objects_per_event == pytest.approx(recorded.avg_objects_per_event)
+
+    # Another version of the log: its connected objects are unknown, not this version's.
+    [point] = to_points([replace(row, statistics=replace(older, num_events=1))])
+    assert point.connected_objects is None
+
+
 def test_a_failed_measurement_gets_its_parameters_from_the_registry():
     row = BenchmarkRow("ocel2-p2p", "totem_conformance@tau=0.3",
                        BenchmarkResult.failed("totem_conformance@tau=0.3", 2, "Timeout"),
