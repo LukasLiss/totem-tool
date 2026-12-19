@@ -56,6 +56,8 @@ const MINER_TYPE_COLORS: Record<string, string> = {
   'Truck': '#06b6d4',
 };
 import { computeTotemHubLayout } from '@/components/totem/totemLayout';
+import { TotemAnnotationCard, type TotemAnnotationContent } from '@/components/totem/TotemAnnotationCard';
+import type { TotemAnnotations, TotemRelationAnnotation } from '@/components/totem/totemAnnotations';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -87,6 +89,7 @@ type TotemApiResponse = {
   all_event_types?: string[];
   object_type_to_event_types?: Record<string, string[]>;
   relations_stats?: TotemRelationStat[];
+  annotations?: TotemAnnotations;
 };
 
 type RelationType = 'D' | 'P' | 'I' | 'A' | 'Di' | string;
@@ -180,6 +183,12 @@ const NODE_PADDING_X = 16;
 const NODE_R = 6;
 const OVAL_RY = 10;
 const SQUARE_SIZE = 7;
+/** Width of the invisible line that makes an arc easy to hover. */
+const ARC_HIT_WIDTH = 14;
+const LABEL_HIT_HEIGHT = 16;
+/** Hover delays (ms): opening skips arcs merely crossed, closing lets the pointer reach the card. */
+const CARD_OPEN_DELAY = 120;
+const CARD_CLOSE_DELAY = 220;
 const FONT_SIZE_NODE = 12;
 const FONT_SIZE_LABEL = 10;
 const FONT_SIZE_BUBBLE = 9.5;
@@ -383,6 +392,14 @@ function bezierPoint(
     y: u * u * y1 + 2 * u * t * cpy + t * t * y2,
   };
 }
+/** An element of the model whose annotation can be shown. */
+type AnnotatedElement = {
+  kind: 'temporal' | 'event' | 'log';
+  from: string;
+  to: string;
+  relation: RelationType;
+};
+
 // ─── Main Component ──────────────────────────────────────────────────────────
 
 function TotemMinerVisualizer({
@@ -880,6 +897,86 @@ function TotemMinerVisualizer({
     return pairIndex;
   }, [edges, layoutNodes]);
 
+  // ── Annotations on hover ─────────────────────────────────────────────────────
+  const annotations = rawData?.annotations;
+  const annotationMap = useMemo(
+    () => new Map((annotations?.relations ?? []).map((a): [string, TotemRelationAnnotation] => [`${a.from}→${a.to}`, a])),
+    [annotations],
+  );
+  const [hovered, setHovered] = useState<(AnnotatedElement & { anchor: { x: number; y: number } }) | null>(null);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const keepCard = useCallback(() => window.clearTimeout(hoverTimer.current), []);
+  const closeCard = useCallback((delay = 0) => {
+    window.clearTimeout(hoverTimer.current);
+    if (delay > 0) hoverTimer.current = window.setTimeout(() => setHovered(null), delay);
+    else setHovered(null);
+  }, []);
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+  // The card stands at a point of the screen: once the view or the model moves, it would be off.
+  useEffect(() => closeCard(), [zoom, pan, rawData, tau, closeCard]);
+  useEffect(() => {
+    if (!hovered) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeCard();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hovered, closeCard]);
+
+  /** Props that make an SVG element show an annotation on hover and on keyboard focus. */
+  const annotate = useCallback((element: AnnotatedElement, label: string) => {
+    if (!annotationMap.has(`${element.from}→${element.to}`)) return {};
+    return {
+      role: 'button',
+      tabIndex: 0,
+      'aria-label': label,
+      style: { cursor: 'help' },
+      onMouseEnter: (e: React.MouseEvent) => {
+        if (isPanning.current || draggedNode.current) return;
+        const anchor = { x: e.clientX, y: e.clientY };
+        window.clearTimeout(hoverTimer.current);
+        hoverTimer.current = window.setTimeout(() => setHovered({ ...element, anchor }), CARD_OPEN_DELAY);
+      },
+      onMouseLeave: () => closeCard(CARD_CLOSE_DELAY),
+      onFocus: (e: React.FocusEvent<SVGElement>) => {
+        const box = e.currentTarget.getBoundingClientRect();
+        window.clearTimeout(hoverTimer.current);
+        setHovered({ ...element, anchor: { x: box.left + box.width / 2, y: box.top + box.height / 2 } });
+      },
+      onBlur: () => closeCard(),
+    };
+  }, [annotationMap, closeCard]);
+
+  const cardContent = useMemo((): TotemAnnotationContent | null => {
+    if (!hovered || !annotations) return null;
+    const { kind, from, to, relation } = hovered;
+    const annotation = annotationMap.get(`${from}→${to}`);
+    if (!annotation) return null;
+    const cardinality = (a: string, b: string) =>
+      rawCardinalities.find((c) => c.from === a && c.to === b);
+    if (kind === 'log') {
+      return { kind, annotation, symbol: cardinality(from, to)?.log_cardinality ?? null };
+    }
+    if (kind === 'event') {
+      const inverse = annotationMap.get(`${to}→${from}`);
+      return {
+        kind,
+        directions: [annotation, ...(inverse ? [inverse] : [])].map((a) => ({
+          annotation: a,
+          symbol: cardinality(a.from, a.to)?.event_cardinality ?? null,
+        })),
+      };
+    }
+    const stat = rawData?.relations_stats?.find((s) => s.from === from && s.to === to);
+    return {
+      kind,
+      annotation,
+      relation,
+      shares: stat?.tr_percentages ?? {},
+      objectTypes: annotations.object_types,
+    };
+  }, [hovered, annotations, annotationMap, rawCardinalities, rawData]);
+
   // ── Render edges ─────────────────────────────────────────────────────────────
   const renderedEdges = useMemo(() => {
     const cardMap = new Map<string, TotemCardinality>();
@@ -1035,7 +1132,7 @@ function TotemMinerVisualizer({
          occupiedRects.push({ x1: tgtLText.x - tgtW/2, y1: tgtLText.y - 8, x2: tgtLText.x + tgtW/2, y2: tgtLText.y + 8 });
       }
 
-      return { edge, path, color, isParallel, isInitiating, srcPt, tgtPt, arrow, midPt, srcLText, tgtLText, perpX, perpY, parallelSource, parallelTarget, bubbleWidth: bubbleW, bubbleLabel, bubbleAngle };
+      return { edge, path, color, isParallel, isInitiating, srcPt, tgtPt, arrow, midPt, srcLText, tgtLText, srcW, tgtW, perpX, perpY, parallelSource, parallelTarget, bubbleWidth: bubbleW, bubbleLabel, bubbleAngle };
     }).filter((item): item is NonNullable<typeof item> => Boolean(item));
 
     return (
@@ -1051,6 +1148,23 @@ function TotemMinerVisualizer({
           />
         ))}
 
+        {/* Wide invisible arcs, below the decorations, to hover the temporal relation */}
+        {edgeData.map((d) => (
+          <path
+            key={`hit-${d.edge.id}`}
+            data-annotation="temporal"
+            d={d.path}
+            stroke="transparent"
+            strokeWidth={ARC_HIT_WIDTH}
+            fill="none"
+            pointerEvents="stroke"
+            {...annotate(
+              { kind: 'temporal', from: d.edge.from, to: d.edge.to, relation: d.edge.relation },
+              `Temporal relation of ${d.edge.from} and ${d.edge.to}`,
+            )}
+          />
+        ))}
+
         {/* Pass 2: Render all terminators, text, and bubbles on top */}
         {edgeData.map((d) => (
           <g key={`dec-${d.edge.id}`}>
@@ -1062,57 +1176,95 @@ function TotemMinerVisualizer({
                 width={SQUARE_SIZE}
                 height={SQUARE_SIZE}
                 fill={d.color}
+                pointerEvents="none"
               />
             )}
 
             {/* Precedes (I): a triangle points toward the later target type. */}
-            {d.isInitiating && <path d={d.arrow} fill={d.color} />}
+            {d.isInitiating && <path d={d.arrow} fill={d.color} pointerEvents="none" />}
 
             {/* Parallel (P): double tee markers at both ends form the paper's || relation. */}
             {d.isParallel && (
-              <>
+              <g pointerEvents="none">
                 <line x1={d.srcPt.x + d.perpX * 7} y1={d.srcPt.y + d.perpY * 7} x2={d.srcPt.x - d.perpX * 7} y2={d.srcPt.y - d.perpY * 7} stroke={d.color} strokeWidth={4.5} strokeLinecap="butt" />
                 <line x1={d.parallelSource.x + d.perpX * 7} y1={d.parallelSource.y + d.perpY * 7} x2={d.parallelSource.x - d.perpX * 7} y2={d.parallelSource.y - d.perpY * 7} stroke={d.color} strokeWidth={4.5} strokeLinecap="butt" />
                 <line x1={d.parallelTarget.x + d.perpX * 7} y1={d.parallelTarget.y + d.perpY * 7} x2={d.parallelTarget.x - d.perpX * 7} y2={d.parallelTarget.y - d.perpY * 7} stroke={d.color} strokeWidth={4.5} strokeLinecap="butt" />
                 <line x1={d.tgtPt.x + d.perpX * 7} y1={d.tgtPt.y + d.perpY * 7} x2={d.tgtPt.x - d.perpX * 7} y2={d.tgtPt.y - d.perpY * 7} stroke={d.color} strokeWidth={4.5} strokeLinecap="butt" />
-              </>
+              </g>
             )}
 
             {/* Source label offset perpendicularly */}
             {d.edge.sourceLabel && (
-              <text
-                x={d.srcLText.x}
-                y={d.srcLText.y}
-                textAnchor="middle"
-                dominantBaseline="middle"
-                fontSize={FONT_SIZE_LABEL}
-                fontFamily={NODE_FONT_FAMILY}
-                fontWeight="600"
-                fill={d.color}
+              <g
+                data-annotation="log"
+                {...annotate(
+                  { kind: 'log', from: d.edge.to, to: d.edge.from, relation: d.edge.relation },
+                  `Log cardinality from ${d.edge.to} to ${d.edge.from}`,
+                )}
               >
-                {d.edge.sourceLabel}
-              </text>
+                <rect
+                  x={d.srcLText.x - d.srcW / 2}
+                  y={d.srcLText.y - LABEL_HIT_HEIGHT / 2}
+                  width={d.srcW}
+                  height={LABEL_HIT_HEIGHT}
+                  fill="transparent"
+                />
+                <text
+                  x={d.srcLText.x}
+                  y={d.srcLText.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={FONT_SIZE_LABEL}
+                  fontFamily={NODE_FONT_FAMILY}
+                  fontWeight="600"
+                  fill={d.color}
+                >
+                  {d.edge.sourceLabel}
+                </text>
+              </g>
             )}
 
             {/* Target label offset perpendicularly */}
             {d.edge.targetLabel && (
-              <text
-                x={d.tgtLText.x}
-                y={d.tgtLText.y}
-                textAnchor="middle"
-                dominantBaseline="middle"
-                fontSize={FONT_SIZE_LABEL}
-                fontFamily={NODE_FONT_FAMILY}
-                fontWeight="600"
-                fill={d.color}
+              <g
+                data-annotation="log"
+                {...annotate(
+                  { kind: 'log', from: d.edge.from, to: d.edge.to, relation: d.edge.relation },
+                  `Log cardinality from ${d.edge.from} to ${d.edge.to}`,
+                )}
               >
-                {d.edge.targetLabel}
-              </text>
+                <rect
+                  x={d.tgtLText.x - d.tgtW / 2}
+                  y={d.tgtLText.y - LABEL_HIT_HEIGHT / 2}
+                  width={d.tgtW}
+                  height={LABEL_HIT_HEIGHT}
+                  fill="transparent"
+                />
+                <text
+                  x={d.tgtLText.x}
+                  y={d.tgtLText.y}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={FONT_SIZE_LABEL}
+                  fontFamily={NODE_FONT_FAMILY}
+                  fontWeight="600"
+                  fill={d.color}
+                >
+                  {d.edge.targetLabel}
+                </text>
+              </g>
             )}
 
             {/* Midpoint oval (event cardinalities of both directions) aligned with line direction */}
             {d.bubbleLabel && (
-              <g transform={`rotate(${d.bubbleAngle}, ${d.midPt.x}, ${d.midPt.y})`}>
+              <g
+                data-annotation="event"
+                transform={`rotate(${d.bubbleAngle}, ${d.midPt.x}, ${d.midPt.y})`}
+                {...annotate(
+                  { kind: 'event', from: d.edge.from, to: d.edge.to, relation: d.edge.relation },
+                  `Event cardinality of ${d.edge.from} and ${d.edge.to}`,
+                )}
+              >
                 <ellipse
                   cx={d.midPt.x}
                   cy={d.midPt.y}
@@ -1140,7 +1292,7 @@ function TotemMinerVisualizer({
         ))}
       </>
     );
-  }, [edges, nodePos, edgeCurvatures, rawCardinalities]);
+  }, [edges, nodePos, edgeCurvatures, rawCardinalities, annotate]);
 
   // ── Render nodes ─────────────────────────────────────────────────────────────
   const renderedNodes = useMemo(() =>
@@ -1180,6 +1332,7 @@ function TotemMinerVisualizer({
   // ── Legend ───────────────────────────────────────────────────────────────────
   // ── Core visualizer ──────────────────────────────────────────────────────────
   const core = (
+    <>
     <div
       ref={containerRef}
       // The box in which the fit looks for the controls (data-fit-avoid).
@@ -1296,6 +1449,16 @@ function TotemMinerVisualizer({
 
       {/* Legend — bottom right */}
     </div>
+    {hovered && cardContent && (
+      <TotemAnnotationCard
+        content={cardContent}
+        anchor={hovered.anchor}
+        typeColors={colorMap}
+        onPointerEnter={keepCard}
+        onPointerLeave={() => closeCard(CARD_CLOSE_DELAY)}
+      />
+    )}
+    </>
   );
 
   if (embedded) return core;

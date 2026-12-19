@@ -28,6 +28,24 @@ lifespans of the related objects and records:
 - **Event cardinality**, shown in the oval in the middle of an arc (for example `0...1|1..*`):
   how many objects of each type take part in a single event together.
 
+## Details on hover
+
+Each symbol condenses many observations. Hover over it (or focus it with the Tab key) to see what is
+behind it; the card stays open while the pointer is on it and closes with Escape.
+
+- **Oval** (event cardinality): for each activity, how many of its events involve none, one or several
+  objects of the other type, in both directions.
+- **Log cardinality** at the end of an arc: a histogram of how many objects of that type each object
+  of the other type is related to. Objects that do not fit the shown cardinality are grey.
+- **Arc** (temporal relation): a heatmap of the lifespans of the related objects. Every pair of
+  related objects starts at the first event of either object; the darker a column, the more of the
+  objects are alive at that time. It covers 95% of the pairs completely, so that a few very long ones
+  do not squeeze the rest. Below it are the average and median lifespan per object type and the share
+  of pairs each temporal relation holds for.
+
+The details describe the (filtered) log. They do not depend on τ and are not part of the model, so
+saving it to the assets leaves them out.
+
 ## Controls
 
 - **τ slider**: the noise threshold. A relation is only shown if it holds for at least a share

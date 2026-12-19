@@ -36,6 +36,7 @@ from totem_lib import (
     occn_to_dict,
 )
 from totem_lib.totem import (
+    compute_totem_annotations_db,
     conformance_of_totem,
     mlpaDiscovery,
     totemDiscovery_db,
@@ -1325,14 +1326,21 @@ class EventLogViewSet(
 
             if _should_use_cache(request):
                 cached = get_cached_result(user_file, "discover_totem", filter_cache_params)
-                if cached is not None:
+                # Older entries predate the annotations.
+                if cached is not None and "annotations" in cached:
                     return Response(cached, status=status.HTTP_200_OK)
 
             with job_scope(request, "TOTeM discovery") as job, _with_ocel_db(user_file, job) as db:
+                progress = Progress(job.report)
                 job.report(None, "Applying filters")
                 with _filter_shadow(db, fp):
                     # Run with tau=0.0 so the frontend can filter the full relation set.
-                    totem = totemDiscovery_db(db, tau=0.0, progress=job.report)
+                    totem = totemDiscovery_db(db, tau=0.0, progress=progress.sub(0.0, 0.6))
+                    # The distributions behind the model's symbols, for its
+                    # hover details. A separate object: the model is unchanged.
+                    annotations = compute_totem_annotations_db(
+                        db, totem.type_relations, progress=progress.sub(0.6, 1.0)
+                    )
             serialized = totem_to_dict(totem)
             
             # Augment with relations_stats for frontend tau filtering
@@ -1367,6 +1375,7 @@ class EventLogViewSet(
                 })
             
             serialized["relations_stats"] = relations_stats
+            serialized["annotations"] = annotations
 
             set_cached_result(user_file, "discover_totem", serialized, filter_cache_params)
             return Response(serialized, status=status.HTTP_200_OK)
