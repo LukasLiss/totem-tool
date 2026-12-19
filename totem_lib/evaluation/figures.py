@@ -5,7 +5,9 @@ Every chapter with an evaluation gets a folder of its own. Each figure exists as
 (for LaTeX) and PNG (for a quick look), and every table as CSV, Markdown and LaTeX:
 
     figures/
-        totem-discovery/     runtime over events and objects (tau = 0.9), runtime and
+        totem-discovery/     runtime over events and objects (tau = 0.9), over the
+                             average objects per event and the average connected
+                             objects per object, runtime and
                              model size over tau, table with mean and 95% CI per log
         totem-conformance/   conformance time over events, objects and TOTeM arcs, the
                              six fitness/precision values over tau, table
@@ -45,7 +47,7 @@ import json
 import math
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from statistics import mean
 from typing import Any, Callable, Sequence
@@ -56,6 +58,7 @@ sys.path.insert(0, str(_TOTEM_LIB))
 
 from evaluation import style  # noqa: E402  (sets the Agg backend first)
 from evaluation.algorithms import ALGORITHMS, CHAPTERS, DEFAULT_TAU  # noqa: E402
+from evaluation.datasets import LOGS, LogStatistics  # noqa: E402
 
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
@@ -94,6 +97,8 @@ class Point:
     # Peak memory before the timed calls: interpreter, libraries, the imported log and
     # whatever input was prepared for the algorithm (see evaluation/harness.py).
     input_mb: float | None = None
+    objects_per_event: float | None = None
+    connected_objects: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -113,6 +118,20 @@ class Point:
         return json.loads(Path(self.artifact).read_text(encoding="utf-8"))
 
 
+def _complete(log: str, stats: LogStatistics | None) -> LogStatistics | None:
+    """
+    Statistics with the connected pairs filled in from datasets.py, for runs recorded
+    before those were measured. Only if everything else matches, so that a run on a
+    different version of the log does not get this version's number.
+    """
+    if stats is None or stats.num_connected_object_pairs is not None:
+        return stats
+    recorded = next((entry.statistics for entry in LOGS if entry.name == log), None)
+    if recorded is None or replace(recorded, num_connected_object_pairs=None) != stats:
+        return stats
+    return recorded
+
+
 def to_points(rows: Sequence) -> list[Point]:
     """Rows from a run (runs.BenchmarkRow) as Points, with their parameters resolved."""
     points = []
@@ -125,7 +144,7 @@ def to_points(rows: Sequence) -> list[Point]:
             params = dict(registered.params) if registered else {}
         family = properties.pop("family", None) or (registered.family if registered
                                                      else row.algorithm)
-        stats = row.statistics
+        stats = _complete(row.log, row.statistics)
         points.append(Point(
             log=row.log, algorithm=row.algorithm, family=family, params=params,
             seconds=result.elapsed_s, ci95=result.ci95_s, peak_mb=result.peak_rss_mb,
@@ -135,6 +154,8 @@ def to_points(rows: Sequence) -> list[Point]:
             e2o=stats.num_e2o_relations if stats else None,
             properties=properties, artifact=result.artifact, error=result.error,
             input_mb=result.input_rss_mb,
+            objects_per_event=stats.avg_objects_per_event if stats else None,
+            connected_objects=stats.avg_connected_objects if stats else None,
         ))
     return points
 
@@ -242,6 +263,9 @@ def _no_data(ax, text: str = "no measurements") -> None:
 # The x-axes every runtime figure has, with the paper's labels.
 EVENTS = ("events", "Number of Events")
 OBJECTS = ("objects", "Number of Objects")
+OBJECTS_PER_EVENT = ("objects_per_event", "Average Objects per Event")
+# Connected: sharing an event or an object-to-object relation.
+CONNECTED_OBJECTS = ("connected_objects", "Average Connected Objects per Object")
 
 
 def runtime_panels(points: Sequence[Point], folder: Path, name: str, *,
@@ -489,6 +513,10 @@ def totem_discovery(points, folder: Path) -> list[Path]:
     sweep = _select(points, "totemDiscovery_db")
     main = _select(points, "totemDiscovery_db", tau=DEFAULT_TAU)
     written = runtime_panels(main, folder, "runtime", ylabel="Discovery Time (s)")
+    for name, axis in (("runtime_objects_per_event", OBJECTS_PER_EVENT),
+                       ("runtime_connected_objects", CONNECTED_OBJECTS)):
+        written += runtime_panels(main, folder, name, axes_spec=(axis,),
+                                  ylabel="Discovery Time (s)")
     written += runtime_panels(
         main, folder, "runtime_types",
         axes_spec=(EVENTS, OBJECTS, ("object_types", "Number of Object Types", False)),

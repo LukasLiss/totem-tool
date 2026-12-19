@@ -159,6 +159,9 @@ class LogStatistics:
     num_o2o_relations: int
     earliest_timestamp: int
     newest_timestamp: int
+    # Unordered pairs of different objects that share an event or an object-to-object
+    # relation, each pair once. None in runs recorded before this was measured.
+    num_connected_object_pairs: int | None = None
 
     @property
     def duration_seconds(self) -> int:
@@ -175,7 +178,21 @@ class LogStatistics:
         """
         return self.num_e2o_relations / self.num_events if self.num_events else 0.0
 
-    def as_dict(self) -> dict[str, int]:
+    @property
+    def avg_connected_objects(self) -> float | None:
+        """
+        Different objects an object is connected to, on average, through a shared event
+        or an object-to-object relation in either direction.
+
+        TOTeM discovery compares every connected pair of objects, so its work grows with
+        this times the number of objects.
+        """
+        if self.num_connected_object_pairs is None:
+            return None
+        # A pair counts for both of its objects.
+        return 2 * self.num_connected_object_pairs / self.num_objects if self.num_objects else 0.0
+
+    def as_dict(self) -> dict[str, int | None]:
         """Flat name -> value mapping, for CSV/JSON export."""
         values = {field: getattr(self, field) for field in STATISTIC_FIELDS}
         values["duration_seconds"] = self.duration_seconds
@@ -192,11 +209,12 @@ STATISTIC_FIELDS = (
     "num_o2o_relations",
     "earliest_timestamp",
     "newest_timestamp",
+    "num_connected_object_pairs",
 )
 
 # Statistics that work as a plot x-axis, mapped to their axis label. Timestamps are
-# left out: they say when a log happened, not how big it is. avg_objects_per_event is
-# derived from two recorded fields rather than recorded itself.
+# left out: they say when a log happened, not how big it is. The averages are derived
+# from recorded fields rather than recorded themselves.
 SIZE_METRICS: dict[str, str] = {
     "num_events": "Number of events",
     "num_objects": "Number of objects",
@@ -205,6 +223,7 @@ SIZE_METRICS: dict[str, str] = {
     "num_unique_activities": "Number of activities",
     "num_object_types": "Number of object types",
     "avg_objects_per_event": "Average objects per event",
+    "avg_connected_objects": "Average connected objects per object",
 }
 
 
@@ -308,6 +327,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=16757,
                     earliest_timestamp=1648805160,
                     newest_timestamp=1730406480,
+                    num_connected_object_pairs=24860,
                 ),
             ),
             EvaluationLog(
@@ -324,6 +344,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=28391,
                     earliest_timestamp=1680516498,
                     newest_timestamp=1717524727,
+                    num_connected_object_pairs=181140,
                 ),
             ),
             EvaluationLog(
@@ -340,6 +361,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=15920,
                     earliest_timestamp=1684756482,
                     newest_timestamp=1724257239,
+                    num_connected_object_pairs=64156,
                 ),
             ),
             # --- Large logs: gitignored, fetched by download_logs.py ---------------
@@ -365,6 +387,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=103601,
                     newest_timestamp=135309,
+                    num_connected_object_pairs=1610,
                 ),
             ),
             EvaluationLog(
@@ -384,6 +407,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=20561,
                     earliest_timestamp=1680507526,
                     newest_timestamp=1680796942,
+                    num_connected_object_pairs=148321,
                 ),
             ),
             EvaluationLog(
@@ -405,6 +429,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=1609459200,
                     newest_timestamp=2145916863,
+                    num_connected_object_pairs=1788,
                 ),
             ),
             EvaluationLog(
@@ -424,6 +449,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=315504000,
                     newest_timestamp=2335531738,
+                    num_connected_object_pairs=1004954,
                 ),
             ),
             EvaluationLog(
@@ -443,6 +469,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=2541715,
                     earliest_timestamp=1681691569,
                     newest_timestamp=1702536162,
+                    num_connected_object_pairs=2494772,
                 ),
             ),
             # --- Case-centric logs of the OCCN conformance paper (4TU) --------------
@@ -511,6 +538,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=1535112199,
                     newest_timestamp=1667812568,
+                    num_connected_object_pairs=1286,
                 ),
             ),
             EvaluationLog(
@@ -531,6 +559,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=1558355217,
                     newest_timestamp=1597870398,
+                    num_connected_object_pairs=10685,
                 ),
             ),
             EvaluationLog(
@@ -551,6 +580,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=786818013,
                     newest_timestamp=1664323080,
+                    num_connected_object_pairs=17067,
                 ),
             ),
             EvaluationLog(
@@ -571,6 +601,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=784512000,
                     newest_timestamp=1591228800,
+                    num_connected_object_pairs=398476,
                 ),
             ),
             EvaluationLog(
@@ -591,6 +622,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=1610278577,
                     newest_timestamp=1667996006,
+                    num_connected_object_pairs=1801,
                 ),
             ),
             EvaluationLog(
@@ -611,6 +643,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=709344000,
                     newest_timestamp=1588032000,
+                    num_connected_object_pairs=283119,
                 ),
             ),
             # Angular has no SQLite file, and its `.jsonocel` file is OCEL 1.0 (it
@@ -632,6 +665,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=1411056721,
                     newest_timestamp=1694187105,
+                    num_connected_object_pairs=8783803,
                 ),
             ),
         ],

@@ -23,6 +23,8 @@ _TOTEM_LIB = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_TOTEM_LIB / "src"))
 sys.path.insert(0, str(_TOTEM_LIB))
 
+import polars as pl
+
 from evaluation.datasets import (
     LOGS,
     STATISTIC_FIELDS,
@@ -37,6 +39,43 @@ from totem_lib.ocel.importer_db import import_ocel_db
 # ---------------------------------------------------------------------------
 # Measurement
 # ---------------------------------------------------------------------------
+
+# Rows of the event self-join expanded at once when counting connected objects. The
+# Angular log has 280 million of them, too many to hold in memory together.
+PAIR_ROWS_PER_BATCH = 20_000_000
+
+
+def count_connected_object_pairs(ocel, batch_rows: int = PAIR_ROWS_PER_BATCH) -> int:
+    """
+    Unordered pairs of different objects connected by a shared event or an
+    object-to-object relation. A pair connected several times, or both ways, counts once.
+    Relations to objects the log does not contain are ignored.
+    """
+    ids = ocel.objects.select(pl.col("_objId").unique()).with_row_index("obj")
+
+    def pairs_of(frame: pl.DataFrame) -> pl.DataFrame:
+        """(a, b) rows as distinct unordered pairs of different objects."""
+        return (frame.filter(pl.col("a") != pl.col("b"))
+                .select(a=pl.min_horizontal("a", "b"), b=pl.max_horizontal("a", "b"))
+                .unique())
+
+    o2o = (ocel.objects.select("_objId", "_targetObjects")
+           .explode("_targetObjects").drop_nulls()
+           .join(ids.rename({"obj": "a"}), on="_objId")
+           .join(ids.rename({"obj": "b", "_objId": "_targetObjects"}), on="_targetObjects"))
+    found = [pairs_of(o2o.select("a", "b"))]
+
+    e2o = (ocel.events.select("_objects").with_row_index("event")
+           .explode("_objects").drop_nulls()
+           .join(ids, left_on="_objects", right_on="_objId")
+           .select("event", "obj").unique())
+    batches = (e2o.group_by("event").agg(rows=pl.len().cast(pl.Int64) ** 2).sort("event")
+               .select("event", batch=pl.col("rows").cum_sum() // batch_rows))
+    for batch in e2o.join(batches, on="event").partition_by("batch", include_key=False):
+        joined = batch.rename({"obj": "a"}).join(batch.rename({"obj": "b"}), on="event")
+        found.append(pairs_of(joined.select("a", "b")))
+    return pl.concat(found).unique().height
+
 
 def compute_statistics(ocel) -> LogStatistics:
     """
@@ -62,6 +101,7 @@ def compute_statistics(ocel) -> LogStatistics:
         num_o2o_relations=int(ocel.objects["_targetObjects"].list.len().sum()),
         earliest_timestamp=int(ocel.events["_timestampUnix"].min()),
         newest_timestamp=int(ocel.events["_timestampUnix"].max()),
+        num_connected_object_pairs=count_connected_object_pairs(ocel),
     )
 
 
