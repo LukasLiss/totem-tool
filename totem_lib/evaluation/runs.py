@@ -90,7 +90,7 @@ class BenchmarkRow:
         """Inverse of as_dict(), for rows read back from JSON."""
         statistics = None
         if values.get("num_events") is not None:
-            statistics = LogStatistics(**{field: values[field] for field in STATISTIC_FIELDS})
+            statistics = LogStatistics(**{field: values.get(field) for field in STATISTIC_FIELDS})
         return cls(
             log=values["log"],
             algorithm=values["algorithm"],
