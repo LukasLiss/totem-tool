@@ -5,8 +5,8 @@
  *  - Layered (Sugiyama-style) top-to-bottom layout based on D-relation direction
  *  - Each object type is a coloured rounded-rectangle node (auto-width)
  *  - Arcs styled by relation type (black=D, red=P, blue=I, dashed=I)
- *  - Source label (e.g. "1,*" or "1") near arc origin
- *  - Oval EC|LC cardinality bubble at arc midpoint
+ *  - Log cardinality of each direction near the type it counts
+ *  - Oval with the event cardinalities of both directions at arc midpoint
  *  - Filled square terminator at arc source endpoint
  *  - Pan & zoom via SVG transform
  */
@@ -62,7 +62,6 @@ import { computeTotemHubLayout } from '@/components/totem/totemLayout';
 type TotemCardinality = {
   from: string;
   to: string;
-  model_cardinality?: string | null;
   log_cardinality: string | null;
   event_cardinality: string | null;
 };
@@ -97,9 +96,9 @@ type GraphEdge = {
   from: string;
   to: string;
   relation: RelationType;
-  sourceLabel: string;   // near-source label e.g. "1"
-  targetLabel: string;   // near-target label e.g. "1..*"
-  bubbleLabel: string;   // midpoint oval e.g. "0|1"
+  sourceLabel: string;   // log cardinality target → source, near the source
+  targetLabel: string;   // log cardinality source → target, near the target
+  bubbleLabel: string;   // event cardinalities "source side|target side"
 };
 
 type LayoutNode = {
@@ -208,11 +207,17 @@ function formatCardinality(raw: string | null | undefined): string {
   return s.replace(/,[nN*]/, '..*').replace(/\.\.[nN]/, '..*');
 }
 
-/** Build compact "EC|LC" label from raw cardinality strings */
-function makeBubbleLabel(ec: string | null | undefined, lc: string | null | undefined): string {
-  const ecFormatted = formatCardinality(ec) || '0';
-  const lcFormatted = formatCardinality(lc) || '0';
-  return `${ecFormatted}|${lcFormatted}`;
+/**
+ * Build the "source side|target side" oval label. Like the log labels, each
+ * event cardinality sits on the side of the type it counts.
+ */
+function makeBubbleLabel(
+  sourceToTargetEc: string | null | undefined,
+  targetToSourceEc: string | null | undefined,
+): string {
+  const sourceSide = formatCardinality(targetToSourceEc) || '0';
+  const targetSide = formatCardinality(sourceToTargetEc) || '0';
+  return `${sourceSide}|${targetSide}`;
 }
 
 // Helper functions for frontend relation discovery based on tau
@@ -270,7 +275,8 @@ function getMostPreciseTr(
 
 // ─── Extract edges from tempgraph ────────────────────────────────────────────
 
-function extractEdges(
+// eslint-disable-next-line react-refresh/only-export-components -- exported for the tests
+export function extractEdges(
   tempgraph: TotemApiResponse['tempgraph'],
   cardinalities: TotemCardinality[],
 ): GraphEdge[] {
@@ -297,14 +303,15 @@ function extractEdges(
         relation = 'I';
       }
       const card = cardMap.get(`${from}→${to}`);
+      const inverseCard = cardMap.get(`${to}→${from}`);
       edges.push({
         id: `${key}::${from}→${to}`,
         from,
         to,
         relation,
-        sourceLabel: formatCardinality(card?.model_cardinality) || '1',
+        sourceLabel: formatCardinality(inverseCard?.log_cardinality),
         targetLabel: formatCardinality(card?.log_cardinality),
-        bubbleLabel: makeBubbleLabel(card?.event_cardinality, card?.log_cardinality),
+        bubbleLabel: makeBubbleLabel(card?.event_cardinality, inverseCard?.event_cardinality),
       });
     });
   }
@@ -1103,7 +1110,7 @@ function TotemMinerVisualizer({
               </text>
             )}
 
-            {/* Midpoint oval bubble (EC|LC) aligned with line direction */}
+            {/* Midpoint oval (event cardinalities of both directions) aligned with line direction */}
             {d.bubbleLabel && (
               <g transform={`rotate(${d.bubbleAngle}, ${d.midPt.x}, ${d.midPt.y})`}>
                 <ellipse

@@ -70,7 +70,7 @@ SAMPLE_LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 24
 # an OCEL DuckDB are VARCHAR whatever the source type was, so anything numeric
 # taken from `objects` would need an explicit cast; these only count and join.
 QUERY_CUSTOMER_ORDERS = (
-    "SELECT count(*) AS value FROM objects WHERE obj_type = 'CustomerOrder'"
+    "SELECT count(*) AS value FROM objects WHERE obj_type = 'Customer Order'"
 )
 
 QUERY_ORDER_LEAD_TIME = """SELECT round(avg(lead) / 86400.0, 1) AS value FROM (
@@ -78,12 +78,12 @@ QUERY_ORDER_LEAD_TIME = """SELECT round(avg(lead) / 86400.0, 1) AS value FROM (
   FROM event_object eo
   JOIN events e USING (event_id)
   JOIN objects o ON o.obj_id = eo.obj_id
-  WHERE o.obj_type = 'CustomerOrder'
+  WHERE o.obj_type = 'Customer Order'
   GROUP BY eo.obj_id
 )"""
 
 QUERY_RESCHEDULE_RATE = """SELECT round(100.0 *
-  (SELECT count(*) FROM events WHERE activity = 'RescheduleContainer') /
+  (SELECT count(*) FROM events WHERE activity = 'Reschedule Container') /
   (SELECT count(*) FROM objects WHERE obj_type = 'Container'), 1) AS value"""
 
 QUERY_MONTHLY_ORDERS = """SELECT strftime(to_timestamp(min_ts), '%Y-%m') AS label,
@@ -93,7 +93,7 @@ FROM (
   FROM event_object eo
   JOIN events e USING (event_id)
   JOIN objects o ON o.obj_id = eo.obj_id
-  WHERE o.obj_type = 'CustomerOrder'
+  WHERE o.obj_type = 'Customer Order'
   GROUP BY eo.obj_id
 )
 GROUP BY label
@@ -138,7 +138,7 @@ QUERY_STORE_ORDER_LEAD_TIME = """SELECT eo.obj_id AS customer_order,
 FROM event_object eo
 JOIN events e USING (event_id)
 JOIN objects o ON o.obj_id = eo.obj_id
-WHERE o.obj_type = 'CustomerOrder'
+WHERE o.obj_type = 'Customer Order'
 GROUP BY eo.obj_id
 ORDER BY lead_days DESC"""
 
@@ -173,7 +173,7 @@ JOIN event_object ev ON ev.event_id = e.event_id
 JOIN objects v ON v.obj_id = ev.obj_id AND v.obj_type = 'Vehicle'
 JOIN event_object ec ON ec.event_id = e.event_id
 JOIN objects c ON c.obj_id = ec.obj_id AND c.obj_type = 'Container'
-WHERE e.activity = 'LoadtoVehicle'
+WHERE e.activity = 'Load to Vehicle'
 GROUP BY v.obj_id
 ORDER BY containers_loaded DESC"""
 
@@ -184,7 +184,7 @@ QUERY_STORE_RESCHEDULED = """SELECT to_timestamp(e.timestamp_unix) AS reschedule
 FROM events e
 JOIN event_object eo ON eo.event_id = e.event_id
 JOIN objects o ON o.obj_id = eo.obj_id
-WHERE e.activity = 'RescheduleContainer'
+WHERE e.activity = 'Reschedule Container'
   AND o.obj_type = 'Container'
 ORDER BY rescheduled_at"""
 

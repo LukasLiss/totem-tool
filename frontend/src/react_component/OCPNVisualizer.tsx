@@ -29,7 +29,7 @@ import { modelToFlow } from '@/editors/ocpn/model';
 import { toDisplay } from '@/editors/ocpn/display';
 import { toast } from 'sonner';
 import { layoutOcpn } from '@/editors/ocpn/layout';
-import { OcpnNetCanvas, type OcpnNet } from './OcpnNetCanvas';
+import { OcpnNetCanvas, useLogColoredNet, type OcpnNet } from './OcpnNetCanvas';
 
 export const DEFAULT_OCPN_TIMEOUT_S = 30;
 
@@ -71,6 +71,8 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
   const [model, setModel] = useState<OcpnModelFile | null>(null);
   // The discovered net, laid out; the canvas (OcpnNetCanvas) draws it.
   const [net, setNet] = useState<OcpnNet | null>(null);
+  // Drawn in the log's type colors, like every other view.
+  const coloredNet = useLogColoredNet(fileId, net);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [timeoutS, setTimeoutS] = useState<number>(defaultTimeoutS);
@@ -223,7 +225,7 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
   return (
     <OcpnNetCanvas
       height={height}
-      net={model ? net : null}
+      net={model ? coloredNet : null}
       placeholder={placeholder}
       showControls={showControls}
       title={

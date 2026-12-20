@@ -149,3 +149,59 @@ describe("filterGraph and deviations", () => {
     expect(filtered.arcs).toEqual([]);
   });
 });
+
+describe("deviations survive the layout options that hide arcs", () => {
+  const parallel = fromTraces({
+    order: [
+      [["place", "pick", "pack", "ship"], 5],
+      [["place", "pack", "pick", "ship"], 3],
+    ],
+  });
+  const interleaveId = computeLayout(parallel, DEFAULT_OPTIONS).arcs.find((a) => a.cls === "interleave")!.id;
+  const withModelMove: LabGraph = {
+    ...parallel,
+    arcs: parallel.arcs.map((a) =>
+      a.id === interleaveId
+        ? { ...a, deviation: { kind: "modelMove" as const, objects: 3, events: 0, skippedNodes: ["check"] } }
+        : a,
+    ),
+  };
+
+  it("keeps a deviation between parallel branches when parallel arcs are hidden", () => {
+    const hidden = { ...DEFAULT_OPTIONS, parallelArcs: "hidden" as const };
+    // The model's parallel arcs go ...
+    expect(computeLayout(parallel, hidden).arcs.some((a) => a.id === interleaveId)).toBe(false);
+    // ... the deviation stays.
+    const kept = computeLayout(withModelMove, hidden).arcs.find((a) => a.id === interleaveId);
+    expect(kept?.deviation?.kind).toBe("modelMove");
+  });
+
+  const loop: LabArc = {
+    id: "dev-loop",
+    source: "a",
+    target: "a",
+    type: "item",
+    weight: 4,
+    deviation: { kind: "logMove", objects: 4, events: 6, activities: ["a"] },
+  };
+  const modelLoop: LabArc = { id: "a→a", source: "b", target: "b", type: "item", weight: 7 };
+
+  it.each(["hidden", "badge"] as const)(
+    "draws a deviating self loop as a corner ring under selfLoopStyle '%s', the model's loops as asked",
+    (style) => {
+      const result = computeLayout(graph([...MODEL, loop, modelLoop]), { ...DEFAULT_OPTIONS, selfLoopStyle: style });
+      const dev = result.selfLoops.find((s) => s.node === "a");
+      expect(dev?.style).toBe("cornerRing");
+      expect(dev?.deviation?.kind).toBe("logMove");
+      expect(dev?.points.length).toBeGreaterThan(0);
+      const model = result.selfLoops.find((s) => s.node === "b");
+      if (style === "hidden") expect(model).toBeUndefined();
+      else expect(model?.style).toBe("badge");
+    },
+  );
+
+  it("leaves the other self loop styles alone", () => {
+    const result = computeLayout(graph([...MODEL, loop]), DEFAULT_OPTIONS);
+    expect(result.selfLoops.find((s) => s.node === "a")?.style).toBe(DEFAULT_OPTIONS.selfLoopStyle);
+  });
+});

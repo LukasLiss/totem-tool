@@ -32,7 +32,7 @@ def test_activity_filter(ocel_db: OcelDuckDB) -> None:
     _, stats = apply_filter_stack(
         ocel_db,
         {"filters": [
-            {"id": "r1", "type": "activity", "enabled": True, "params": {"include": ["LoadTruck"]}},
+            {"id": "r1", "type": "activity", "enabled": True, "params": {"include": ["Load Truck"]}},
         ]},
     )
     assert stats["event_count_after"] == 10553
@@ -58,7 +58,7 @@ def test_filterstack_no_args(ocel_db: OcelDuckDB) -> None:
 
 def test_filterstack_disabled_and_no_include(ocel_db: OcelDuckDB) -> None:
     stack = FilterStack(filters=[
-        FilterRule(id="r1", type="activity",     enabled=False, params={"include": ["LoadTruck"]}),
+        FilterRule(id="r1", type="activity",     enabled=False, params={"include": ["Load Truck"]}),
         FilterRule(id="r2", type="activity",     enabled=True,  params={}),
         FilterRule(id="r3", type="object_types", enabled=True,  params={}),
         FilterRule(id="r4", type="unknown",      enabled=True,  params={}),
