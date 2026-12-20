@@ -43,6 +43,8 @@ interface Props {
   dimArcs?: boolean;
   /** Told the arcs kept in view (hover highlight, the legend's type), null when all are: the token animation fades the others' tokens. */
   onFocusChange?: (arcs: ReadonlySet<string> | null) => void;
+  /** Activities about to drop out (the event-type slider's preview): greyed out with their arcs. */
+  droppedActivities?: ReadonlySet<string> | null;
 }
 
 const PAD = 36;
@@ -76,6 +78,7 @@ const MetroDfgCanvas = forwardRef<LanesCanvasHandle, Props>(function MetroDfgCan
     pulseLayerRef,
     dimArcs = false,
     onFocusChange,
+    droppedActivities = null,
   },
   ref,
 ) {
@@ -299,6 +302,7 @@ const MetroDfgCanvas = forwardRef<LanesCanvasHandle, Props>(function MetroDfgCan
             tokenLayerRef={tokenLayerRef}
             pulseLayerRef={pulseLayerRef}
             dimArcs={dimArcs}
+            dropped={droppedActivities}
           />
         </g>
       </svg>

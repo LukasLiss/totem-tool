@@ -15,6 +15,8 @@ import { fadeInStyle } from '@/components/canvas/fadeIn';
 import { dist, pathD, pointAt, polylineLength, trimEnd } from './geometry';
 import { arcKey, DIMMED_ARC_OPACITY } from './tokenAnimation';
 import { FOCUS_FADE, graphFocus, useFocusTarget, type FocusTarget, type GraphFocus } from './hoverFocus';
+import { dropsArc } from './dropped';
+import { Dropped } from './DroppedGroup';
 import { deviationRows } from './deviationRows';
 import { MODEL_MOVE_CASING, MODEL_MOVE_CASING_EDGE, readableOnWhite, toGrey, vivid } from './deviationColors';
 import type { LayoutOptions, LayoutResult, PlacedNode, Pt, RoutedArc, SelfLoop } from './types';
@@ -79,6 +81,8 @@ interface LanesCanvasProps {
    * strength.
    */
   deviationEmphasis?: 'none' | 'greyscale';
+  /** Activities about to drop out (the event-type slider's preview): greyed out with their arcs (dropped.tsx). */
+  droppedActivities?: ReadonlySet<string> | null;
   className?: string;
 }
 
@@ -125,6 +129,7 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
     dimArcs = false,
     onFocusChange,
     deviationEmphasis = 'none',
+    droppedActivities = null,
     fitPadding,
     fitAvoid,
     maxFitScale = 1.6,
@@ -344,6 +349,15 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
     const a = arcById.get(id);
     return !a || dimArc(a);
   });
+  // The event-type slider's preview: what drops out is greyed out.
+  const dropArc = (a: { source: string; target: string }) => dropsArc(droppedActivities, a);
+  const dropJoined = (arcIds: string[]) =>
+    droppedActivities != null && droppedActivities.size > 0 && arcIds.every((id) => {
+      const a = arcById.get(id);
+      return !a || dropArc(a);
+    });
+  const dropNode = (n: PlacedNode) => n.kind === 'activity' && (droppedActivities?.has(n.id) ?? false);
+  const dropLoop = (l: SelfLoop) => droppedActivities?.has(l.node) ?? false;
 
   const baseColor = (t: string) => colors[t] ?? '#64748b';
   /** Colour of the model itself, pushed back in the emphasis modes. */
@@ -515,37 +529,48 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
         {o.arcHalo &&
           modelArcs.map((a) =>
             (a.mergedGroup && a.mergedGroup.index > 0) || a.twoWay?.drawn === false ? null : (
-              <path key={`halo-${a.id}`} d={pathD(a.points)} fill="none" stroke="#ffffff" strokeWidth={a.width + 3.5} strokeLinecap="round" strokeLinejoin="round" opacity={dimArc(a) ? 0.3 : 1} style={FOCUS_FADE} />
+              <Dropped key={`halo-${a.id}`} on={dropArc(a)}>
+                <path d={pathD(a.points)} fill="none" stroke="#ffffff" strokeWidth={a.width + 3.5} strokeLinecap="round" strokeLinejoin="round" opacity={dimArc(a) ? 0.3 : 1} style={FOCUS_FADE} />
+              </Dropped>
             ),
           )}
 
         {/* A two-way line is drawn once, by its heavier arc. */}
         {modelArcs.filter((a) => a.twoWay?.drawn !== false).map((a) => (
-          <ArcShape
-            key={a.id}
-            arc={a}
-            color={a.deviation ? deviationColor(a.type) : color(a.type)}
-            options={o}
-            dim={dimArc(a)}
-            onEnter={(e) => onHover({ kind: 'arc', arc: a, ...relPos(e) })}
-            onLeave={() => onHover(null)}
-          />
+          <Dropped key={a.id} on={dropArc(a)}>
+            <ArcShape
+              arc={a}
+              color={a.deviation ? deviationColor(a.type) : color(a.type)}
+              options={o}
+              dim={dimArc(a)}
+              onEnter={(e) => onHover({ kind: 'arc', arc: a, ...relPos(e) })}
+              onLeave={() => onHover(null)}
+            />
+          </Dropped>
         ))}
 
         {result.trunks.map((t, i) => {
           const head = t.arrow ? arrowHead(t.points, t.width, o) : null;
           const pts = head ? trimEnd(t.points, head.trim) : t.points;
           return (
-            <g key={`trunk-${i}`} opacity={dimJoined(t.arcs) ? 0.08 : o.arcOpacity} style={FOCUS_FADE}>
-              <path d={pathD(pts)} fill="none" stroke={color(t.type)} strokeWidth={t.width} strokeLinecap="butt" />
-              {head && <HeadShape head={head} color={color(t.type)} width={t.width} />}
-            </g>
+            <Dropped key={`trunk-${i}`} on={dropJoined(t.arcs)}>
+              <g opacity={dimJoined(t.arcs) ? 0.08 : o.arcOpacity} style={FOCUS_FADE}>
+                <path d={pathD(pts)} fill="none" stroke={color(t.type)} strokeWidth={t.width} strokeLinecap="butt" />
+                {head && <HeadShape head={head} color={color(t.type)} width={t.width} />}
+              </g>
+            </Dropped>
           );
         })}
         {result.junctions.map((j, i) => (
-          <circle key={`j-${i}`} cx={j.x} cy={j.y} r={3.2} fill="#ffffff" stroke={color(j.type)} strokeWidth={2} opacity={dimJoined(j.arcs) ? 0.15 : 1} style={FOCUS_FADE} />
+          <Dropped key={`j-${i}`} on={dropJoined(j.arcs)}>
+            <circle cx={j.x} cy={j.y} r={3.2} fill="#ffffff" stroke={color(j.type)} strokeWidth={2} opacity={dimJoined(j.arcs) ? 0.15 : 1} style={FOCUS_FADE} />
+          </Dropped>
         ))}
-        {modelLoops.map((s, i) => renderSelfLoop(s, i, color))}
+        {modelLoops.map((s, i) => (
+          <Dropped key={`self-${i}`} on={dropLoop(s)}>
+            {renderSelfLoop(s, i, color)}
+          </Dropped>
+        ))}
         </g>
 
         {/* Deviations sit OUTSIDE the group the token animation fades, so
@@ -573,8 +598,8 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
 
         <g style={{ cursor: itemCursor }}>
         {result.nodes.map((n) => (
+          <Dropped key={n.id} on={dropNode(n)}>
           <NodeShape
-            key={n.id}
             node={n}
             options={o}
             color={color}
@@ -586,6 +611,7 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
             onEnter={(e) => onHover({ kind: 'node', node: n, ...relPos(e) })}
             onLeave={() => onHover(null)}
           />
+          </Dropped>
         ))}
         </g>
 
@@ -619,8 +645,8 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
           {result.arcs.map((a) =>
             // A deviation carries its object count (above), not a second label.
             a.labelPos && !a.deviation && (!a.mergedGroup || a.mergedGroup.index === 0) ? (
+              <Dropped key={`lbl-${a.id}`} on={dropArc(a)}>
               <text
-                key={`lbl-${a.id}`}
                 x={a.labelPos.x}
                 y={a.labelPos.y}
                 textAnchor="middle"
@@ -636,6 +662,7 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
               >
                 {a.mergedGroup ? a.mergedGroup.types.length + '×' : a.weight}
               </text>
+              </Dropped>
             ) : null,
           )}
           </g>

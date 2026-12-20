@@ -145,7 +145,7 @@ describe('OcdfgView', () => {
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1000 });
     try {
       const legendColumn = (utils: ReturnType<typeof view>) =>
-        utils.getByTestId('ocdfg-legend').parentElement as HTMLElement;
+        utils.getByTestId('ocdfg-chrome-column');
       localStorage.setItem('controlPill:ocdfg:default', JSON.stringify({ spot: 'bottom-left', collapsed: false }));
       let utils = view();
       // Canvas 0 px tall, pill at its bottom (top −16): the column keeps 16 + 8 px more free below.

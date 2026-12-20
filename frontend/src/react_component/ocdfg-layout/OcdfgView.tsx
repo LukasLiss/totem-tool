@@ -36,6 +36,9 @@ import { ControlPill, type PillRegion, type PillSpot } from '@/components/canvas
 import { panelAtPill, roomBelowForPill } from '@/components/canvas/pillSpots';
 import { FIT_GAP, pillRect, TITLE_LEGEND_GAP, type FitRect } from './fitMargins';
 import { ObjectTypePanel } from '@/components/canvas/ObjectTypePanel';
+import { EventTypesPanel } from '@/components/canvas/EventTypesPanel';
+import { keptActivities } from '@/lib/activityFrequency';
+import type { ActivityFrequencyState } from './useActivityFrequency';
 import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 import OcdfgLayoutStatusCard from '../OcdfgLayoutStatusCard';
@@ -142,8 +145,21 @@ export interface OcdfgViewProps {
    * only the lanes canvas knows, e.g. the conformance deviations.
    */
   lanesOnly?: boolean;
+  /**
+   * The event-type slider (useActivityFrequency): keeps the most frequent
+   * activities through the local filter. Left out: no event type panel.
+   */
+  activityFrequency?: ActivityFrequencyState | null;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
+}
+
+/** The box around two boxes (either may be missing). */
+function unionRect(a: FitRect | null, b: FitRect | null): FitRect | null {
+  if (!a || !b) return a ?? b;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
 function resolveHeight(height: string | number) {
@@ -173,6 +189,7 @@ export default function OcdfgView({
   animationHost = null,
   styleSwitchHost = null,
   lanesOnly = false,
+  activityFrequency = null,
   children,
 }: OcdfgViewProps) {
   const detail = variant === 'detail';
@@ -245,6 +262,30 @@ export default function OcdfgView({
       return !a.variantRank || a.variantRank <= limit;
     });
   }, [graph, visibility, sliderValue, sliderMode]);
+
+  // --- event types: the slider keeping the most frequent activities ------------
+  // While dragging (and after letting go, until the new graph is there), the
+  // activities that drop out are greyed out; the filter itself is the local
+  // filter's (useActivityFrequency).
+  const [previewShare, setPreviewShare] = useState<number | null>(null);
+  const [eventTypesCollapsed, setEventTypesCollapsed] = useState(true);
+  useEffect(() => setPreviewShare(null), [graph]);
+  const frequencyCounts = activityFrequency?.counts ?? null;
+  const droppedActivities = useMemo(() => {
+    if (previewShare == null || !frequencyCounts || !graph) return null;
+    const kept = new Set(keptActivities(frequencyCounts, previewShare));
+    const dropped = new Set(graph.nodes.filter((n) => n.kind === 'activity' && !kept.has(n.id)).map((n) => n.id));
+    return dropped.size > 0 ? dropped : null;
+  }, [previewShare, frequencyCounts, graph]);
+  const hasEventTypes = activityFrequency != null;
+  const commitActivityShare = activityFrequency?.commit;
+  const onCommitShare = useCallback(
+    (share: number) => {
+      setPreviewShare(share);
+      commitActivityShare?.(share);
+    },
+    [commitActivityShare],
+  );
 
   // --- layout -----------------------------------------------------------------
   const arcCount = visibleGraph?.arcs.length ?? 0;
@@ -571,7 +612,11 @@ export default function OcdfgView({
   // The boxes of the title and the legend (chip or open panel) in the
   // top-left corner, measured, for the fit.
   const chromeColumnRef = useRef<HTMLDivElement | null>(null);
-  const [chromeRects, setChromeRects] = useState<{ title: FitRect | null; legend: FitRect | null }>({ title: null, legend: null });
+  const [chromeRects, setChromeRects] = useState<{ title: FitRect | null; legend: FitRect | null; events: FitRect | null }>({
+    title: null,
+    legend: null,
+    events: null,
+  });
   const hasTitle = Boolean(title);
   // The title (with the filters) stays when the controls are switched off.
   const titleShown = !detail && hasTitle;
@@ -586,6 +631,7 @@ export default function OcdfgView({
       const next = {
         title: rectOf(column.querySelector('[data-testid="ocdfg-title"]')),
         legend: rectOf(column.querySelector('[data-testid="ocdfg-legend"]')),
+        events: rectOf(column.querySelector('[data-testid="ocdfg-event-legend"]')),
       };
       setChromeRects((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     };
@@ -595,7 +641,7 @@ export default function OcdfgView({
     for (const child of Array.from(column.children)) observer.observe(child);
     return () => observer.disconnect();
     // The legend swaps between its chip and its panel when it collapses.
-  }, [chrome, titleShown, legendCollapsed, types.length]);
+  }, [chrome, titleShown, legendCollapsed, eventTypesCollapsed, types.length, hasEventTypes]);
 
   // The quick style switch: in its host (a card header) or top right on the
   // canvas, where it is measured for the fit like the title.
@@ -659,6 +705,8 @@ export default function OcdfgView({
   // canvas controls (see bestFit: only the view, never the layout), centred
   // while it has room and moved or shrunk only as far as a control would
   // cover it. Zooming or panning ends the mode.
+  const legendBox = unionRect(chromeRects.legend, activityFrequency ? chromeRects.events : null);
+  const legendBoxCollapsed = legendCollapsed && (!activityFrequency || eventTypesCollapsed);
   const fitPadding = detail ? { top: 4, right: 4, bottom: 4, left: 4 } : { top: FIT_GAP, bottom: FIT_GAP, left: FIT_GAP, right: panelRoom };
   const fitAvoid: FitRect[] =
     detail
@@ -669,8 +717,9 @@ export default function OcdfgView({
           // The legend: collapsed, a corner chip (the graph starts below it, or
           // beside it where it stays centred); the open panel is cleared on its
           // best side, and as it is large, it lies over the graph in narrow boxes.
-          ...(chrome && chromeRects.legend
-            ? [legendCollapsed ? { ...chromeRects.legend, corner: true } : { ...chromeRects.legend, optional: true }]
+          // The event type panel below it counts as part of it (one box for both).
+          ...(chrome && legendBox
+            ? [legendBoxCollapsed ? { ...legendBox, corner: true } : { ...legendBox, optional: true }]
             : []),
           ...(chrome && pillRegion ? [pillRect(pillRegion)] : []),
           // The style switch: a chip in the header row, top right, or (narrow
@@ -717,6 +766,7 @@ export default function OcdfgView({
           pulseLayerRef={tokensShown ? pulseLayer : undefined}
           dimArcs={dimForTokens}
           onFocusChange={tokensShown ? setFocusArcs : undefined}
+          droppedActivities={droppedActivities}
         />
       )}
       {!metro && result && result.nodes.length > 0 && (
@@ -733,6 +783,7 @@ export default function OcdfgView({
           onFocusChange={tokensShown ? setFocusArcs : undefined}
           hoverFocus={!recording}
           deviationEmphasis={deviationEmphasis}
+          droppedActivities={droppedActivities}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
           maxFitScale={detail ? 1 : 1.4}
@@ -797,6 +848,7 @@ export default function OcdfgView({
       {(chrome || titleShown) && (
         <div
           ref={chromeColumnRef}
+          data-testid="ocdfg-chrome-column"
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           style={{
@@ -832,7 +884,19 @@ export default function OcdfgView({
             </div>
           )}
 
-          {chrome && types.length > 0 && (
+          {/* The object and event type panels: one column, as wide as the
+              object type panel (the event type panel follows its width). */}
+          {chrome && (types.length > 0 || activityFrequency) && (
+          <div
+            style={{
+              alignSelf: 'flex-start',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: TITLE_LEGEND_GAP,
+              minHeight: 0,
+            }}
+          >
+          {types.length > 0 && (
             <ObjectTypePanel
               testId="ocdfg-legend"
               types={types.map((type) => ({ type, color: colors[type], available: available.has(type) }))}
@@ -845,6 +909,23 @@ export default function OcdfgView({
               collapsed={legendCollapsed}
               onCollapsedChange={setLegendCollapsed}
             />
+          )}
+
+          {activityFrequency && (
+            <EventTypesPanel
+              testId="ocdfg-event-legend"
+              matchColumnWidth
+              chipWithinColumn={types.length > 0 && !legendCollapsed}
+              share={activityFrequency.share}
+              counts={activityFrequency.counts}
+              updating={activityFrequency.pending}
+              onPreview={setPreviewShare}
+              onCommit={onCommitShare}
+              collapsed={eventTypesCollapsed}
+              onCollapsedChange={setEventTypesCollapsed}
+            />
+          )}
+          </div>
           )}
 
         </div>

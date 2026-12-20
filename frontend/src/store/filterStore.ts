@@ -4,6 +4,7 @@ import type {
 } from "@/contexts/FilterStackContext";
 import { parseObjectConditions } from "@/lib/objectConditions";
 import { encodeFilterRules, FILTER_RULES_PARAM, mergeFilterRulesParam } from "@/lib/filterRules";
+import { ACTIVITY_FREQUENCY_PARAM, resolveActivityFrequency } from "@/lib/activityFrequency";
 
 /** How much of the log survives the applied global filter. */
 export type FilterStats = {
@@ -177,6 +178,14 @@ export function getEffectiveFilterConfig(
   localFilterParams: Record<string, string> | undefined,
   filterEnabled: boolean,
 ): EffectiveFilterConfig {
+  // The DFG's activity-frequency entry, folded into the activities the backend knows.
+  if (localFilterParams && ACTIVITY_FREQUENCY_PARAM in localFilterParams) {
+    const resolved = resolveActivityFrequency(localFilterParams);
+    if (resolved.noResults) {
+      return { params: resolved.params, _skipGlobalFilter: true, _noResults: true };
+    }
+    localFilterParams = resolved.params;
+  }
   const localActive = !!localFilterParams && Object.keys(localFilterParams).length > 0;
 
   if (!localActive) {

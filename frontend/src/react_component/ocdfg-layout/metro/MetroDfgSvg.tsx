@@ -8,6 +8,7 @@ import { DIMMED_ARC_OPACITY } from '../tokenAnimation';
 import { bundleChevrons } from './chevrons';
 import { curveHead } from './curveHead';
 import { FOCUS_FADE, type GraphFocus } from '../hoverFocus';
+import { DROPPED_OPACITY, DROPPED_STYLE, dropsArc } from '../dropped';
 import { arcShapes, nearestArc } from './nearestArc';
 import { METRO, metroArcD, type MetroArc, type MetroDfgLayout, type MetroStation } from './metroDfgLayout';
 
@@ -34,6 +35,8 @@ interface Props {
    * loop at the moment).
    */
   dimArcs?: boolean;
+  /** Activities about to drop out (the event-type slider's preview): greyed out with their arcs (dropped.tsx). */
+  dropped?: ReadonlySet<string> | null;
 }
 
 const FALLBACK = '#64748b';
@@ -57,6 +60,7 @@ function MetroDfgSvgInner({
   tokenLayerRef,
   pulseLayerRef,
   dimArcs = false,
+  dropped = null,
 }: Props) {
   const color = (t: string) => colors[t] ?? FALLBACK;
   const arcFade = (id: string) => (focus && !focus.arcs.has(id) ? FADED : 1);
@@ -68,6 +72,13 @@ function MetroDfgSvgInner({
   };
   const hoverAt = (e: React.MouseEvent) => ({ x: e.clientX, y: e.clientY });
   const chevrons = useMemo(() => bundleChevrons(layout.arcs, layout.stations), [layout.arcs, layout.stations]);
+  const arcById = useMemo(() => new Map(layout.arcs.map((a) => [a.id, a])), [layout.arcs]);
+  // The event-type slider's preview: what drops out is greyed out.
+  const dropsAll = (ids: string[]) =>
+    dropped != null && dropped.size > 0 && ids.every((id) => {
+      const a = arcById.get(id);
+      return !a || dropsArc(dropped, a);
+    });
 
   const stationById = useMemo(() => new Map(layout.stations.map((st) => [st.id, st])), [layout.stations]);
   // The hover bands overlap in bundles: the line nearest to the pointer is the one pointed at.
@@ -92,11 +103,12 @@ function MetroDfgSvgInner({
       const s = 4.5;
       head = `M${tip.x - ux * s - uy * s * 0.6},${tip.y - uy * s + ux * s * 0.6} L${tip.x},${tip.y} L${tip.x - ux * s + uy * s * 0.6},${tip.y - uy * s - ux * s * 0.6}`;
     }
+    const drop = dropsArc(dropped, arc);
     return (
       <g
         key={arc.id}
-        opacity={arcFade(arc.id) * (faint && !inLayer ? INTERLEAVE_OPACITY : 1)}
-        style={SOFT}
+        opacity={arcFade(arc.id) * (faint && !inLayer ? INTERLEAVE_OPACITY : 1) * (drop ? DROPPED_OPACITY : 1)}
+        style={drop ? DROPPED_STYLE : SOFT}
         onMouseMove={onHover ? (e) => onHover({ kind: 'arc', arc: arcAt(e, arc), ...hoverAt(e) }) : undefined}
         onMouseLeave={onHover ? () => onHover(null) : undefined}
       >
@@ -134,8 +146,8 @@ function MetroDfgSvgInner({
               transform={`translate(${m.x},${m.y}) rotate(${m.angle})`}
               stroke={thin ? color(m.type) : '#fff'}
               strokeWidth={thin ? 1.4 : 1.5}
-              opacity={focus && !m.arcs.some((id) => focus.arcs.has(id)) ? FADED : 1}
-              style={SOFT}
+              opacity={(focus && !m.arcs.some((id) => focus.arcs.has(id)) ? FADED : 1) * (dropsAll(m.arcs) ? DROPPED_OPACITY : 1)}
+              style={dropsAll(m.arcs) ? DROPPED_STYLE : SOFT}
             />
           );
         })}
@@ -187,7 +199,13 @@ function MetroDfgSvgInner({
         for (const s of st.selfLoops)
           second.push(dimArcs ? { text: '↻ ', fill: color(s.type), loopType: s.type } : { text: `↻ ${s.weight.toLocaleString()}`, fill: color(s.type) });
         return (
-          <g key={st.id} opacity={opacity} style={SOFT} {...hover}>
+          <g
+            key={st.id}
+            opacity={opacity * (dropped?.has(st.id) ? DROPPED_OPACITY : 1)}
+            style={dropped?.has(st.id) ? DROPPED_STYLE : SOFT}
+            data-dropped={dropped?.has(st.id) ? '' : undefined}
+            {...hover}
+          >
             <rect
               x={cap.x}
               y={cap.y}
