@@ -68,6 +68,27 @@ describe('TotemMiner', () => {
     expect(screen.queryByRole('button', { name: 'Fit to view' })).toBeNull();
     expect(get).not.toHaveBeenCalledWith(expect.stringContaining('/discover_totem/'), expect.anything());
   });
+
+  it('saves the model as drawn, with the local filter of the view', async () => {
+    const post = vi.mocked(axios.post);
+    post.mockResolvedValue({ data: {} });
+    render(<TotemMiner fileId={1} height="100%" initialLocalFilterParams={{ activities: 'place order' }} />);
+    await findFit();
+    fireEvent.click(screen.getByRole('button', { name: /Save the discovered TOTeM model/ }));
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Shown TOTeM' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalled());
+    const [url, body, config] = post.mock.calls[0] as [string, Record<string, unknown>, Record<string, unknown>];
+    expect(url).toBe('/api/files/1/save_discovered_model/');
+    expect(body.model_type).toBe('TOTEM');
+    // The drawn model is sent, not left to a new discovery...
+    const content = body.content_json as { schema: string; tempgraph: { nodes: string[] } };
+    expect(content.schema).toBe('totem');
+    expect(content.tempgraph.nodes).toEqual(['item', 'order']);
+    // ...and the request carries the view's local filter, as its read request does.
+    expect(config.params).toEqual({ activities: 'place order' });
+    post.mockReset();
+  });
 });
 
 describe('cardinality labels', () => {

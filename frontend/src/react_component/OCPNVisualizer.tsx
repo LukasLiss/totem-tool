@@ -11,7 +11,7 @@
  * download, save), and the fit mode that keeps the net clear of them.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { useFilterVersion, getEffectiveFilterConfig } from '@/store/filterStore';
 import { ReactFlowProvider } from '@xyflow/react';
@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { WidgetStatus } from '@/components/ui/WidgetStatus';
 import SaveModelAssetButton from '@/components/SaveModelAssetDialog';
 import {
+  OCPN_FORMAT,
   parseOcpnModelFile,
   type OcpnModelFile,
 } from '@/editors/shared/model-types';
@@ -30,8 +31,14 @@ import { toDisplay } from '@/editors/ocpn/display';
 import { toast } from 'sonner';
 import { layoutOcpn } from '@/editors/ocpn/layout';
 import { OcpnNetCanvas, useLogColoredNet, type OcpnNet } from './OcpnNetCanvas';
+import { projectOcpnModel } from './shownModelAssets';
 
 export const DEFAULT_OCPN_TIMEOUT_S = 30;
+
+/** The net of a log that no event passes (the filters leave nothing). */
+function emptyOcpnModel(name = 'discovered-ocpn'): OcpnModelFile {
+  return { format: OCPN_FORMAT, version: 1, name, objectTypes: [], places: [], transitions: [], arcs: [] };
+}
 
 export interface OCPNVisualizerProps {
   height?: number | string;
@@ -76,6 +83,8 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [timeoutS, setTimeoutS] = useState<number>(defaultTimeoutS);
+  // The types the legend hides: the save stores the net without them, as shown.
+  const [hiddenTypes, setHiddenTypes] = useState<string[]>([]);
 
   const requestSeq = useRef(0);
   const autoStartedFor = useRef<number | string | null>(null);
@@ -133,7 +142,14 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
     setError(null);
     try {
       const filterConfig = getEffectiveFilterConfig(localFilterParamsRef.current, filterEnabledRef.current);
-      if (filterConfig._noResults) { setLoading(false); setNet((prev) => (prev ? { ...prev, nodes: [], edges: [] } : prev)); return; }
+      if (filterConfig._noResults) {
+        // Nothing passes both the global and the local filter: an empty net,
+        // without types in the legend; the save says there is nothing to save.
+        setLoading(false);
+        setModel((prev) => emptyOcpnModel(prev?.name));
+        setNet({ nodes: [], edges: [], objectTypes: [] });
+        return;
+      }
       const { data } = await axios.get(`/api/files/${fileId}/discover_ocpn/`, {
         params: { timeout_s: timeoutRef.current, ...(filterConfig.params ?? {}) },
         _skipGlobalFilter: filterConfig._skipGlobalFilter,
@@ -190,6 +206,9 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
     });
   };
 
+  // The net as shown: without the types the legend hides.
+  const shownModel = useMemo(() => (model ? projectOcpnModel(model, hiddenTypes) : null), [model, hiddenTypes]);
+
   const placeholder = !fileId ? (
     <WidgetStatus
       kind="empty"
@@ -241,6 +260,7 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
           : null
       }
       pillStorageKey="ocpn"
+      onHiddenTypesChange={setHiddenTypes}
       fadeKey={fileId}
       initialInteractionLocked={initialInteractionLocked}
       pillExtras={
@@ -271,11 +291,16 @@ const OCPNCanvas: React.FC<OCPNVisualizerProps> = ({
           >
             <Download className="h-4 w-4" />
           </Button>
+          {/* Saves the net as shown (hidden types left out), not a new discovery. */}
           <SaveModelAssetButton
             fileId={fileId}
             filterEnabled={filterEnabled}
+            localFilterParams={localFilterParams}
             modelType="OCPN"
-            params={{ timeout_s: timeoutS }}
+            params={{ timeout_s: timeoutS, ...(hiddenTypes.length > 0 ? { hidden_object_types: hiddenTypes } : {}) }}
+            getShownContent={shownModel ? () => shownModel : undefined}
+            // Nothing left by the filters, or every type hidden: a click says nothing was saved.
+            empty={shownModel != null && shownModel.places.length === 0 && shownModel.transitions.length === 0}
             disabled={!model}
             iconOnly
             className="rounded-full h-9 w-9"

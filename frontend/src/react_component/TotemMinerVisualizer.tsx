@@ -56,6 +56,7 @@ const MINER_TYPE_COLORS: Record<string, string> = {
   'Truck': '#06b6d4',
 };
 import { computeTotemHubLayout } from '@/components/totem/totemLayout';
+import { toTotemAsset, type TotemShownRelations } from './shownModelAssets';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -139,6 +140,8 @@ type TotemMinerVisualizerProps = {
   tau?: number;
   filterEnabled?: boolean;
   localFilterParams?: Record<string, string>;
+  /** Set to a getter of the model as drawn (canonical `totem` JSON), or null while there is none. */
+  shownModelRef?: React.RefObject<(() => Record<string, unknown>) | null>;
 };
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -398,6 +401,7 @@ function TotemMinerVisualizer({
   localFilterParams,
   title,
   pillExtras,
+  shownModelRef,
 }: TotemMinerVisualizerProps) {
   const filterVersion = useFilterVersion();
   const effectiveFilterVersion = filterEnabled ? filterVersion : 0;
@@ -520,8 +524,8 @@ function TotemMinerVisualizer({
   }, []);
 
   // ── Build graph data ─────────────────────────────────────────────────────────
-  const { nodeIds, edges, rawCardinalities } = useMemo(() => {
-    if (!rawData) return { nodeIds: [], edges: [], rawCardinalities: [] };
+  const { nodeIds, edges, rawCardinalities, relations } = useMemo(() => {
+    if (!rawData) return { nodeIds: [], edges: [], rawCardinalities: [], relations: {} as TotemShownRelations };
 
     const nodes = new Set<string>();
     // Seed nodes from tempgraph to ensure isolated object types without relations are included
@@ -598,8 +602,12 @@ function TotemMinerVisualizer({
     const edges = extractEdges(tempgraph, cardinalities);
 
 
-    return { nodeIds, edges, rawCardinalities: cardinalities };
+    return { nodeIds, edges, rawCardinalities: cardinalities, relations: tempgraph };
   }, [rawData, tau]);
+  // The model as drawn at this τ, for "Save to assets" (in the host's pill).
+  if (shownModelRef) {
+    shownModelRef.current = rawData ? () => toTotemAsset(rawData, nodeIds, relations, rawCardinalities) : null;
+  }
   // From the log's full type list, so the threshold (tau) hiding types doesn't shift the colors.
   const colorMap = useObjectTypeColors(eventLogId, nodeIds, MINER_TYPE_COLORS);
 

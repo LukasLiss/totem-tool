@@ -163,6 +163,54 @@ export function filterGraph(graph: LabGraph, hiddenTypes: string[], coverage: nu
   };
 }
 
+/** The canonical OC-DFG asset JSON (`schema: "ocdfg"`), as the backend validates it. */
+export interface OcdfgAssetContent {
+  schema: 'ocdfg';
+  version: 1;
+  object_types: string[];
+  activities: string[];
+  edges: Array<{ source: string; target: string; object_type: string }>;
+  [key: string]: unknown;
+}
+
+/**
+ * A graph as an OC-DFG asset: what the view shows is what gets stored.
+ * Start/end nodes become the `__start__:<type>` / `__end__:<type>` pseudo
+ * nodes of the asset format; weights and layout are not part of it.
+ */
+export function toOcdfgAsset(graph: LabGraph): OcdfgAssetContent {
+  const endpoint = new Map<string, string>();
+  const activities = new Set<string>();
+  for (const n of graph.nodes) {
+    if (n.kind === 'start' || n.kind === 'end') {
+      endpoint.set(n.id, `__${n.kind}__:${n.types[0] ?? n.label}`);
+    } else {
+      endpoint.set(n.id, n.id);
+      activities.add(n.id);
+    }
+  }
+  const seen = new Set<string>();
+  const edges: OcdfgAssetContent['edges'] = [];
+  for (const a of graph.arcs) {
+    const source = endpoint.get(a.source);
+    const target = endpoint.get(a.target);
+    if (!source || !target) continue;
+    const key = `${source}\u0000${target}\u0000${a.type}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ source, target, object_type: a.type });
+  }
+  const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+  edges.sort((x, y) => cmp(x.source, y.source) || cmp(x.target, y.target) || cmp(x.object_type, y.object_type));
+  return {
+    schema: 'ocdfg',
+    version: 1,
+    object_types: [...new Set(edges.map((e) => e.object_type))].sort(cmp),
+    activities: [...activities].sort(cmp),
+    edges,
+  };
+}
+
 /**
  * The graph with only the arcs `keepArc` accepts. Nodes without any kept arc
  * are dropped, and every node keeps only the object types of its kept arcs,

@@ -5432,6 +5432,109 @@ class SaveDiscoveredModelApiTests(APITestCase):
         sources = {edge["source"] for edge in content["edges"]}
         self.assertIn("__start__:order", sources)
 
+    # The OC-DFG view sends the graph it shows (hidden types, sliders and the
+    # local filter applied); it is stored as sent, not discovered again.
+    SHOWN_OCDFG = {
+        "schema": "ocdfg",
+        "version": 1,
+        "object_types": ["order"],
+        "activities": ["place order"],
+        "edges": [
+            {"source": "__start__:order", "target": "place order", "object_type": "order"},
+            {"source": "place order", "target": "__end__:order", "object_type": "order"},
+        ],
+    }
+
+    def _save_shown(self, model_type, name, content, params=None, query=""):
+        return self.client.post(
+            f"/api/files/{self.log.pk}/save_discovered_model/{query}",
+            {"name": name, "model_type": model_type, "params": params or {}, "content_json": content},
+            format="json",
+        )
+
+    def test_ocdfg_saves_the_shown_graph(self):
+        view_state = {"hidden_object_types": ["item"], "min_weights": {"order": 2}}
+        response = self._save_shown("OCDFG", "Shown OC-DFG", self.SHOWN_OCDFG, view_state)
+        self.assertEqual(response.status_code, 201, response.data)
+        asset = ProjectAsset.objects.get(project=self.project, name="Shown OC-DFG")
+        content = asset.content_json
+        self.assertEqual(content["object_types"], ["order"])
+        self.assertEqual(content["activities"], ["place order"])
+        self.assertEqual(content["edges"], self.SHOWN_OCDFG["edges"])
+        self.assertEqual(content["name"], "Shown OC-DFG")
+        self.assertEqual(asset.metadata["saved_from"], "view")
+        self.assertEqual(asset.metadata["params"], view_state)
+        self.assertEqual(asset.metadata["event_log_id"], self.log.pk)
+
+    def test_shown_ocdfg_records_the_global_filter(self):
+        response = self._save_shown("OCDFG", "Shown filtered", self.SHOWN_OCDFG, query="?object_types=order")
+        self.assertEqual(response.status_code, 201, response.data)
+        asset = ProjectAsset.objects.get(project=self.project, name="Shown filtered")
+        self.assertEqual(asset.metadata["global_filter"], {"object_types": ["order"]})
+
+    def test_shown_ocdfg_is_validated(self):
+        broken = {**self.SHOWN_OCDFG, "activities": []}  # edges reference "place order"
+        response = self._save_shown("OCDFG", "Broken", broken)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(ProjectAsset.objects.filter(name="Broken").exists())
+
+    def test_shown_content_not_for_occn(self):
+        # OCCN views show a display form, not the asset's: always discovered.
+        response = self._save_shown("OCCN", "Not a DFG", self.SHOWN_OCDFG)
+        self.assertEqual(response.status_code, 400)
+        response = self._save_shown("OCDFG", "Not an object", ["nope"])
+        self.assertEqual(response.status_code, 400)
+
+    def test_ocpn_saves_the_shown_net(self):
+        # The view's net with the item type hidden in the legend.
+        shown = {
+            "format": "ocpn",
+            "version": 1,
+            "name": "paper-example",
+            "objectTypes": [{"name": "order"}],
+            "places": [
+                {"id": "p_start", "objectType": "order", "initial": True},
+                {"id": "p_end", "objectType": "order", "final": True},
+            ],
+            "transitions": [{"id": "t_place", "label": "place order"}],
+            "arcs": [
+                {"id": "a1", "source": "p_start", "target": "t_place"},
+                {"id": "a2", "source": "t_place", "target": "p_end"},
+            ],
+        }
+        params = {"timeout_s": 30, "hidden_object_types": ["item"]}
+        response = self._save_shown("OCPN", "Shown OCPN", shown, params)
+        self.assertEqual(response.status_code, 201, response.data)
+        asset = ProjectAsset.objects.get(project=self.project, name="Shown OCPN")
+        self.assertEqual(asset.content_json, shown)
+        self.assertEqual(asset.metadata["saved_from"], "view")
+        self.assertEqual(asset.metadata["params"], params)
+
+    def test_totem_saves_the_shown_model(self):
+        # As the TOTeM view builds it (shownModelAssets.toTotemAsset): the
+        # relations at its τ, "None" for missing cardinalities.
+        shown = {
+            "schema": "totem",
+            "version": 1,
+            "tempgraph": {"nodes": ["item", "order"], "D": [], "Di": [], "I": [["order", "item"]], "Ii": [], "P": []},
+            "cardinalities": [
+                {"from": "item", "to": "order", "log_cardinality": "1", "event_cardinality": "None"},
+                {"from": "order", "to": "item", "log_cardinality": "1..*", "event_cardinality": "0...*"},
+            ],
+            "type_relations": [["item", "order"]],
+            "all_event_types": ["complete order", "pick item", "place order"],
+            "object_type_to_event_types": {
+                "item": ["pick item", "place order"],
+                "order": ["complete order", "place order"],
+            },
+        }
+        response = self._save_shown("TOTEM", "Shown TOTeM", shown, {"tau": 0.6})
+        self.assertEqual(response.status_code, 201, response.data)
+        asset = ProjectAsset.objects.get(project=self.project, name="Shown TOTeM")
+        self.assertEqual(asset.content_json["tempgraph"]["I"], [["order", "item"]])
+        self.assertEqual(asset.content_json["cardinalities"], shown["cardinalities"])
+        self.assertEqual(asset.metadata["saved_from"], "view")
+
     def test_duplicate_name_rejected(self):
         first = self._save("OCPN", "Same name")
         self.assertEqual(first.status_code, 201, first.data)

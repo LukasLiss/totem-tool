@@ -2055,11 +2055,19 @@ class EventLogViewSet(
         - OCPN:  ``timeout_s`` (float), ``object_types``
         - OCDFG: ``object_types``
 
-        The global filter (query params ``after`` / ``before`` /
-        ``activities`` / ``object_types``, appended by the frontend when the
-        requesting component has the global filter enabled) is applied exactly
-        like on the corresponding read endpoints, so the stored model matches
-        what the component displays.
+        OCDFG, OCPN and TOTEM may instead send ``content_json``: the canonical
+        JSON of the model the component shows (``ocdfg`` / ``ocpn`` /
+        ``totem``; hidden types, slider cut-offs, τ and the filters already
+        applied). It is stored as sent, after the regular asset validation, so
+        the asset is exactly what the user saw; ``params`` then only records
+        the view state for traceability. (OCCN components show a display
+        form, not the canonical one: they are always discovered here.)
+
+        The filter (query params ``after`` / ``before`` / ``activities`` /
+        ``object_types``) is the one the component's read request uses: the
+        global filter when enabled, intersected with the component's local
+        filter. It is applied exactly like on the corresponding read
+        endpoints, so the stored model matches what the component displays.
 
         Discovery reuses the same caches as the corresponding read endpoints,
         so saving right after viewing a discovered model is cheap. The
@@ -2087,9 +2095,43 @@ class EventLogViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        shown_content = request.data.get("content_json")
+        if shown_content is not None:
+            if model_type not in (
+                ProjectAsset.AssetType.OCDFG,
+                ProjectAsset.AssetType.OCPN,
+                ProjectAsset.AssetType.TOTEM,
+            ):
+                return Response(
+                    {"error": "content_json is only accepted for OC-DFG, OCPN and TOTeM"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not isinstance(shown_content, dict):
+                return Response(
+                    {"error": "content_json must be an object"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         fp = _parse_filter_params(request)
         is_filtered = bool(fp)
         fp_non_types = {k: v for k, v in fp.items() if k != "object_types"}
+
+        if shown_content is not None:
+            # The model as the component shows it: stored as is (validated by
+            # the serializer), no new discovery. An OC-DFG carries the asset's
+            # name, as a discovered one does.
+            if model_type == ProjectAsset.AssetType.OCDFG:
+                shown_content = {**shown_content, "name": name or "Discovered OC-DFG"}
+            return self._store_discovered_model(
+                request,
+                user_file,
+                name,
+                model_type,
+                shown_content,
+                params,
+                fp,
+                saved_from="view",
+            )
 
         object_type_filter = None
         raw_object_types = params.get("object_types")
@@ -2255,6 +2297,15 @@ class EventLogViewSet(
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
+        return self._store_discovered_model(
+            request, user_file, name, model_type, content_json, params, fp
+        )
+
+    @staticmethod
+    def _store_discovered_model(
+        request, user_file, name, model_type, content_json, params, fp, saved_from=None
+    ):
+        """Validate and store a model of ``save_discovered_model`` as a project asset."""
         serializer = ProjectAssetSerializer(
             data={
                 "project": user_file.project_id,
@@ -2265,8 +2316,11 @@ class EventLogViewSet(
                     "source": "discovery",
                     "event_log_id": user_file.pk,
                     "params": params,
-                    # Traceability: the global filter the model was mined under.
-                    **({"global_filter": fp} if is_filtered else {}),
+                    # "view": the graph as the component showed it, not re-mined.
+                    **({"saved_from": saved_from} if saved_from else {}),
+                    # Traceability: the filter the model was mined under (the
+                    # global one, intersected with the component's local one).
+                    **({"global_filter": fp} if fp else {}),
                 },
             },
             context={"request": request},

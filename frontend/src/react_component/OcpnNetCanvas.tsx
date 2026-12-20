@@ -123,6 +123,8 @@ export interface OcpnNetCanvasProps {
   initialInteractionLocked?: boolean;
   /** Test id of the legend. */
   legendTestId?: string;
+  /** Told the object types the legend hides, whenever they change. */
+  onHiddenTypesChange?: (hidden: string[]) => void;
 }
 
 function resolveHeight(height: number | string) {
@@ -147,6 +149,7 @@ export function OcpnNetCanvas({
   onNodeMouseLeave,
   initialInteractionLocked = true,
   legendTestId = 'ocpn-legend',
+  onHiddenTypesChange,
 }: OcpnNetCanvasProps) {
   const reactFlow = useReactFlow();
   const nodesInitialized = useNodesInitialized();
@@ -339,6 +342,13 @@ export function OcpnNetCanvas({
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitted, containerSize.width, containerSize.height, nodes.length, nodesInitialized, layoutReadyTick, fitAvoid, hiddenKey]);
+
+  // The host learns which types the legend hides (e.g. to save the net as shown).
+  const onHiddenTypesChangeRef = useRef(onHiddenTypesChange);
+  onHiddenTypesChangeRef.current = onHiddenTypesChange;
+  useEffect(() => {
+    onHiddenTypesChangeRef.current?.(hiddenKey ? hiddenKey.split('\u0000') : []);
+  }, [hiddenKey]);
 
   /**
    * Trackpad, pinch and touch, as on the other graph canvases (the shared

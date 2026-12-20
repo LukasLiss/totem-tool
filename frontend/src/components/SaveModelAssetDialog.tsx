@@ -38,6 +38,17 @@ export interface SaveModelAssetButtonProps {
    * the filtered view the component shows.
    */
   filterEnabled?: boolean;
+  /** The component's local filter: the save uses the same filter as the component's view. */
+  localFilterParams?: Record<string, string>;
+  /**
+   * The model as the component shows it (OC-DFG, OCPN, TOTeM), read when
+   * saving. Given, it is stored as is instead of being discovered again, so
+   * hidden types, sliders and τ carry over. Returning undefined (no model
+   * shown yet) falls back to discovering it on the backend.
+   */
+  getShownContent?: () => Record<string, unknown> | undefined;
+  /** The model shown is empty (e.g. the filters leave nothing): a click only says so, nothing is saved. */
+  empty?: boolean;
   disabled?: boolean;
   /** Compact icon-only trigger (for floating control pills). */
   iconOnly?: boolean;
@@ -48,15 +59,19 @@ export interface SaveModelAssetButtonProps {
 
 /**
  * "Save to model assets" button + naming dialog for the discovery
- * components (TOTeM miner, OCCN, OC-DFG, OCPN). Discovery and storage run on
- * the backend via `POST /api/files/<id>/save_discovered_model/`, so the
- * button only needs the event log id and the discovery settings in effect.
+ * components (TOTeM miner, OCCN, OC-DFG, OCPN), via
+ * `POST /api/files/<id>/save_discovered_model/`. Components that can give the
+ * model as they show it (`getShownContent`) have it stored as is; the others
+ * (OCCN) have it discovered on the backend with their settings and filters.
  */
 export function SaveModelAssetButton({
   fileId,
   modelType,
   params,
   filterEnabled = true,
+  localFilterParams,
+  getShownContent,
+  empty = false,
   disabled = false,
   iconOnly = false,
   className,
@@ -95,6 +110,8 @@ export function SaveModelAssetButton({
         modelType,
         params,
         applyGlobalFilter: filterEnabled,
+        localFilterParams,
+        contentJson: getShownContent?.(),
       });
       toast.success(`${typeLabel} saved to the project's model assets`);
       handleOpenChange(false);
@@ -112,7 +129,13 @@ export function SaveModelAssetButton({
         size={buttonSize ?? (iconOnly ? 'icon' : 'sm')}
         className={className}
         disabled={disabled || !fileId}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          if (empty) {
+            toast.info(`Nothing was saved: the ${typeLabel} is empty.`);
+            return;
+          }
+          setOpen(true);
+        }}
         title={`Save the discovered ${typeLabel} to the project's model assets`}
         aria-label={`Save the discovered ${typeLabel} to the project's model assets`}
       >
@@ -131,12 +154,19 @@ export function SaveModelAssetButton({
             <DialogHeader>
               <DialogTitle>Save {typeLabel} to Model Assets</DialogTitle>
               <DialogDescription>
-                Stores the model discovered from the current event log in the
-                project's model asset store, using the discovery settings
-                currently in effect.
-                {filterEnabled
-                  ? ' An active global filter is applied, so the saved model matches the filtered view.'
-                  : ' The global filter is off for this component, so the model is mined from the unfiltered log.'}
+                {getShownContent ? (
+                  <>
+                    Stores the {typeLabel} as shown in the project's model asset
+                    store, with the hidden object types, slider settings and
+                    filters applied.
+                  </>
+                ) : (
+                  <>
+                    Stores the model discovered from the current event log in the
+                    project's model asset store, using the discovery settings
+                    and filters currently in effect, so it matches the view.
+                  </>
+                )}
               </DialogDescription>
             </DialogHeader>
 
@@ -171,7 +201,7 @@ export function SaveModelAssetButton({
                 Cancel
               </Button>
               <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? 'Saving (runs discovery)…' : 'Save'}
+                {isSubmitting ? (getShownContent ? 'Saving…' : 'Saving (runs discovery)…') : 'Save'}
               </Button>
             </DialogFooter>
           </form>

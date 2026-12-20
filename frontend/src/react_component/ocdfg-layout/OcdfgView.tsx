@@ -40,7 +40,7 @@ import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 import OcdfgLayoutStatusCard from '../OcdfgLayoutStatusCard';
 import Gallery from './Gallery';
-import { subgraph } from './graph';
+import { subgraph, toOcdfgAsset } from './graph';
 import LanesCanvas, { type LanesCanvasHandle } from './LanesCanvas';
 import LayoutPanel from './LayoutPanel';
 import { computeLayout } from './layout';
@@ -513,6 +513,20 @@ export default function OcdfgView({
       }),
     [sliderMax, sliderMode],
   );
+  /** What the saved asset's metadata records about the view it was saved from. */
+  const savedViewState = useMemo(() => {
+    const hidden = types.filter((t) => visibility[t] === false);
+    const limits: Record<string, number> = {};
+    for (const [type, max] of Object.entries(sliderMax)) {
+      const value = sliderValue[type];
+      if (value === undefined) continue;
+      if (sliderMode === 'weight' ? value > 0 : value < max) limits[type] = value;
+    }
+    return {
+      ...(hidden.length > 0 ? { hidden_object_types: hidden } : {}),
+      ...(Object.keys(limits).length > 0 ? { [sliderMode === 'weight' ? 'min_weights' : 'variant_limits']: limits } : {}),
+    };
+  }, [types, visibility, sliderMax, sliderValue, sliderMode]);
   const anyTypeVisible = Object.values(visibility).some(Boolean);
   const hasActivities = (visibleGraph?.nodes ?? []).some((n) => n.kind === 'activity');
   const noActivitiesMessage =
@@ -964,11 +978,16 @@ export default function OcdfgView({
               </Button>
             )}
             {canSaveAsset && fileId != null && (
+              // Saves the graph as shown (hidden types, sliders, filters), not a new discovery.
               <SaveModelAssetButton
                 fileId={fileId}
                 filterEnabled={filterEnabled}
+                localFilterParams={localFilterParams}
                 modelType="OCDFG"
-                disabled={graph == null}
+                params={savedViewState}
+                getShownContent={() => (visibleGraph ? toOcdfgAsset(visibleGraph) : undefined)}
+                // Every type hidden, or nothing left by the filters: a click says nothing was saved.
+                empty={!visibleGraph || visibleGraph.arcs.length === 0}
                 iconOnly
                 className="rounded-full h-9 w-9"
               />

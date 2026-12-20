@@ -1,4 +1,5 @@
 import axios, { AxiosError } from "axios";
+import { filterRequestConfig } from "@/store/filterStore";
 
 export type AssetType = "TOTEM" | "OCCN" | "OCPN" | "OCDFG" | "QUERY" | "PROCESS_AREAS";
 
@@ -137,6 +138,16 @@ export interface SaveDiscoveredModelParams {
    * filter to the request, so the stored model matches the filtered view.
    */
   applyGlobalFilter?: boolean;
+  /**
+   * The component's local filter. Sent intersected with the global filter
+   * (filterRequestConfig), exactly as the component's read request does.
+   */
+  localFilterParams?: Record<string, string>;
+  /**
+   * OC-DFG, OCPN and TOTeM: the model as the component shows it. Stored as
+   * sent instead of being discovered again; `params` then records the view state.
+   */
+  contentJson?: Record<string, unknown>;
 }
 
 /**
@@ -149,15 +160,19 @@ export async function saveDiscoveredModel({
   modelType,
   params,
   applyGlobalFilter = true,
+  localFilterParams,
+  contentJson,
 }: SaveDiscoveredModelParams) {
+  const local = localFilterParams && Object.keys(localFilterParams).length > 0 ? localFilterParams : undefined;
   const { data } = await axios.post<ProjectAsset>(
     `/api/files/${fileId}/save_discovered_model/`,
     {
       name,
       model_type: modelType,
       params: params ?? {},
+      ...(contentJson ? { content_json: contentJson } : {}),
     },
-    { _skipGlobalFilter: !applyGlobalFilter }
+    filterRequestConfig(local, applyGlobalFilter)
   );
   return data;
 }
