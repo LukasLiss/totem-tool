@@ -30,7 +30,8 @@ import { modelToFlow } from '@/editors/ocpn/model';
 import { toDisplay } from '@/editors/ocpn/display';
 import { toast } from 'sonner';
 import { layoutOcpn } from '@/editors/ocpn/layout';
-import { OcpnNetCanvas, useLogColoredNet, type OcpnNet } from './OcpnNetCanvas';
+import { OcpnNetCanvas, type OcpnNet } from './OcpnNetCanvas';
+import { useLogColoredNet } from './useLogColoredNet';
 import { projectOcpnModel } from './shownModelAssets';
 
 export const DEFAULT_OCPN_TIMEOUT_S = 30;

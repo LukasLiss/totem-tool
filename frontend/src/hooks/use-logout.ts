@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { clearSession, revokeSession } from "@/react_component/logout";
+import { clearSession, revokeSession } from "@/lib/session";
 import { startPageTransition } from "@/lib/pageTransition";
 
 /**
