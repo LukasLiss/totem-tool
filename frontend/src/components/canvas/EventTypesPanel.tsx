@@ -13,7 +13,7 @@
  *
  * Collapsed, the panel is a chip with the kept count when it filters.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, BarChart3, ChevronDown, ChevronRight, MoreHorizontal, X } from 'lucide-react';
 import {
   DropdownMenu,
@@ -43,6 +43,8 @@ export interface EventTypesPanelProps {
   onCommit: (share: number) => void;
   /** The share is being matched to changed filters. */
   updating?: boolean;
+  /** Called with the activity pointed at in the list, and null when the pointer leaves it. */
+  onHighlight?: (activity: string | null) => void;
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
   /**
@@ -67,6 +69,7 @@ export function EventTypesPanel({
   onPreview,
   onCommit,
   updating = false,
+  onHighlight,
   collapsed,
   onCollapsedChange,
   matchColumnWidth = false,
@@ -76,6 +79,11 @@ export function EventTypesPanel({
   const [drag, setDrag] = useState<number | null>(null);
   const [listOpen, setListOpen] = useState(true);
   const [order, setOrder] = useState<'desc' | 'asc'>('desc');
+  // The list goes away (folded, or the panel collapsed) under the pointer: no leave event comes, so the highlight ends here.
+  const listShown = listOpen && !collapsed;
+  useEffect(() => {
+    if (!listShown) onHighlight?.(null);
+  }, [listShown, onHighlight]);
   const value = drag ?? share;
   const total = counts ? Object.keys(counts).length : 0;
   const keptSet = useMemo(() => new Set(counts ? keptActivities(counts, value) : []), [counts, value]);
@@ -253,7 +261,9 @@ export function EventTypesPanel({
                 data-activity={activity}
                 data-kept={isKept ? '' : undefined}
                 title={`${activity}: ${count.toLocaleString()}${isKept ? '' : ' · filtered out'}`}
-                className="flex min-h-7 items-center gap-2 rounded-md px-2"
+                onMouseEnter={onHighlight ? () => onHighlight(activity) : undefined}
+                onMouseLeave={onHighlight ? () => onHighlight(null) : undefined}
+                className={`flex min-h-7 items-center gap-2 rounded-md px-2 ${onHighlight ? 'hover:bg-slate-100/70' : ''}`}
               >
                 <span className={`min-w-0 flex-1 truncate text-[13px] ${isKept ? 'text-slate-700' : 'text-slate-400'}`}>
                   {activity}

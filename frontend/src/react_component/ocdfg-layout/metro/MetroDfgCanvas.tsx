@@ -45,6 +45,8 @@ interface Props {
   onFocusChange?: (arcs: ReadonlySet<string> | null) => void;
   /** Activities about to drop out (the event-type slider's preview): greyed out with their arcs. */
   droppedActivities?: ReadonlySet<string> | null;
+  /** An activity pointed at outside the canvas (the event type list): focused as if its station were hovered. */
+  highlightActivity?: string | null;
 }
 
 const PAD = 36;
@@ -79,6 +81,7 @@ const MetroDfgCanvas = forwardRef<LanesCanvasHandle, Props>(function MetroDfgCan
     dimArcs = false,
     onFocusChange,
     droppedActivities = null,
+    highlightActivity = null,
   },
   ref,
 ) {
@@ -238,8 +241,12 @@ const MetroDfgCanvas = forwardRef<LanesCanvasHandle, Props>(function MetroDfgCan
   // Not while dragging the map; the legend's type when nothing is pointed at.
   const focus = useMemo<GraphFocus | null>(() => {
     if (hoverFocus && target && !grabbing) return graphFocus(layout, target);
+    // Only a station that is drawn: an unknown one would fade everything.
+    if (highlightActivity && layout.stations.some((s) => s.id === highlightActivity)) {
+      return graphFocus(layout, { kind: 'station', id: highlightActivity });
+    }
     return highlightType ? graphFocus(layout, { kind: 'type', type: highlightType }) : null;
-  }, [hoverFocus, target, grabbing, layout, highlightType]);
+  }, [hoverFocus, target, grabbing, layout, highlightType, highlightActivity]);
   useEffect(() => onFocusChange?.(focus?.arcs ?? null), [focus, onFocusChange]);
   const labelOf = useMemo(() => {
     const byId = new Map(layout.stations.map((s) => [s.id, s]));

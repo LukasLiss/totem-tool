@@ -382,6 +382,8 @@ export default function OcdfgView({
     [tokensShown, metroLayout, result, colors],
   );
   const [hoverType, setHoverType] = useState<string | null>(null);
+  // The activity pointed at in the event type list: the canvas focuses it like a hovered node.
+  const [hoverActivity, setHoverActivity] = useState<string | null>(null);
 
   // --- per-type filter, folded into the object type panel ----------------------
   /** The legend slider's value of a type; fully open (no filter) when untouched. */
@@ -767,6 +769,7 @@ export default function OcdfgView({
           dimArcs={dimForTokens}
           onFocusChange={tokensShown ? setFocusArcs : undefined}
           droppedActivities={droppedActivities}
+          highlightActivity={recording ? null : hoverActivity}
         />
       )}
       {!metro && result && result.nodes.length > 0 && (
@@ -784,6 +787,7 @@ export default function OcdfgView({
           hoverFocus={!recording}
           deviationEmphasis={deviationEmphasis}
           droppedActivities={droppedActivities}
+          highlightActivity={recording ? null : hoverActivity}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
           maxFitScale={detail ? 1 : 1.4}
@@ -921,6 +925,7 @@ export default function OcdfgView({
               updating={activityFrequency.pending}
               onPreview={setPreviewShare}
               onCommit={onCommitShare}
+              onHighlight={setHoverActivity}
               collapsed={eventTypesCollapsed}
               onCollapsedChange={setEventTypesCollapsed}
             />

@@ -186,3 +186,23 @@ describe('OcdfgView', () => {
     expect(container.querySelector('[data-node-id="pick"]')).toBeNull();
   });
 });
+
+describe('OcdfgView event types', () => {
+  it('focuses an activity on the canvas while it is pointed at in the event type list', () => {
+    const counts = { place: 15, pay: 9, pick: 8, ship: 15 };
+    const { getByRole, container } = view({
+      activityFrequency: { share: 100, counts, pending: false, commit: vi.fn() },
+    });
+    fireEvent.click(getByRole('button', { name: 'Show event types' }));
+    const opacityOf = (id: string) =>
+      container.querySelector(`[data-node-id="${id}"]`)?.getAttribute('opacity');
+    expect(opacityOf('pick')).toBe('1');
+    fireEvent.mouseEnter(container.querySelector('li[data-activity="pay"]') as HTMLElement);
+    // pay's neighbours stay, pick (no arc to pay) fades like on a node hover.
+    expect(opacityOf('pay')).toBe('1');
+    expect(opacityOf('ship')).toBe('1');
+    expect(opacityOf('pick')).toBe('0.3');
+    fireEvent.mouseLeave(container.querySelector('li[data-activity="pay"]') as HTMLElement);
+    expect(opacityOf('pick')).toBe('1');
+  });
+});

@@ -83,6 +83,8 @@ interface LanesCanvasProps {
   deviationEmphasis?: 'none' | 'greyscale';
   /** Activities about to drop out (the event-type slider's preview): greyed out with their arcs (dropped.tsx). */
   droppedActivities?: ReadonlySet<string> | null;
+  /** An activity pointed at outside the canvas (the event type list): focused as if its node were hovered. */
+  highlightActivity?: string | null;
   className?: string;
 }
 
@@ -130,6 +132,7 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
     onFocusChange,
     deviationEmphasis = 'none',
     droppedActivities = null,
+    highlightActivity = null,
     fitPadding,
     fitAvoid,
     maxFitScale = 1.6,
@@ -324,8 +327,12 @@ const LanesCanvas = forwardRef<LanesCanvasHandle, LanesCanvasProps>(function Lan
   const focusGraph = useMemo(() => ({ arcs: result.arcs, stations: result.nodes }), [result.arcs, result.nodes]);
   const focus = useMemo<GraphFocus | null>(() => {
     if (hoverFocus && target && !grabbing) return graphFocus(focusGraph, target);
+    // Only a node that is drawn: an unknown one would fade everything.
+    if (highlightActivity && focusGraph.stations.some((n) => n.id === highlightActivity)) {
+      return graphFocus(focusGraph, { kind: 'station', id: highlightActivity });
+    }
     return activeType ? graphFocus(focusGraph, { kind: 'type', type: activeType }) : null;
-  }, [hoverFocus, target, grabbing, focusGraph, activeType]);
+  }, [hoverFocus, target, grabbing, focusGraph, activeType, highlightActivity]);
   /** A self loop stays with its node and type; pointing at a node keeps only that node's loops. */
   const keepsLoop = useCallback(
     (s: SelfLoop) =>
