@@ -5,7 +5,9 @@ import { CanvasDots } from "@/components/BrandedPage";
  * TOTeM launch splash animation.
  *
  * Plays the "Temporal Object Type Model / Tool" → TOTeM wordmark → interleaved
- * two-T logo sequence (~5.5s at speed=1), then calls `onComplete`. Esc or any
+ * two-T logo sequence (~5.5s at speed=1), then calls `onComplete`. Where the
+ * sentence doesn't fit (narrow screens, phones), it starts at "TOTeM / Tool",
+ * the wordmark the sentence morphs into, and goes on from there. Esc or any
  * click skips. Respects `prefers-reduced-motion`. Theme follows the existing
  * `--background` / `--foreground` tokens — no hard-coded colors.
  *
@@ -270,6 +272,23 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
         const line1X = centerX - m1.totalW / 2;
         const line2X = centerX - m2.totalW / 2;
 
+        // Where TOTeM's letters end up: kept letters side by side, centred.
+        const isKept = (i: number) => KEEP_IDX.includes(i as (typeof KEEP_IDX)[number]);
+        const keptWidths = KEEP_IDX.map((i) => m1.positions[i].w);
+        const totemWidth = keptWidths.reduce((a, b) => a + b, 0);
+        const totemStart = centerX - totemWidth / 2;
+        const compactX: Record<number, number> = {};
+        {
+          let cur = totemStart;
+          KEEP_IDX.forEach((idx, k) => {
+            compactX[idx] = cur;
+            cur += keptWidths[k];
+          });
+        }
+        // The sentence doesn't fit (narrow screens): start at the wordmark,
+        // "TOTeM" over "Tool", and skip the morph.
+        const startAtWordmark = m1.totalW > stageW - 16;
+
         const makeChar = (text: string, x: number, y: number) => {
           const el = document.createElement("span");
           el.className = "totem-splash-char";
@@ -280,9 +299,14 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
           return el;
         };
 
-        const line1Chars = m1.positions.map((p) =>
-          makeChar(p.text, line1X + p.x, line1Y),
+        const line1Chars = m1.positions.map((p, i) =>
+          makeChar(p.text, startAtWordmark && isKept(i) ? compactX[i] : line1X + p.x, line1Y),
         );
+        if (startAtWordmark) {
+          line1Chars.forEach((c, i) => {
+            if (!isKept(i)) c.style.display = "none";
+          });
+        }
         const line2Chars = m2.positions.map((p) =>
           makeChar(p.text, line2X + p.x, line2Y),
         );
@@ -341,12 +365,17 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
 
         // ---- PHASE 1 — stagger reveal ---------------------------------
         await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        // From the wordmark: its five letters, a little slower each.
+        const line1Reveal = startAtWordmark
+          ? KEEP_IDX.map((i, k) => ({ c: line1Chars[i], t: k * STAGGER_PER_CHAR * 2 }))
+          : line1Chars.map((c, i) => ({ c, t: i * STAGGER_PER_CHAR }));
+        const line1Steps = startAtWordmark ? KEEP_IDX.length * 2 : line1Chars.length;
         const revealList = [
-          ...line1Chars.map((c, i) => ({ c, t: i * STAGGER_PER_CHAR })),
+          ...line1Reveal,
           ...line2Chars.map((c, i) => ({
             c,
             t:
-              line1Chars.length * STAGGER_PER_CHAR +
+              line1Steps * STAGGER_PER_CHAR +
               100 +
               i * STAGGER_PER_CHAR * 1.4,
           })),
@@ -368,43 +397,38 @@ export function SplashAnimation({ onComplete }: SplashAnimationProps) {
 
         const lastReveal = revealList[revealList.length - 1].t;
         const fadeInEnd = lastReveal + FADE_IN_DUR;
-        await sleep(fadeInEnd + HOLD_FULL, signal);
 
-        // ---- PHASE 2 — morph to TOTeM ---------------------------------
-        const keptWidths = KEEP_IDX.map((i) => m1.positions[i].w);
-        const totemWidth = keptWidths.reduce((a, b) => a + b, 0);
-        const totemStart = centerX - totemWidth / 2;
-        const compactX: Record<number, number> = {};
-        {
-          let cur = totemStart;
-          KEEP_IDX.forEach((idx, k) => {
-            compactX[idx] = cur;
-            cur += keptWidths[k];
+        if (startAtWordmark) {
+          // Already the wordmark: held as long as the sentence and the wordmark would be.
+          await sleep(fadeInEnd + HOLD_FULL + HOLD_TOTEM, signal);
+          allChars.forEach((c) => setTransitionVars(c, MORPH_DUR, FADE_OTHER_DUR));
+        } else {
+          await sleep(fadeInEnd + HOLD_FULL, signal);
+
+          // ---- PHASE 2 — morph to TOTeM -------------------------------
+          allChars.forEach((c) =>
+            setTransitionVars(c, MORPH_DUR, FADE_OTHER_DUR),
+          );
+
+          line1Chars.forEach((c, i) => {
+            if (isKept(i)) {
+              c.style.left = compactX[i] + "px";
+            } else {
+              const curX = parseFloat(c.style.left);
+              const distFactor = i / line1Chars.length;
+              const delay = distFactor * 120;
+              c.style.transitionDelay =
+                `${delay}ms, ${delay}ms, ${delay}ms, ${delay}ms`;
+              c.style.left = curX - 180 + "px";
+              c.style.opacity = "0";
+            }
+          });
+
+          await sleep(MORPH_DUR + HOLD_TOTEM, signal);
+          allChars.forEach((c) => {
+            c.style.transitionDelay = "";
           });
         }
-
-        allChars.forEach((c) =>
-          setTransitionVars(c, MORPH_DUR, FADE_OTHER_DUR),
-        );
-
-        line1Chars.forEach((c, i) => {
-          if (KEEP_IDX.includes(i as (typeof KEEP_IDX)[number])) {
-            c.style.left = compactX[i] + "px";
-          } else {
-            const curX = parseFloat(c.style.left);
-            const distFactor = i / line1Chars.length;
-            const delay = distFactor * 120;
-            c.style.transitionDelay =
-              `${delay}ms, ${delay}ms, ${delay}ms, ${delay}ms`;
-            c.style.left = curX - 180 + "px";
-            c.style.opacity = "0";
-          }
-        });
-
-        await sleep(MORPH_DUR + HOLD_TOTEM, signal);
-        allChars.forEach((c) => {
-          c.style.transitionDelay = "";
-        });
 
         // ---- PHASE 3 — fade siblings ----------------------------------
         const T1 = line1Chars[0];
