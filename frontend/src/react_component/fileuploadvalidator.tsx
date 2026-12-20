@@ -348,16 +348,18 @@ export function FileUploadValidator() {
 
 
   return (
-  <div className="flex flex-col gap-4 p-6">
+  // Phones: a compact strip above the project list (smaller padding, no
+  // subline, the drop zone one row); from md up as before.
+  <div className="flex flex-col gap-3 p-4 md:gap-4 md:p-6">
     <div className="space-y-1">
       <h2 className="text-lg font-semibold tracking-tight">New project</h2>
-      <p className="text-muted-foreground text-sm">
+      <p className="text-muted-foreground text-sm max-md:hidden">
         Upload an event log or a <span className="whitespace-nowrap">TOTeM project</span>.
       </p>
     </div>
     <form className="flex flex-col gap-3" onSubmit={handleSubmit}>
       <div {...getRootProps({ className:
-        "dropzone flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed bg-card px-6 py-10 text-center transition-colors hover:border-foreground/30 hover:bg-muted/40" })}>
+        "dropzone flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed bg-card px-6 py-10 text-center transition-colors hover:border-foreground/30 hover:bg-muted/40 max-md:flex-row max-md:justify-start max-md:gap-3 max-md:px-3 max-md:py-2.5 max-md:text-left" })}>
         {/* Holds the dropped file for the form; not shown. */}
         <input
           type="file"
@@ -368,13 +370,21 @@ export function FileUploadValidator() {
           aria-hidden
         />
         <input  {...getInputProps()} />
-        <Upload className="text-muted-foreground size-6" />
-        <p className="min-w-0 max-w-full truncate text-sm font-medium">
-          {file?.name ?? "Drop a file here, or click to browse"}
-        </p>
-        <p className="text-muted-foreground text-xs">
-          OCEL (json, xml, sqlite, csv or duckdb), a case-centric log (xes, csv, xlsx) or a <span className="whitespace-nowrap">.totem project</span>
-        </p>
+        <Upload className="text-muted-foreground size-6 shrink-0 max-md:size-5" />
+        {/* Phones: beside the icon, the formats in one line below the name. */}
+        <div className="flex min-w-0 max-w-full flex-col items-center gap-2 max-md:flex-1 max-md:items-start max-md:gap-0.5">
+          <p className="min-w-0 max-w-full truncate text-sm font-medium">
+            {file?.name ?? (
+              <>
+                <span className="max-md:hidden">Drop a file here, or click to browse</span>
+                <span className="md:hidden">Choose a file</span>
+              </>
+            )}
+          </p>
+          <p className="text-muted-foreground text-xs max-md:max-w-full max-md:truncate max-md:text-[11px]">
+            OCEL (json, xml, sqlite, csv or duckdb), a case-centric log (xes, csv, xlsx) or a <span className="whitespace-nowrap">.totem project</span>
+          </p>
+        </div>
       </div>
       <Button
         className="w-full gap-2"

@@ -73,7 +73,7 @@ function SettingsBody({
           <Label htmlFor="dashboard-filter-pills-on-hover">Show filter buttons only on hover</Label>
           <p className="text-xs text-muted-foreground">
             The global and local filter buttons next to each widget's title appear when the
-            pointer is over the widget. On touch screens they are always shown.
+            pointer is over the widget. On touch screens they appear when you tap the widget.
           </p>
         </div>
         <Switch

@@ -3,6 +3,8 @@
  * TOTeM logo top left, a quiet canvas (light grey with a faint dot grid that
  * fades out towards the edges), the page's content centred, and a link to
  * the website at the bottom of the page. Shared, so both pages look exactly alike.
+ * On phones the space above and below the box is smaller, so the login
+ * box fits between Safari's bars.
  */
 import type { ReactNode } from "react";
 import { TotemLogo } from "@/components/TotemLogo";
@@ -29,6 +31,13 @@ export function Brand({ className }: { className?: string }) {
  * Each page sets its own size.
  */
 export const PAGE_BOX_CLASS = "w-full overflow-hidden rounded-2xl border bg-card shadow-xl";
+
+/**
+ * The page box's size on wide screens, the same for the login and the start
+ * page: the Mac's 1024 × 640 px where it fits, otherwise smaller in the same
+ * shape. Defined in styles/custom.css (.page-box-size).
+ */
+export const PAGE_BOX_SIZE_CLASS = "page-box-size";
 
 /**
  * The canvas' faint dot grid: light grey dots (the text color at 12%, so dark
@@ -59,21 +68,23 @@ export function BrandedPage({ headerRight, children }: {
   children: ReactNode;
 }) {
   return (
-    // Full size: the app's wrapper centres its children.
-    <div className="relative isolate flex min-h-dvh w-full flex-col overflow-hidden bg-muted/40">
+    // Full size: the app's wrapper centres its children. Exactly as tall as the
+    // window and scrolling inside itself (on phones the stacked box is taller
+    // than the screen): the page itself never scrolls (see custom.css).
+    <div className="relative isolate flex h-dvh w-full flex-col overflow-x-hidden overflow-y-auto overscroll-contain bg-muted/40">
       {/* A faint dot grid, like a canvas. Its fade is sized in % of the page, so on
           wider screens the dotted area grows along and covers the same share. */}
       <CanvasDots className="-z-10" />
 
-      <header className="flex items-center justify-between gap-4 px-8 pt-8">
+      <header className="flex items-center justify-between gap-4 px-8 pt-5 md:pt-8">
         <Brand />
         {headerRight}
       </header>
 
-      <main className="flex flex-1 flex-col items-center justify-center px-4 py-10">{children}</main>
+      <main className="flex flex-1 flex-col items-center justify-center px-4 py-5 md:py-10">{children}</main>
 
       {/* A page footer, apart from the box, so it doesn't read as part of it. */}
-      <footer className="flex justify-center px-8 pb-8">
+      <footer className="flex justify-center px-8 pb-5 md:pb-8">
         <a
           href={WEBSITE_URL}
           target="_blank"

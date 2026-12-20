@@ -25,7 +25,7 @@ import { useSidebarSection } from "@/components/useSidebarSection"
 export function NavEditor() {
   const { viewMode, setViewMode } = useContext(DashboardContext);
   // In the icon strip, the icon opens the sidebar with this section unfolded.
-  const section = useSidebarSection("editor", true);
+  const section = useSidebarSection("editor");
 
   const isEditorActive = viewMode.type === 'editor';
   const activeComponent = viewMode.type === 'editor' ? viewMode.component : null;

@@ -30,16 +30,18 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { LOCAL_MODE } from "@/lib/env";
 import { useLogout } from "@/hooks/use-logout";
+import { useGoToStartPage } from "@/hooks/use-go-to-start-page";
 
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const navigate = useNavigate();
   const logout = useLogout();
+  const goToStartPage = useGoToStartPage();
   // Hooks must run unconditionally; the context has a non-null default.
   const { selectedFile } = useContext(SelectedFileContext);
   const [, setFiles] = useState<SelectedFile[]>([]);
   // The one unfolded section (an accordion): opening one folds the others.
-  // The Editor starts unfolded, as it did on its own.
-  const [openSection, setOpenSection] = useState<string | null>("editor");
+  // All start folded.
+  const [openSection, setOpenSection] = useState<string | null>(null);
   const [dashboards, setDashboards] = useState<
     {
       id: number;
@@ -122,10 +124,11 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
           <span>Settings</span>
           <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
         </SidebarMenuButton>
-        {/* The start page: the user's projects, the examples and the upload. */}
+        {/* The start page: the user's projects, the examples and the upload.
+            Animated like the logo, which leads there too. */}
         <SidebarMenuButton
           tooltip="Projects & Examples"
-          onClick={() => navigate("/upload")}
+          onClick={goToStartPage}
         >
           <FolderOpen />
           <span>Projects & Examples</span>
@@ -134,7 +137,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
         {!LOCAL_MODE && (
           <SidebarMenuButton
             tooltip="Log out"
-            onClick={logout}
+            onClick={() => void logout()}
           >
             <LogOut />
             <span>Log out</span>

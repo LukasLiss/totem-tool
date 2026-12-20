@@ -60,14 +60,18 @@ a {
   text-decoration: none;
 }
 
-h1 {
+/* Headings inside the dashboard (e.g. a Text Box's) only: this file loads
+   with the dashboard and then stays for the session, so an unscoped rule
+   would also enlarge every page title elsewhere in the tool (Settings, the
+   asset and conformance views) once a dashboard was opened. */
+.grid-stack h1 {
   font-size: 2.5rem;
   margin-bottom: .5rem;
 }
 
-/* Page titles at 2.5rem wrap onto three lines on a phone. */
+/* At 2.5rem they wrap onto three lines on a phone. */
 @media (max-width: 767px) {
-  h1 {
+  .grid-stack h1 {
     font-size: 1.75rem;
     line-height: 1.2;
   }

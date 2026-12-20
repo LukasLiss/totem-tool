@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { getApiUrl } from "../config/api";
 import ProcessAreaSketch from "@/components/ProcessAreaSketch";
-import { BrandedPage, PAGE_BOX_CLASS } from "@/components/BrandedPage";
+import { BrandedPage, PAGE_BOX_CLASS, PAGE_BOX_SIZE_CLASS } from "@/components/BrandedPage";
 import { ArrowLeft } from "lucide-react";
 import { clearFilterRulesKeys } from "@/lib/filterRuleRefs";
 
@@ -263,12 +263,25 @@ export const Login = () => {
     // One box in the middle: an example of the tool on the left, signing in
     // on the right, in the frame the project selection uses too.
     <BrandedPage>
-      <div className={`${PAGE_BOX_CLASS} grid max-w-5xl md:h-[min(640px,76dvh)] md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]`}>
-        {/* The example (wide screens only). */}
-        <section className="hidden flex-col justify-between gap-8 border-r bg-muted/40 p-10 md:flex">
+      {/* view-transition-name: logging out, the page's box or card turns
+          into this box (see useLogout). */}
+      {/* Wide screens: the start page's box size, always the Mac's shape
+          (PAGE_BOX_SIZE_CLASS); heading and draft scale with its width. */}
+      <div
+        data-slot="login-page"
+        className={`${PAGE_BOX_CLASS} grid max-w-5xl [view-transition-name:totem-page] ${PAGE_BOX_SIZE_CLASS} md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]`}>
+        {/* The example: on the left on wide screens; on phones on top, above
+            signing in, compact (smaller heading and draft, tighter padding)
+            so the whole box fits between Safari's bars on an iPhone; there
+            not at all with the admin login, which shows just its form. */}
+        <section className={`flex flex-col gap-4 border-b bg-muted/40 p-5 md:min-h-0 md:justify-between md:gap-8 md:border-r md:border-b-0 md:p-10 ${showAdminLogin ? "max-md:hidden" : ""}`}>
           <div className="space-y-2">
-            {/* Three fixed lines, broken between the sentence's parts. */}
-            <h1 className="text-2xl font-semibold tracking-tight">
+            {/* Three fixed lines, broken between the sentence's parts. Wide
+                screens: 2.5rem in the full 1024 px box (3.9% of its width),
+                smaller with a smaller box; compact on phones. Forced (!): the
+                dashboard's grid_demo.css sets every h1, unlayered, so it would
+                otherwise change the size once a dashboard was opened. */}
+            <h1 className="mb-0! text-xl! font-semibold tracking-tight md:mb-2! md:text-[clamp(1.5rem,3.9cqw,2.5rem)]! md:leading-[1.33]!">
               <span className="block">Object-centric</span>
               <span className="block">process mining,</span>
               <span className="block">made visible.</span>
@@ -278,19 +291,24 @@ export const Login = () => {
             </p>
           </div>
           {/* The tool's own draft of a process area, without the level captions,
-              389 px wide at most, centred in the space below the headline. */}
-          <div className="flex flex-1 items-center justify-center">
-            <div className="w-full max-w-[389px]">
+              centred in the space below the headline: 389 px wide in the full
+              1024 px box (38% of its width), smaller with a smaller box;
+              200 px on phones. */}
+          <div className="flex flex-1 items-center justify-center md:min-h-0">
+            <div className="w-full max-w-[200px] md:max-w-[38cqw]">
               <ProcessAreaSketch showLevels={false} className="h-auto w-full" />
             </div>
           </div>
         </section>
 
         {/* Signing in: the providers, or (after "Admin login") the password form in
-            their place; the switch between them at the bottom left. */}
-        <section className="flex flex-col gap-6 p-8 md:p-10">
-          <div className="flex flex-1 flex-col justify-center gap-6">
-            <div className="space-y-1.5 text-center">
+            their place; the switch between them at the bottom left. A little
+            tighter on phones, below the example. */}
+        <section className="flex flex-col gap-4 p-5 md:gap-6 md:p-10">
+          <div className="flex flex-1 flex-col justify-center gap-4 md:gap-6">
+            {/* Phones: no "Sign in" heading over the provider buttons (the
+                buttons say it); the admin login keeps its heading. */}
+            <div className={`space-y-1.5 text-center ${showAdminLogin ? "" : "max-md:hidden"}`}>
               <h2 className="text-xl font-semibold tracking-tight">{heading.title}</h2>
               {heading.subtitle && <p className="text-muted-foreground text-sm">{heading.subtitle}</p>}
             </div>

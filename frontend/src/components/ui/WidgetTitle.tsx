@@ -3,7 +3,8 @@
  * with an ellipsis when too long, the full name on hover), then the global
  * filter switch and the card's local filter when the host hands over their
  * handlers. On a dashboard set to it, those two only show as pills while the
- * pointer is over the card (FilterPillsOnHoverContext); meanwhile a filter
+ * pointer is over the card, or on touch screens after a tap on it
+ * (FilterPillsOnHoverContext); meanwhile a filter
  * that differs from normal (global off, local set) shows just its icon.
  *
  * Canvas cards (the DFGs, the OCCN) draw `WidgetTitle` on the canvas, 16 px
@@ -27,25 +28,55 @@ export interface WidgetTitleProps {
   onLocalFilterChange?: (params: Record<string, string>) => void;
 }
 
-/** Touch screens have no hover: there the pills always show in full. */
-const isCoarsePointer = () =>
-  typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true;
-
-/** Whether the pointer is over the dashboard card this element sits in (only tracked when `track`). */
+/**
+ * Whether the dashboard card this element sits in is "hovered" (only tracked
+ * when `track`): with a mouse, while the pointer is over it; on touch
+ * screens, which have no hover, from a tap on it until a touch outside it or
+ * the page scrolls. The tap counts once it is done (on its click), so the
+ * pills growing can't move another pill under the finger: a tap on a quiet
+ * filter icon works that filter right away.
+ */
 function useCardHovered(ref: RefObject<HTMLElement | null>, track: boolean): boolean {
   const [hovered, setHovered] = useState(false);
   useEffect(() => {
     if (!track) return;
     const card = ref.current?.closest<HTMLElement>('.grid-stack-item-content');
     if (!card) return;
-    const enter = () => setHovered(true);
-    const leave = () => setHovered(false);
+    let lastPointer = 'mouse';
+    const enter = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') setHovered(true);
+    };
+    const leave = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') setHovered(false);
+    };
+    const down = (e: PointerEvent) => {
+      lastPointer = e.pointerType;
+    };
+    const tap = () => {
+      if (lastPointer !== 'mouse') setHovered(true);
+    };
+    // A touch elsewhere (another card, the page) ends this card's turn.
+    const downOutside = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse' && !card.contains(e.target as Node)) setHovered(false);
+    };
+    // So does scrolling the page; scrolling inside the card doesn't.
+    const scroll = (e: Event) => {
+      if (!card.contains(e.target as Node)) setHovered(false);
+    };
     setHovered(card.matches(':hover'));
-    card.addEventListener('mouseenter', enter);
-    card.addEventListener('mouseleave', leave);
+    card.addEventListener('pointerenter', enter);
+    card.addEventListener('pointerleave', leave);
+    card.addEventListener('pointerdown', down);
+    card.addEventListener('click', tap);
+    document.addEventListener('pointerdown', downOutside, true);
+    document.addEventListener('scroll', scroll, true);
     return () => {
-      card.removeEventListener('mouseenter', enter);
-      card.removeEventListener('mouseleave', leave);
+      card.removeEventListener('pointerenter', enter);
+      card.removeEventListener('pointerleave', leave);
+      card.removeEventListener('pointerdown', down);
+      card.removeEventListener('click', tap);
+      document.removeEventListener('pointerdown', downOutside, true);
+      document.removeEventListener('scroll', scroll, true);
     };
   }, [ref, track]);
   return hovered;
@@ -68,7 +99,7 @@ export function WidgetTitle({
   // Quiet (the dashboard's setting, while nothing calls for the pills): no
   // pills, only the icon of a filter that differs from normal (global off,
   // local set), where its pill is; the pill forms around it on hover.
-  const quiet = onHover && !cardHovered && !keyboardFocus && !menuOpen && !isCoarsePointer();
+  const quiet = onHover && !cardHovered && !keyboardFocus && !menuOpen;
 
   return (
     <div

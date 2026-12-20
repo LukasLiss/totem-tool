@@ -90,8 +90,8 @@ const STYLE_SWITCH_EDGE = 16;
 const STYLE_SWITCH_HEIGHT = 28;
 /** Space between the style switch and the animation card below it. */
 const STYLE_SWITCH_GAP = 8;
-/** Where the animation card starts below the style switch on the canvas. */
-const BELOW_STYLE_SWITCH = STYLE_SWITCH_EDGE + STYLE_SWITCH_HEIGHT + STYLE_SWITCH_GAP;
+/** Height of the legend's collapsed chip, beside which the style switch can sit. */
+const LEGEND_CHIP_HEIGHT = 30;
 /** The style switch's look: the process areas' source chip (ProcessArea). */
 const STYLE_SWITCH_CLASS =
   'flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background/90 px-2.5 text-xs text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground disabled:opacity-50';
@@ -603,6 +603,20 @@ export default function OcdfgView({
   const styleSwitchOnCanvas = styleSwitchShown && !styleSwitchHost;
   const styleSwitchRef = useRef<HTMLButtonElement | null>(null);
   const [styleSwitchRect, setStyleSwitchRect] = useState<FitRect | null>(null);
+  // Top right, in the title's row; where the title (with its filters) would
+  // run under it (narrow boxes), one row lower, at the right end of the
+  // legend's row, centred on its chip. Only the title's own width decides,
+  // which doesn't depend on where the switch is.
+  const titleRect = titleShown ? chromeRects.title : null;
+  const styleSwitchBelowTitle =
+    styleSwitchOnCanvas &&
+    titleRect != null &&
+    styleSwitchRect != null &&
+    titleRect.x + titleRect.w + STYLE_SWITCH_GAP > width - STYLE_SWITCH_EDGE - styleSwitchRect.w;
+  const styleSwitchTop =
+    styleSwitchBelowTitle && titleRect
+      ? titleRect.y + titleRect.h + TITLE_LEGEND_GAP + (LEGEND_CHIP_HEIGHT - STYLE_SWITCH_HEIGHT) / 2
+      : STYLE_SWITCH_EDGE;
   useEffect(() => {
     const el = styleSwitchRef.current;
     if (!styleSwitchOnCanvas || !el || typeof ResizeObserver === 'undefined') {
@@ -619,7 +633,8 @@ export default function OcdfgView({
     // Its left edge follows the canvas' width.
     if (wrapRef.current) observer.observe(wrapRef.current);
     return () => observer.disconnect();
-  }, [styleSwitchOnCanvas]);
+    // Measured again when it moves to the legend's row and back.
+  }, [styleSwitchOnCanvas, styleSwitchTop]);
   // Both in the same card (switch in its header, animation card over it): the
   // animation card starts below the switch.
   const [hostedAnimationTop, setHostedAnimationTop] = useState<number | undefined>(undefined);
@@ -658,8 +673,11 @@ export default function OcdfgView({
             ? [legendCollapsed ? { ...chromeRects.legend, corner: true } : { ...chromeRects.legend, optional: true }]
             : []),
           ...(chrome && pillRegion ? [pillRect(pillRegion)] : []),
-          // The style switch: a chip in the header row, top right.
-          ...(styleSwitchOnCanvas && styleSwitchRect ? [{ ...styleSwitchRect, header: true }] : []),
+          // The style switch: a chip in the header row, top right, or (narrow
+          // boxes) in the legend's row, cleared like the legend's chip.
+          ...(styleSwitchOnCanvas && styleSwitchRect
+            ? [styleSwitchBelowTitle ? { ...styleSwitchRect, corner: true } : { ...styleSwitchRect, header: true }]
+            : []),
         ];
   const fitKey = `${options.mapStyle}|${options.direction}|${types.join(',')}`;
 
@@ -852,7 +870,7 @@ export default function OcdfgView({
                   style={
                     styleSwitchHost
                       ? undefined
-                      : { position: 'absolute', top: STYLE_SWITCH_EDGE, right: STYLE_SWITCH_EDGE, zIndex: 15 }
+                      : { position: 'absolute', top: styleSwitchTop, right: STYLE_SWITCH_EDGE, zIndex: 15 }
                   }
                 >
                   <Route className="h-3.5 w-3.5 shrink-0" />
@@ -1052,7 +1070,13 @@ export default function OcdfgView({
           pillRegion={pillRegion}
           host={animationHost}
           // Below the style switch, on the canvas or in the card holding both.
-          top={styleSwitchOnCanvas && !animationHost ? BELOW_STYLE_SWITCH : animationHost ? hostedAnimationTop : undefined}
+          top={
+            styleSwitchOnCanvas && !animationHost
+              ? styleSwitchTop + STYLE_SWITCH_HEIGHT + STYLE_SWITCH_GAP
+              : animationHost
+                ? hostedAnimationTop
+                : undefined
+          }
           highlightType={recording ? null : hoverType}
           active={tokensOn}
           onStop={() => {

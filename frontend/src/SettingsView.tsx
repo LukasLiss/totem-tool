@@ -93,7 +93,9 @@ export function SettingsView() {
     // As on the project pages: the sidebar opens over the page.
     <SidebarProvider overlay defaultOpen={false}>
       <AppSidebar />
-      <SidebarInset>
+      {/* As tall as the window (less the inset's 4 px margins from md up),
+          scrolling inside: the page itself never scrolls (see custom.css). */}
+      <SidebarInset className="h-dvh md:h-[calc(100dvh-0.5rem)] overflow-y-auto">
         <div className="flex flex-col gap-6 p-8 max-w-2xl mx-auto">
           <div className="flex items-start justify-between gap-4">
             <div>
