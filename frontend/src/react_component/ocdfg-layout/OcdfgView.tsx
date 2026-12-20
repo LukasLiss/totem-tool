@@ -36,11 +36,14 @@ import { ControlPill, type PillRegion, type PillSpot } from '@/components/canvas
 import { panelAtPill, roomBelowForPill } from '@/components/canvas/pillSpots';
 import { FIT_GAP, pillRect, TITLE_LEGEND_GAP, type FitRect } from './fitMargins';
 import { ObjectTypePanel } from '@/components/canvas/ObjectTypePanel';
+import { EventTypesPanel } from '@/components/canvas/EventTypesPanel';
+import { keptActivities } from '@/lib/activityFrequency';
+import type { ActivityFrequencyState } from './useActivityFrequency';
 import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 import OcdfgLayoutStatusCard from '../OcdfgLayoutStatusCard';
 import Gallery from './Gallery';
-import { subgraph } from './graph';
+import { subgraph, toOcdfgAsset } from './graph';
 import LanesCanvas, { type LanesCanvasHandle } from './LanesCanvas';
 import LayoutPanel from './LayoutPanel';
 import { computeLayout } from './layout';
@@ -90,8 +93,8 @@ const STYLE_SWITCH_EDGE = 16;
 const STYLE_SWITCH_HEIGHT = 28;
 /** Space between the style switch and the animation card below it. */
 const STYLE_SWITCH_GAP = 8;
-/** Where the animation card starts below the style switch on the canvas. */
-const BELOW_STYLE_SWITCH = STYLE_SWITCH_EDGE + STYLE_SWITCH_HEIGHT + STYLE_SWITCH_GAP;
+/** Height of the legend's collapsed chip, beside which the style switch can sit. */
+const LEGEND_CHIP_HEIGHT = 30;
 /** The style switch's look: the process areas' source chip (ProcessArea). */
 const STYLE_SWITCH_CLASS =
   'flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background/90 px-2.5 text-xs text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground disabled:opacity-50';
@@ -142,8 +145,21 @@ export interface OcdfgViewProps {
    * only the lanes canvas knows, e.g. the conformance deviations.
    */
   lanesOnly?: boolean;
+  /**
+   * The event-type slider (useActivityFrequency): keeps the most frequent
+   * activities through the local filter. Left out: no event type panel.
+   */
+  activityFrequency?: ActivityFrequencyState | null;
   /** Overlays (loading, empty state) drawn above the canvas. */
   children?: ReactNode;
+}
+
+/** The box around two boxes (either may be missing). */
+function unionRect(a: FitRect | null, b: FitRect | null): FitRect | null {
+  if (!a || !b) return a ?? b;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
 function resolveHeight(height: string | number) {
@@ -173,6 +189,7 @@ export default function OcdfgView({
   animationHost = null,
   styleSwitchHost = null,
   lanesOnly = false,
+  activityFrequency = null,
   children,
 }: OcdfgViewProps) {
   const detail = variant === 'detail';
@@ -245,6 +262,30 @@ export default function OcdfgView({
       return !a.variantRank || a.variantRank <= limit;
     });
   }, [graph, visibility, sliderValue, sliderMode]);
+
+  // --- event types: the slider keeping the most frequent activities ------------
+  // While dragging (and after letting go, until the new graph is there), the
+  // activities that drop out are greyed out; the filter itself is the local
+  // filter's (useActivityFrequency).
+  const [previewShare, setPreviewShare] = useState<number | null>(null);
+  const [eventTypesCollapsed, setEventTypesCollapsed] = useState(true);
+  useEffect(() => setPreviewShare(null), [graph]);
+  const frequencyCounts = activityFrequency?.counts ?? null;
+  const droppedActivities = useMemo(() => {
+    if (previewShare == null || !frequencyCounts || !graph) return null;
+    const kept = new Set(keptActivities(frequencyCounts, previewShare));
+    const dropped = new Set(graph.nodes.filter((n) => n.kind === 'activity' && !kept.has(n.id)).map((n) => n.id));
+    return dropped.size > 0 ? dropped : null;
+  }, [previewShare, frequencyCounts, graph]);
+  const hasEventTypes = activityFrequency != null;
+  const commitActivityShare = activityFrequency?.commit;
+  const onCommitShare = useCallback(
+    (share: number) => {
+      setPreviewShare(share);
+      commitActivityShare?.(share);
+    },
+    [commitActivityShare],
+  );
 
   // --- layout -----------------------------------------------------------------
   const arcCount = visibleGraph?.arcs.length ?? 0;
@@ -341,6 +382,8 @@ export default function OcdfgView({
     [tokensShown, metroLayout, result, colors],
   );
   const [hoverType, setHoverType] = useState<string | null>(null);
+  // The activity pointed at in the event type list: the canvas focuses it like a hovered node.
+  const [hoverActivity, setHoverActivity] = useState<string | null>(null);
 
   // --- per-type filter, folded into the object type panel ----------------------
   /** The legend slider's value of a type; fully open (no filter) when untouched. */
@@ -513,6 +556,20 @@ export default function OcdfgView({
       }),
     [sliderMax, sliderMode],
   );
+  /** What the saved asset's metadata records about the view it was saved from. */
+  const savedViewState = useMemo(() => {
+    const hidden = types.filter((t) => visibility[t] === false);
+    const limits: Record<string, number> = {};
+    for (const [type, max] of Object.entries(sliderMax)) {
+      const value = sliderValue[type];
+      if (value === undefined) continue;
+      if (sliderMode === 'weight' ? value > 0 : value < max) limits[type] = value;
+    }
+    return {
+      ...(hidden.length > 0 ? { hidden_object_types: hidden } : {}),
+      ...(Object.keys(limits).length > 0 ? { [sliderMode === 'weight' ? 'min_weights' : 'variant_limits']: limits } : {}),
+    };
+  }, [types, visibility, sliderMax, sliderValue, sliderMode]);
   const anyTypeVisible = Object.values(visibility).some(Boolean);
   const hasActivities = (visibleGraph?.nodes ?? []).some((n) => n.kind === 'activity');
   const noActivitiesMessage =
@@ -557,7 +614,11 @@ export default function OcdfgView({
   // The boxes of the title and the legend (chip or open panel) in the
   // top-left corner, measured, for the fit.
   const chromeColumnRef = useRef<HTMLDivElement | null>(null);
-  const [chromeRects, setChromeRects] = useState<{ title: FitRect | null; legend: FitRect | null }>({ title: null, legend: null });
+  const [chromeRects, setChromeRects] = useState<{ title: FitRect | null; legend: FitRect | null; events: FitRect | null }>({
+    title: null,
+    legend: null,
+    events: null,
+  });
   const hasTitle = Boolean(title);
   // The title (with the filters) stays when the controls are switched off.
   const titleShown = !detail && hasTitle;
@@ -572,6 +633,7 @@ export default function OcdfgView({
       const next = {
         title: rectOf(column.querySelector('[data-testid="ocdfg-title"]')),
         legend: rectOf(column.querySelector('[data-testid="ocdfg-legend"]')),
+        events: rectOf(column.querySelector('[data-testid="ocdfg-event-legend"]')),
       };
       setChromeRects((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     };
@@ -581,7 +643,7 @@ export default function OcdfgView({
     for (const child of Array.from(column.children)) observer.observe(child);
     return () => observer.disconnect();
     // The legend swaps between its chip and its panel when it collapses.
-  }, [chrome, titleShown, legendCollapsed, types.length]);
+  }, [chrome, titleShown, legendCollapsed, eventTypesCollapsed, types.length, hasEventTypes]);
 
   // The quick style switch: in its host (a card header) or top right on the
   // canvas, where it is measured for the fit like the title.
@@ -589,6 +651,20 @@ export default function OcdfgView({
   const styleSwitchOnCanvas = styleSwitchShown && !styleSwitchHost;
   const styleSwitchRef = useRef<HTMLButtonElement | null>(null);
   const [styleSwitchRect, setStyleSwitchRect] = useState<FitRect | null>(null);
+  // Top right, in the title's row; where the title (with its filters) would
+  // run under it (narrow boxes), one row lower, at the right end of the
+  // legend's row, centred on its chip. Only the title's own width decides,
+  // which doesn't depend on where the switch is.
+  const titleRect = titleShown ? chromeRects.title : null;
+  const styleSwitchBelowTitle =
+    styleSwitchOnCanvas &&
+    titleRect != null &&
+    styleSwitchRect != null &&
+    titleRect.x + titleRect.w + STYLE_SWITCH_GAP > width - STYLE_SWITCH_EDGE - styleSwitchRect.w;
+  const styleSwitchTop =
+    styleSwitchBelowTitle && titleRect
+      ? titleRect.y + titleRect.h + TITLE_LEGEND_GAP + (LEGEND_CHIP_HEIGHT - STYLE_SWITCH_HEIGHT) / 2
+      : STYLE_SWITCH_EDGE;
   useEffect(() => {
     const el = styleSwitchRef.current;
     if (!styleSwitchOnCanvas || !el || typeof ResizeObserver === 'undefined') {
@@ -605,7 +681,8 @@ export default function OcdfgView({
     // Its left edge follows the canvas' width.
     if (wrapRef.current) observer.observe(wrapRef.current);
     return () => observer.disconnect();
-  }, [styleSwitchOnCanvas]);
+    // Measured again when it moves to the legend's row and back.
+  }, [styleSwitchOnCanvas, styleSwitchTop]);
   // Both in the same card (switch in its header, animation card over it): the
   // animation card starts below the switch.
   const [hostedAnimationTop, setHostedAnimationTop] = useState<number | undefined>(undefined);
@@ -630,6 +707,8 @@ export default function OcdfgView({
   // canvas controls (see bestFit: only the view, never the layout), centred
   // while it has room and moved or shrunk only as far as a control would
   // cover it. Zooming or panning ends the mode.
+  const legendBox = unionRect(chromeRects.legend, activityFrequency ? chromeRects.events : null);
+  const legendBoxCollapsed = legendCollapsed && (!activityFrequency || eventTypesCollapsed);
   const fitPadding = detail ? { top: 4, right: 4, bottom: 4, left: 4 } : { top: FIT_GAP, bottom: FIT_GAP, left: FIT_GAP, right: panelRoom };
   const fitAvoid: FitRect[] =
     detail
@@ -640,12 +719,16 @@ export default function OcdfgView({
           // The legend: collapsed, a corner chip (the graph starts below it, or
           // beside it where it stays centred); the open panel is cleared on its
           // best side, and as it is large, it lies over the graph in narrow boxes.
-          ...(chrome && chromeRects.legend
-            ? [legendCollapsed ? { ...chromeRects.legend, corner: true } : { ...chromeRects.legend, optional: true }]
+          // The event type panel below it counts as part of it (one box for both).
+          ...(chrome && legendBox
+            ? [legendBoxCollapsed ? { ...legendBox, corner: true } : { ...legendBox, optional: true }]
             : []),
           ...(chrome && pillRegion ? [pillRect(pillRegion)] : []),
-          // The style switch: a chip in the header row, top right.
-          ...(styleSwitchOnCanvas && styleSwitchRect ? [{ ...styleSwitchRect, header: true }] : []),
+          // The style switch: a chip in the header row, top right, or (narrow
+          // boxes) in the legend's row, cleared like the legend's chip.
+          ...(styleSwitchOnCanvas && styleSwitchRect
+            ? [styleSwitchBelowTitle ? { ...styleSwitchRect, corner: true } : { ...styleSwitchRect, header: true }]
+            : []),
         ];
   const fitKey = `${options.mapStyle}|${options.direction}|${types.join(',')}`;
 
@@ -685,6 +768,8 @@ export default function OcdfgView({
           pulseLayerRef={tokensShown ? pulseLayer : undefined}
           dimArcs={dimForTokens}
           onFocusChange={tokensShown ? setFocusArcs : undefined}
+          droppedActivities={droppedActivities}
+          highlightActivity={recording ? null : hoverActivity}
         />
       )}
       {!metro && result && result.nodes.length > 0 && (
@@ -701,6 +786,8 @@ export default function OcdfgView({
           onFocusChange={tokensShown ? setFocusArcs : undefined}
           hoverFocus={!recording}
           deviationEmphasis={deviationEmphasis}
+          droppedActivities={droppedActivities}
+          highlightActivity={recording ? null : hoverActivity}
           fitPadding={fitPadding}
           fitAvoid={fitAvoid}
           maxFitScale={detail ? 1 : 1.4}
@@ -765,6 +852,7 @@ export default function OcdfgView({
       {(chrome || titleShown) && (
         <div
           ref={chromeColumnRef}
+          data-testid="ocdfg-chrome-column"
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           style={{
@@ -800,7 +888,19 @@ export default function OcdfgView({
             </div>
           )}
 
-          {chrome && types.length > 0 && (
+          {/* The object and event type panels: one column, as wide as the
+              object type panel (the event type panel follows its width). */}
+          {chrome && (types.length > 0 || activityFrequency) && (
+          <div
+            style={{
+              alignSelf: 'flex-start',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: TITLE_LEGEND_GAP,
+              minHeight: 0,
+            }}
+          >
+          {types.length > 0 && (
             <ObjectTypePanel
               testId="ocdfg-legend"
               types={types.map((type) => ({ type, color: colors[type], available: available.has(type) }))}
@@ -813,6 +913,24 @@ export default function OcdfgView({
               collapsed={legendCollapsed}
               onCollapsedChange={setLegendCollapsed}
             />
+          )}
+
+          {activityFrequency && (
+            <EventTypesPanel
+              testId="ocdfg-event-legend"
+              matchColumnWidth
+              chipWithinColumn={types.length > 0 && !legendCollapsed}
+              share={activityFrequency.share}
+              counts={activityFrequency.counts}
+              updating={activityFrequency.pending}
+              onPreview={setPreviewShare}
+              onCommit={onCommitShare}
+              onHighlight={setHoverActivity}
+              collapsed={eventTypesCollapsed}
+              onCollapsedChange={setEventTypesCollapsed}
+            />
+          )}
+          </div>
           )}
 
         </div>
@@ -838,7 +956,7 @@ export default function OcdfgView({
                   style={
                     styleSwitchHost
                       ? undefined
-                      : { position: 'absolute', top: STYLE_SWITCH_EDGE, right: STYLE_SWITCH_EDGE, zIndex: 15 }
+                      : { position: 'absolute', top: styleSwitchTop, right: STYLE_SWITCH_EDGE, zIndex: 15 }
                   }
                 >
                   <Route className="h-3.5 w-3.5 shrink-0" />
@@ -964,11 +1082,16 @@ export default function OcdfgView({
               </Button>
             )}
             {canSaveAsset && fileId != null && (
+              // Saves the graph as shown (hidden types, sliders, filters), not a new discovery.
               <SaveModelAssetButton
                 fileId={fileId}
                 filterEnabled={filterEnabled}
+                localFilterParams={localFilterParams}
                 modelType="OCDFG"
-                disabled={graph == null}
+                params={savedViewState}
+                getShownContent={() => (visibleGraph ? toOcdfgAsset(visibleGraph) : undefined)}
+                // Every type hidden, or nothing left by the filters: a click says nothing was saved.
+                empty={!visibleGraph || visibleGraph.arcs.length === 0}
                 iconOnly
                 className="rounded-full h-9 w-9"
               />
@@ -1033,7 +1156,13 @@ export default function OcdfgView({
           pillRegion={pillRegion}
           host={animationHost}
           // Below the style switch, on the canvas or in the card holding both.
-          top={styleSwitchOnCanvas && !animationHost ? BELOW_STYLE_SWITCH : animationHost ? hostedAnimationTop : undefined}
+          top={
+            styleSwitchOnCanvas && !animationHost
+              ? styleSwitchTop + STYLE_SWITCH_HEIGHT + STYLE_SWITCH_GAP
+              : animationHost
+                ? hostedAnimationTop
+                : undefined
+          }
           highlightType={recording ? null : hoverType}
           active={tokensOn}
           onStop={() => {

@@ -60,14 +60,18 @@ a {
   text-decoration: none;
 }
 
-h1 {
+/* Headings inside the dashboard (e.g. a Text Box's) only: this file loads
+   with the dashboard and then stays for the session, so an unscoped rule
+   would also enlarge every page title elsewhere in the tool (Settings, the
+   asset and conformance views) once a dashboard was opened. */
+.grid-stack h1 {
   font-size: 2.5rem;
   margin-bottom: .5rem;
 }
 
-/* Page titles at 2.5rem wrap onto three lines on a phone. */
+/* At 2.5rem they wrap onto three lines on a phone. */
 @media (max-width: 767px) {
-  h1 {
+  .grid-stack h1 {
     font-size: 1.75rem;
     line-height: 1.2;
   }
@@ -114,6 +118,21 @@ h1 {
   /* The canvas of the login and start pages (BrandedPage's bg-muted/40 over
      the page background), so the dashboard sits on the same light grey. */
   background: color-mix(in oklab, var(--muted) 40%, var(--background));
+}
+
+/* The dashboard page draws the canvas on the grid's padded wrapper
+   (grid.tsx), so it also fills the 8 px around the grid: the overview
+   page's background while viewing, the edit pattern while editing. The
+   grid itself stays clear. */
+.dashboard-canvas {
+  background: var(--background);
+}
+.dashboard-canvas.editing {
+  background: url('../styles/images/background.png') repeat;
+}
+.dashboard-canvas .grid-stack,
+.dashboard-canvas .grid-stack.grid-stack-static {
+  background: none;
 }
 
 .grid-stack.edit-mode {

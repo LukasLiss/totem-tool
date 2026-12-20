@@ -4,6 +4,7 @@ import type {
 } from "@/contexts/FilterStackContext";
 import { parseObjectConditions } from "@/lib/objectConditions";
 import { encodeFilterRules, FILTER_RULES_PARAM, mergeFilterRulesParam } from "@/lib/filterRules";
+import { ACTIVITY_FREQUENCY_PARAM, resolveActivityFrequency } from "@/lib/activityFrequency";
 
 /** How much of the log survives the applied global filter. */
 export type FilterStats = {
@@ -27,6 +28,14 @@ type FilterStore = {
   setStats:     (stats: FilterStats | null) => void;
   /** Drop the applied rules. Existing stats fall back to "everything kept". */
   clear:        () => void;
+  /**
+   * Forget the applied rules and stats when another project opens, before its
+   * views mount, so none of them is computed with the previous project's
+   * filter. No version bump: the views still mounted belong to the project
+   * being left and must not recompute for it. The new project's own filter is
+   * restored by the filter bar (FilterChipStack) once it has loaded.
+   */
+  resetForProjectSwitch: () => void;
 };
 
 function unfilteredStats(stats: FilterStats | null): FilterStats | null {
@@ -58,6 +67,7 @@ export const useFilterStore = create<FilterStore>((set) => ({
     version: s.version + 1,
     stats: unfilteredStats(s.stats),
   })),
+  resetForProjectSwitch: () => set({ appliedRules: [], isApplied: false, stats: null }),
 }));
 
 export function useFilterVersion() {
@@ -168,6 +178,14 @@ export function getEffectiveFilterConfig(
   localFilterParams: Record<string, string> | undefined,
   filterEnabled: boolean,
 ): EffectiveFilterConfig {
+  // The DFG's activity-frequency entry, folded into the activities the backend knows.
+  if (localFilterParams && ACTIVITY_FREQUENCY_PARAM in localFilterParams) {
+    const resolved = resolveActivityFrequency(localFilterParams);
+    if (resolved.noResults) {
+      return { params: resolved.params, _skipGlobalFilter: true, _noResults: true };
+    }
+    localFilterParams = resolved.params;
+  }
   const localActive = !!localFilterParams && Object.keys(localFilterParams).length > 0;
 
   if (!localActive) {

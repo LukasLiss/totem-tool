@@ -1,5 +1,5 @@
-import { ChevronRight, PenLine, Workflow, CircleDot, Table2 } from "lucide-react"
-import { BoxesArrowRight, CausalNet } from "@/components/icons/totem-icons"
+import { ChevronRight, PenLine } from "lucide-react"
+import { editorItems } from "@/components/navItems"
 import { useContext } from 'react'
 import {
   Collapsible,
@@ -16,23 +16,16 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
-import { DashboardContext, EditorComponent } from "@/contexts/DashboardContext"
+import { DashboardContext } from "@/contexts/DashboardContext"
 import { useSidebarSection } from "@/components/useSidebarSection"
 
 // Each editor edits the model type its Analysis entry shows, so the two
 // sections share a glyph per model.
-const editorItems: { id: EditorComponent; label: string; icon: typeof Workflow }[] = [
-  { id: 'totem', label: 'TOTeM Model', icon: Workflow },
-  { id: 'occn', label: 'OC Causal Net', icon: CausalNet },
-  { id: 'ocpn', label: 'OC Petri Net', icon: CircleDot },
-  { id: 'ocdfg', label: 'OC-DFG', icon: BoxesArrowRight },
-  { id: 'ocel', label: 'OCEL Editor', icon: Table2 },
-];
 
 export function NavEditor() {
   const { viewMode, setViewMode } = useContext(DashboardContext);
   // In the icon strip, the icon opens the sidebar with this section unfolded.
-  const section = useSidebarSection("editor", true);
+  const section = useSidebarSection("editor");
 
   const isEditorActive = viewMode.type === 'editor';
   const activeComponent = viewMode.type === 'editor' ? viewMode.component : null;

@@ -145,7 +145,7 @@ describe('OcdfgView', () => {
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1000 });
     try {
       const legendColumn = (utils: ReturnType<typeof view>) =>
-        utils.getByTestId('ocdfg-legend').parentElement as HTMLElement;
+        utils.getByTestId('ocdfg-chrome-column');
       localStorage.setItem('controlPill:ocdfg:default', JSON.stringify({ spot: 'bottom-left', collapsed: false }));
       let utils = view();
       // Canvas 0 px tall, pill at its bottom (top −16): the column keeps 16 + 8 px more free below.
@@ -184,5 +184,25 @@ describe('OcdfgView', () => {
     fireEvent.click(getByLabelText('Show item'));
     expect(container.querySelector('[data-arc-id="pick→ship@item"]')).toBeNull();
     expect(container.querySelector('[data-node-id="pick"]')).toBeNull();
+  });
+});
+
+describe('OcdfgView event types', () => {
+  it('focuses an activity on the canvas while it is pointed at in the event type list', () => {
+    const counts = { place: 15, pay: 9, pick: 8, ship: 15 };
+    const { getByRole, container } = view({
+      activityFrequency: { share: 100, counts, pending: false, commit: vi.fn() },
+    });
+    fireEvent.click(getByRole('button', { name: 'Show event types' }));
+    const opacityOf = (id: string) =>
+      container.querySelector(`[data-node-id="${id}"]`)?.getAttribute('opacity');
+    expect(opacityOf('pick')).toBe('1');
+    fireEvent.mouseEnter(container.querySelector('li[data-activity="pay"]') as HTMLElement);
+    // pay's neighbours stay, pick (no arc to pay) fades like on a node hover.
+    expect(opacityOf('pay')).toBe('1');
+    expect(opacityOf('ship')).toBe('1');
+    expect(opacityOf('pick')).toBe('0.3');
+    fireEvent.mouseLeave(container.querySelector('li[data-activity="pay"]') as HTMLElement);
+    expect(opacityOf('pick')).toBe('1');
   });
 });

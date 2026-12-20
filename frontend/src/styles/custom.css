@@ -248,3 +248,43 @@
   text-decoration: var(--totem-link-decoration);
   cursor: text;
 }
+
+/* The page box of the login and the start page (BrandedPage, PAGE_BOX_CLASS),
+   the same size on both. Wide screens: the Mac's box, 1024 × 640 px, where it
+   fits; in a smaller window a smaller box of the same shape (8 : 5), never a
+   lower and wider one. Its width is the smallest of 1024 px, the window's
+   width less the page's padding (2 × 16 px), and 1.6 × the height left for it:
+   the window's with Safari's toolbar shown (svh, so it doesn't change while
+   the toolbar comes and goes) less 12rem (header 64 px, padding 2 × 40 px,
+   footer 48 px). At least 672 px wide; the page scrolls below that. A size
+   container, so the login's heading and draft scale along (cqw). Plain CSS,
+   outside Tailwind's layers, so no utility can override it. Phones (below
+   768 px) stack the box instead and are left alone. */
+@media (min-width: 768px) {
+  .page-box-size {
+    --page-box-width: min(64rem, calc(100vw - 2rem), max(42rem, calc((100svh - 12rem) * 1.6)));
+    width: var(--page-box-width);
+    height: calc(var(--page-box-width) / 1.6);
+    max-width: none;
+    flex-shrink: 0;
+    container-type: inline-size;
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+/* The page itself never scrolls, like an app: every page is exactly as tall as
+   the window and scrolls inside itself where it needs to (the tool's content
+   area, the login and start page's frame, Settings). Safari on iPhone and iPad
+   hides its bars only when the page itself scrolls, and that changed the
+   window's height under the tool (the sidebar, the page boxes); this way the
+   bars stay and the height with them. No rubber-band bounce of the whole page
+   either. */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#root {
+  height: 100%;
+}

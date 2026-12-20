@@ -15,7 +15,7 @@ export function LogoutButton() {
       variant="ghost"
       size="sm"
       className="text-muted-foreground hover:text-foreground cursor-pointer"
-      onClick={logout}
+      onClick={() => void logout()}
     >
       <LogOut />
       Log out

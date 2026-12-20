@@ -112,6 +112,9 @@ export const GridProvider: React.FC<GridProviderProps> = ({
   // Define grid options here so resetGrid can access them
   const gridOptions: GridStackOptions = {
     cellHeight: 70,
+    // 8 px around each widget: 16 px between two, as between the overview
+    // page's cards. The grid's wrapper (grid.tsx) adds 8 px more at the edges.
+    margin: 8,
     acceptWidgets: true,
     removable: "#trash",
     float: true,

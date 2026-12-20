@@ -89,6 +89,7 @@ export function DevDashboard() {
               onToggleFilter={() => setDfgFilterEnabled(p => !p)}
               showTitle={false}
               localFilterParams={dfgLocalFilter}
+              onLocalFilterChange={setDfgLocalFilter}
               storedLayout={ocdfgLayout.stored}
               onLayoutChange={ocdfgLayout.save}
               layoutScope={ocdfgLayout.scope}

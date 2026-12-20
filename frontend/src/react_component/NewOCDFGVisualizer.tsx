@@ -10,6 +10,7 @@ import { WidgetTitle } from '@/components/ui/WidgetTitle';
 import { fromBackendDfg } from './ocdfg-layout/graph';
 import { DEFAULT_OPTIONS } from './ocdfg-layout/options';
 import type { SaveLayout } from './ocdfg-layout/useLayoutOptions';
+import { useActivityFrequency } from './ocdfg-layout/useActivityFrequency';
 
 export type DfgNode = {
   id: string;
@@ -102,6 +103,18 @@ function NewOCDFGVisualizer({
   const [dfgData, setDfgData] = useState<OcdfgGraph | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const graph = useMemo(() => (dfgData ? fromBackendDfg(dfgData as Parameters<typeof fromBackendDfg>[0]) : null), [dfgData]);
+  // The event-type slider; while its activities are matched to changed filters, the DFG waits.
+  const activityFrequency = useActivityFrequency({
+    enabled: data == null && !!fileId && !!onLocalFilterChange && variant !== 'detail',
+    fileId,
+    filterEnabled,
+    localFilterParams,
+    onLocalFilterChange,
+    graph,
+  });
+  const frequencyPending = activityFrequency?.pending ?? false;
+
   useEffect(() => {
     if (data) {
       setDfgData(data);
@@ -118,6 +131,7 @@ function NewOCDFGVisualizer({
       setDfgData({ nodes: [], links: [] });
       return;
     }
+    if (frequencyPending) return;
     setLoading(true);
     axios
       .get<DfgData>(`/api/new-ocdfg/?file_id=${fileId}`, { ...filterConfig, signal: controller.signal })
@@ -139,9 +153,8 @@ function NewOCDFGVisualizer({
       cancelled = true;
       controller.abort();
     };
-  }, [data, fileId, filterEnabled, effectiveFilterVersion, localFilterParams]);
+  }, [data, fileId, filterEnabled, effectiveFilterVersion, localFilterParams, frequencyPending]);
 
-  const graph = useMemo(() => (dfgData ? fromBackendDfg(dfgData as Parameters<typeof fromBackendDfg>[0]) : null), [dfgData]);
   const layoutDefaults = useMemo(() => ({ ...DEFAULT_OPTIONS, direction: layoutDirection }), [layoutDirection]);
   const detail = variant === 'detail';
   const noEventLog = data == null && !fileId;
@@ -175,12 +188,13 @@ function NewOCDFGVisualizer({
       layoutScope={layoutScope}
       layoutEditable={!detail}
       onSizeChange={onSizeChange}
+      activityFrequency={activityFrequency}
     >
-      {loading && (
+      {(loading || frequencyPending) && (
         <WidgetStatus
           kind="running"
           overlay
-          label="Computing directly-follows graph…"
+          label={loading ? 'Computing directly-follows graph…' : 'Matching the activity filter…'}
           fileId={fileId}
           urlIncludes="/new-ocdfg/"
           cancellable

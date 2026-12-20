@@ -1,21 +1,28 @@
 /**
- * The global filter in the top bar: a summary of what the filters leave
- * (events and objects, with a bar for the share of events), one chip per
- * basic filter type — filled with a short summary and ✕ while set, a dashed
- * "+ <type>" while not — one "More" chip for the advanced filters (attribute
- * values, relations, start/end activity, lifespan, variants, SQL), and an
- * Apply button while there are changes. Clicking a basic chip opens the
- * type's dialog (FilterConfigDialog, or ObjectConditionsDialog for object
- * conditions); the More chip opens a menu of the set advanced rules and the
- * ones to add (AdvancedFilterDialog). Whenever the bar does not fit its space
- * (a narrow window, many filters), only the summary shows, with the chips in
- * a popover.
+ * The global filter in the top bar, left: a "Filter" button with the number
+ * of rules, one white chip per set rule that reads as a sentence ("Activity
+ * is place order"; click to edit, ✕ to remove), Apply while there are
+ * changes, then what the filters leave (events and objects, each with a bar
+ * for its share).
+ *
+ * The Filter button opens a menu of every filter type — the basic ones
+ * (time range, object types, activities, object conditions; a set one is
+ * edited) and the advanced ones (attribute values, relations, start/end
+ * activity, lifespan, variants, SQL) — with "Clear all filters" at the
+ * bottom. Basic types open FilterConfigDialog (ObjectConditionsDialog for
+ * object conditions), advanced ones AdvancedFilterDialog.
+ *
+ * A chevron after the chips hides and shows their row (kept per browser).
+ * When the chips do not fit the space, their row slides sideways (trackpad
+ * or mouse wheel, with a fade at the edges); only when not even the button, a
+ * short chip row and the counts fit does the bar shrink to the summary with
+ * everything in a popover.
  *
  * Applying stays explicit: every view reloads its data on it.
  */
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
-import { Boxes, Calendar, CheckCheck, ChevronDown, Filter, Layers, Plus, SlidersHorizontal, X, Zap } from "lucide-react";
+import { Boxes, Calendar, ChevronLeft, ChevronRight, Filter, Layers, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -38,10 +45,11 @@ import { FilterConfigDialog } from "./FilterConfigDialog";
 import { ObjectConditionsDialog } from "./ObjectConditionsDialog";
 import { describeCondition } from "@/lib/objectConditions";
 import { AdvancedFilterDialog } from "./AdvancedFilterDialog";
-import { AdvancedFilterMenu } from "./AdvancedFilterMenu";
 import {
+  ADVANCED_FILTER_TYPES,
   ADVANCED_TYPE_META,
   ALL_FILTER_TYPES,
+  type AdvancedTypeMeta,
   advancedRuleSummary,
   isAdvancedRule,
   isAdvancedType,
@@ -69,8 +77,14 @@ const TYPE_CONFIG: Record<BasicFilterType, { icon: React.ReactElement; label: st
   object_rules: { icon: <Boxes    className="size-3.5 shrink-0" />, label: "Object conditions" },
 };
 
-/** The chips' shared shape: 32 px tall, round, small text (the height of the other bar controls). */
-const CHIP = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium whitespace-nowrap";
+/**
+ * The bar follows the usual app-header pattern: controls have no frame until
+ * hovered, set filters are light white chips that read as a sentence
+ * (SET_CHIP), and the only solid black is Apply. Everything is 28 px tall,
+ * with the same corner radius.
+ */
+const CHIP = "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md text-[12.5px] whitespace-nowrap";
+const SET_CHIP = "border border-border bg-background text-foreground shadow-xs";
 
 function fmtDate(unix: number): string {
   return new Date(unix * 1000).toLocaleDateString(undefined, {
@@ -105,6 +119,40 @@ function getSlotLabel(rule: FilterRule): string {
   }
 }
 
+/** A list of names, or their number once there are more than two. */
+function namesOrCount(names: string[], noun: string): string {
+  if (names.length === 0) return `no ${noun}`;
+  return names.length <= 2 ? names.join(", ") : `${names.length} ${noun}`;
+}
+
+/** A set chip's text as a sentence: muted subject and verb, then the value. */
+function chipSentence(rule: FilterRule): { subject: string; verb?: string; value: string } {
+  switch (rule.type) {
+    case "time_range":
+      return { subject: "Time", value: getSlotLabel(rule) };
+    case "object_types": {
+      const { include } = rule.params as ObjectTypesParams;
+      return include.length <= 2
+        ? { subject: "Object type", verb: "is", value: namesOrCount(include, "object types") }
+        : { subject: "Object types", value: `${include.length} selected` };
+    }
+    case "activity": {
+      const { include } = rule.params as ActivityParams;
+      return include.length <= 2
+        ? { subject: "Activity", verb: "is", value: namesOrCount(include, "activities") }
+        : { subject: "Activities", value: `${include.length} selected` };
+    }
+    case "object_rules": {
+      const { rules } = rule.params as ObjectRulesParams;
+      return rules.length === 1
+        ? { subject: "Objects", value: describeCondition(rules[0]) }
+        : { subject: "Objects", value: `${rules.length} conditions` };
+    }
+    default:
+      return { subject: "", value: getSlotLabel(rule) };
+  }
+}
+
 /** What a rule does, without its id: two rules that filter alike compare equal. */
 const ruleKey = (rule: FilterRule | undefined) =>
   rule ? JSON.stringify({ type: rule.type, enabled: rule.enabled, params: rule.params }) : "";
@@ -123,7 +171,7 @@ function ShareBar({ share, what }: { share: number; what: string }) {
   const pct = Math.round(share * 100);
   return (
     <span
-      className="relative mx-1.5 inline-block h-1 w-8 shrink-0 overflow-hidden rounded-full bg-muted-foreground/20 align-middle"
+      className="relative inline-block h-1 w-7 shrink-0 overflow-hidden rounded-full bg-muted-foreground/20"
       title={`${what}: ${pct}% left`}
       aria-label={`${what}: ${pct}% left`}
     >
@@ -145,7 +193,7 @@ function FilterSummary({
   stats: FilterStats;
   hasFile: boolean;
   filterCount?: number;
-  /** Off inside the framed bar, whose "Filters" label carries the icon. */
+  /** Off in the full bar, whose Filter button carries the icon. */
   showIcon?: boolean;
 }) {
   const known = hasFile && stats.eventBefore > 0;
@@ -156,22 +204,31 @@ function FilterSummary({
       {!known ? (
         <span>{hasFile ? "Filter" : "No event log"}</span>
       ) : filtered ? (
-        <span className="tabular-nums">
-          <b>{fmtStat(stats.eventAfter)}</b>
-          <span className="text-muted-foreground"> / {fmtStat(stats.eventBefore)} events</span>
-          <ShareBar share={stats.eventPct} what="Events" />
-          <span className="text-muted-foreground">· </span>
-          <b>{fmtStat(stats.objectAfter)}</b>
-          <span className="text-muted-foreground"> / {fmtStat(stats.objectBefore)} objects</span>
-          <ShareBar share={stats.objectPct} what="Objects" />
+        // Two units, each a count with its bar right after it.
+        <span className="flex items-center gap-4 tabular-nums">
+          <span className="flex items-center gap-2">
+            <span>
+              <b className="font-semibold">{fmtStat(stats.eventAfter)}</b>
+              <span className="text-muted-foreground"> / {fmtStat(stats.eventBefore)} events</span>
+            </span>
+            <ShareBar share={stats.eventPct} what="Events" />
+          </span>
+          <span className="flex items-center gap-2">
+            <span>
+              <b className="font-semibold">{fmtStat(stats.objectAfter)}</b>
+              <span className="text-muted-foreground"> / {fmtStat(stats.objectBefore)} objects</span>
+            </span>
+            <ShareBar share={stats.objectPct} what="Objects" />
+          </span>
         </span>
       ) : (
         <span className="tabular-nums text-muted-foreground">
-          All {fmtStat(stats.eventBefore)} events · {fmtStat(stats.objectBefore)} objects
+          All <b className="font-semibold text-foreground">{fmtStat(stats.eventBefore)}</b> events ·{" "}
+          <b className="font-semibold text-foreground">{fmtStat(stats.objectBefore)}</b> objects
         </span>
       )}
       {filterCount != null && filterCount > 0 && (
-        <span className="rounded-full bg-primary px-1.5 text-[10px] font-semibold leading-4 text-primary-foreground">
+        <span className="rounded bg-muted px-1.5 text-[11px] font-semibold leading-[18px] text-foreground/80">
           {filterCount} {filterCount === 1 ? "filter" : "filters"}
         </span>
       )}
@@ -179,144 +236,205 @@ function FilterSummary({
   );
 }
 
-/** One filter type: filled with its summary and ✕ while set, dashed "+ <type>" while not. */
-function FilterChip({
-  type,
-  rule,
+/** The amber dot of a chip that differs from the applied filters. */
+const ChangedDot = () => (
+  <span aria-hidden className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" />
+);
+
+/** A set chip: icon, sentence (click to edit) and ✕. */
+function SetChip({
+  icon,
+  subject,
+  verb,
+  value,
+  title,
+  removeLabel,
+  disabled = false,
   changed,
   onOpen,
   onRemove,
 }: {
-  type: BasicFilterType;
-  rule: FilterRule | undefined;
+  icon: React.ReactNode;
+  subject?: string;
+  verb?: string;
+  value: string;
+  title: string;
+  removeLabel: string;
+  disabled?: boolean;
   /** Differs from the applied filters: marked with a dot until Apply. */
   changed: boolean;
   onOpen: () => void;
   onRemove: () => void;
 }) {
-  const { icon, label } = TYPE_CONFIG[type];
-  const dot = changed && (
-    <span aria-hidden className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" />
-  );
-
-  if (!rule) {
-    return (
-      <button
-        type="button"
-        onClick={onOpen}
-        title={`Add a ${label.toLowerCase()} filter`}
-        className={cn(CHIP, "relative border border-dashed border-border text-muted-foreground hover:border-foreground/40 hover:text-foreground")}
-      >
-        <Plus className="size-3.5 shrink-0" />
-        {label}
-        {dot}
-      </button>
-    );
-  }
-
-  const text = getSlotLabel(rule);
   return (
-    <span
-      className={cn(CHIP, "relative bg-primary pl-0 pr-1 text-primary-foreground", !rule.enabled && "opacity-55")}
-    >
-      <button
-        type="button"
-        onClick={onOpen}
-        title={getSlotTitle(rule)}
-        className="flex h-full min-w-0 items-center gap-1.5 rounded-l-full pl-3"
-      >
-        {icon}
-        <span className="max-w-[140px] truncate">{text}</span>
+    <span className={cn(CHIP, SET_CHIP, "relative pr-0.5", disabled && "opacity-55")}>
+      <button type="button" onClick={onOpen} title={title} className="flex h-full min-w-0 items-center gap-1.5 rounded-l-md pl-2">
+        <span className="text-muted-foreground">{icon}</span>
+        {subject && <span className="text-muted-foreground">{subject}</span>}
+        {verb && <span className="text-muted-foreground">{verb}</span>}
+        <span className="max-w-[200px] truncate">{value}</span>
       </button>
       <button
         type="button"
         onClick={onRemove}
-        aria-label={`Remove ${label.toLowerCase()} filter`}
-        title={`Remove ${label.toLowerCase()} filter`}
-        className="flex size-6 items-center justify-center rounded-full opacity-80 hover:bg-primary-foreground/15 hover:opacity-100"
+        aria-label={removeLabel}
+        title={removeLabel}
+        className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        <X className="size-3.5" />
+        <X className="size-3" />
       </button>
-      {dot}
+      {changed && <ChangedDot />}
     </span>
   );
 }
 
+const ADVANCED_GROUPS: AdvancedTypeMeta["group"][] = ["Objects", "Events", "Custom"];
+
 /**
- * The advanced filters in one chip: dashed "+ More" while none is set,
- * otherwise filled with the rule (or the number of rules). Opens a menu to
- * edit, remove and add them.
+ * The Filter button's menu: every filter type, the basic ones first (a set
+ * one is edited, not added twice), then the advanced ones by what they
+ * filter, and "Clear all filters" at the bottom while any is set.
  */
-function MoreFiltersChip({
-  rules,
-  changedIds,
-  anyChanged,
-  disabled,
-  onEdit,
-  onRemove,
-  onAdd,
+function AddFilterMenu({
+  isSet,
+  hasFile,
+  canClear,
+  onBasic,
+  onAdvanced,
+  onClear,
 }: {
-  rules: FilterRule[];
-  changedIds: Set<string>;
-  /** Some advanced rule differs from the applied filter (incl. removed ones). */
-  anyChanged: boolean;
-  disabled: boolean;
-  onEdit: (rule: FilterRule) => void;
-  onRemove: (rule: FilterRule) => void;
-  onAdd: (type: AdvancedFilterType) => void;
+  isSet: (type: BasicFilterType) => boolean;
+  hasFile: boolean;
+  canClear: boolean;
+  onBasic: (type: BasicFilterType) => void;
+  onAdvanced: (type: AdvancedFilterType) => void;
+  onClear: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const dot = anyChanged && (
-    <span aria-hidden className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" />
-  );
-  const single = rules.length === 1 ? rules[0] : null;
-  const SingleIcon = single ? ADVANCED_TYPE_META[single.type as AdvancedFilterType].icon : null;
-  const close = (fn: () => void) => () => {
-    setOpen(false);
-    fn();
-  };
+  const item = "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent";
+  const heading = "px-2 pt-2 pb-1 text-[10.5px] font-semibold tracking-wide text-muted-foreground uppercase";
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        {rules.length === 0 ? (
-          <button
-            type="button"
-            title="More filters: attributes, relations, start/end activity, lifespan, variants, SQL"
-            className={cn(CHIP, "relative border border-dashed border-border text-muted-foreground hover:border-foreground/40 hover:text-foreground")}
-            data-testid="more-filters-chip"
-          >
-            <Plus className="size-3.5 shrink-0" />
-            More
-            <ChevronDown className="size-3 shrink-0 opacity-70" />
-            {dot}
+    <div className="flex flex-col" data-testid="add-filter-menu">
+      <div className={cn(heading, "pt-1")}>Filter by</div>
+      {FILTER_TYPE_ORDER.map((type) => (
+        <button key={type} type="button" className={item} onClick={() => onBasic(type)}>
+          <span className="text-muted-foreground">{TYPE_CONFIG[type].icon}</span>
+          <span className="min-w-0 flex-1 truncate">{TYPE_CONFIG[type].label}</span>
+          {isSet(type) && <span className="text-[11px] text-muted-foreground">Edit</span>}
+        </button>
+      ))}
+      {ADVANCED_GROUPS.map((group) => (
+        <div key={group} className="flex flex-col">
+          <div className={heading}>{group}</div>
+          {ADVANCED_FILTER_TYPES.filter((t) => ADVANCED_TYPE_META[t].group === group).map((type) => {
+            const meta = ADVANCED_TYPE_META[type];
+            const Icon = meta.icon;
+            return (
+              <button key={type} type="button" className={item} disabled={!hasFile} title={meta.description} onClick={() => onAdvanced(type)}>
+                <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{meta.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      {canClear && (
+        <>
+          <div className="mx-1 my-1.5 h-px bg-border" />
+          <button type="button" className={cn(item, "text-muted-foreground hover:text-foreground")} onClick={onClear} data-testid="filter-clear">
+            <X className="size-3.5 shrink-0" />
+            <span className="flex-1">Clear all filters</span>
           </button>
-        ) : (
-          <button
-            type="button"
-            title={rules.map(advancedRuleSummary).join("\n")}
-            className={cn(CHIP, "relative bg-primary text-primary-foreground")}
-            data-testid="more-filters-chip"
-          >
-            {SingleIcon ? <SingleIcon className="size-3.5 shrink-0" /> : <SlidersHorizontal className="size-3.5 shrink-0" />}
-            <span className="max-w-[120px] truncate">
-              {single ? advancedRuleSummary(single) : `${rules.length} more`}
-            </span>
-            <ChevronDown className="size-3 shrink-0 opacity-80" />
-            {dot}
-          </button>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-1.5">
-        <AdvancedFilterMenu
-          rules={rules}
-          changedIds={changedIds}
-          disabled={disabled}
-          onEdit={(rule) => close(() => onEdit(rule))()}
-          onRemove={onRemove}
-          onAdd={(type) => close(() => onAdd(type))()}
-        />
-      </PopoverContent>
-    </Popover>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Width the chip row keeps at least before the bar falls back to the compact layout. */
+const MIN_CHIP_ROW = 140;
+/** Where the hidden/shown choice of the chip row is kept (per browser). */
+const CHIPS_HIDDEN_KEY = "totem_filter_chips_hidden";
+const FADE = 24;
+
+/**
+ * The chips in one row that slides sideways when it is wider than its space:
+ * trackpad, scrollbar-free, and the mouse wheel moves it too. A soft fade at
+ * an edge says there is more that way; a chip just added slides into view.
+ */
+function ChipRow({ entries }: { entries: { key: string; node: React.ReactElement }[] }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const row = rowRef.current;
+    if (!el || !row) return;
+    const update = () => {
+      const left = el.scrollLeft > 1;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+    };
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(el);
+    observer?.observe(row);
+    // A mouse wheel only scrolls vertically: turn that into sliding.
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener("scroll", update, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      observer?.disconnect();
+      el.removeEventListener("scroll", update);
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, []);
+
+  // Slide a chip that was just added into view (basic chips keep their fixed
+  // order, so a new one can land anywhere in the row).
+  const keys = entries.map((e) => e.key).join("\u0001");
+  const prevKeys = useRef<string[] | null>(null);
+  useEffect(() => {
+    const el = scrollRef.current;
+    const current = keys ? keys.split("\u0001") : [];
+    const before = prevKeys.current;
+    prevKeys.current = current;
+    if (!el || !before) return;
+    const added = current.find((k) => !before.includes(k));
+    if (!added) return;
+    const chip = [...el.querySelectorAll<HTMLElement>("[data-chip-key]")].find((c) => c.dataset.chipKey === added);
+    if (!chip) return;
+    const start = chip.offsetLeft;
+    const end = start + chip.offsetWidth;
+    if (start < el.scrollLeft) el.scrollTo({ left: start - FADE, behavior: "smooth" });
+    else if (end > el.scrollLeft + el.clientWidth) el.scrollTo({ left: end - el.clientWidth + FADE, behavior: "smooth" });
+  }, [keys]);
+
+  if (entries.length === 0) return null;
+  const mask =
+    edges.left || edges.right
+      ? `linear-gradient(to right, ${edges.left ? "transparent" : "#000"} 0, #000 ${FADE}px, #000 calc(100% - ${FADE}px), ${edges.right ? "transparent" : "#000"} 100%)`
+      : undefined;
+  return (
+    // -my-1/py-1: room inside the clip for the chips' change dots.
+    <div
+      ref={scrollRef}
+      className="-my-1 min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      style={{ maskImage: mask, WebkitMaskImage: mask }}
+      data-testid="filter-chip-row"
+    >
+      <div ref={rowRef} className="relative flex w-max items-center gap-1 py-1 pr-1">
+        {entries.map((e) => (
+          <span key={e.key} data-chip-key={e.key} className="flex shrink-0">
+            {e.node}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -333,15 +451,16 @@ export default function FilterChipStack() {
   const projectId: number | undefined = selectedFile?.project as number | undefined;
   const isMobile = useIsMobile();
 
-  // The full bar is used while it fits; otherwise the compact one (summary +
-  // popover). Whether it fits is measured, not guessed from the window width:
-  // it depends on the filters set, the numbers shown and the sidebar.
+  // Whether the bar fits is measured, not guessed from the window width: it
+  // depends on the numbers shown and the sidebar. An invisible copy of the
+  // fixed parts (measureRef) gives their widths; the chip row takes what is
+  // left and slides when that is too little. Only when not even the Filter
+  // button, a short chip row and the counts fit does the compact layout
+  // (summary + popover) take over.
   const rootRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
   const [rootWidth, setRootWidth] = useState(0);
-  const [overflowing, setOverflowing] = useState(false);
-  // Width the full bar needed when it was last shown, to know when it fits again.
-  const fullWidthRef = useRef<number | null>(null);
+  const [tooNarrow, setTooNarrow] = useState(false);
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root || typeof ResizeObserver === "undefined") return;
@@ -357,6 +476,26 @@ export default function FilterChipStack() {
   const [objectTypes,   setObjectTypes]   = useState<{ name: string; count: number }[]>([]);
   const [activities,    setActivities]    = useState<{ name: string; count: number }[]>([]);
   const [applying,      setApplying]      = useState(false);
+  const [menuOpen,      setMenuOpen]      = useState(false);
+  // The chip row can be hidden (the Filter button keeps the count); the choice
+  // is the user's, so it is kept in the browser, not with the project.
+  const [chipsHidden,   setChipsHidden]   = useState(() => {
+    try {
+      return localStorage.getItem(CHIPS_HIDDEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleChips = () => {
+    setChipsHidden((hidden) => {
+      try {
+        localStorage.setItem(CHIPS_HIDDEN_KEY, hidden ? "0" : "1");
+      } catch {
+        /* storage unavailable: the choice lasts until the reload */
+      }
+      return !hidden;
+    });
+  };
   // The applied rules and the survival stats live in the filter store so
   // other components (e.g. the process-area filter action) can apply a
   // filter too and this header stays in sync.
@@ -423,6 +562,10 @@ export default function FilterChipStack() {
         return;
       }
 
+      // No filter for this log: empty the bar too. Switching projects inside
+      // the tool (project panel, command menu) keeps the bar mounted, so the
+      // previous project's chips would otherwise linger as unapplied changes.
+      replaceFilters(ALL_FILTER_TYPES, []);
       // `clear()` bumps the filter version, which makes every component abort
       // and resend its request — for nothing when no filter is applied.
       if (useFilterStore.getState().isApplied) useFilterStore.getState().clear();
@@ -485,11 +628,9 @@ export default function FilterChipStack() {
       .filter((rule) => ruleKey(rule) !== ruleKey(appliedAdvanced.find((a) => a.id === rule.id)))
       .map((rule) => rule.id),
   );
-  const advancedChanged =
-    changedAdvancedIds.size > 0 ||
-    appliedAdvanced.some((applied) => !advancedRules.some((rule) => rule.id === applied.id));
 
   function openSlot(type: FilterType) {
+    setMenuOpen(false);
     const existing = ruleForType(type);
     setActiveType(type);
     setEditingRule(existing);
@@ -504,6 +645,7 @@ export default function FilterChipStack() {
   }
 
   function openAdvanced(type: AdvancedFilterType, rule?: FilterRule) {
+    setMenuOpen(false);
     setActiveType(type);
     setEditingRule(rule);
     setDialogOpen(true);
@@ -580,50 +722,121 @@ export default function FilterChipStack() {
     await applyFilters();
   }
 
-  const chips = [
-    ...FILTER_TYPE_ORDER.map((type) => (
-      <FilterChip
-        key={type}
-        type={type}
-        rule={ruleForType(type)}
-        changed={ruleKey(ruleForType(type)) !== ruleKey(appliedRuleForType(type))}
-        onOpen={() => openSlot(type)}
-        onRemove={() => {
-          const r = ruleForType(type);
-          if (r) removeFilter(r.id);
-        }}
-      />
-    )),
-    <MoreFiltersChip
-      key="more"
-      rules={advancedRules}
-      changedIds={changedAdvancedIds}
-      anyChanged={advancedChanged}
-      disabled={!fileId}
-      onEdit={(rule) => openAdvanced(rule.type as AdvancedFilterType, rule)}
-      onRemove={(rule) => removeFilter(rule.id)}
-      onAdd={(type) => openAdvanced(type)}
-    />,
+  // One chip per set rule: the basic ones in their fixed order, then every
+  // advanced rule on its own.
+  const chipEntries: { key: string; changed: boolean; node: React.ReactElement }[] = [
+    ...FILTER_TYPE_ORDER.flatMap((type) => {
+      const rule = ruleForType(type);
+      if (!rule) return [];
+      const changed = ruleKey(rule) !== ruleKey(appliedRuleForType(type));
+      const { subject, verb, value } = chipSentence(rule);
+      const label = TYPE_CONFIG[type].label.toLowerCase();
+      return [{
+        key: type,
+        changed,
+        node: (
+          <SetChip
+            key={type}
+            icon={TYPE_CONFIG[type].icon}
+            subject={subject}
+            verb={verb}
+            value={value}
+            title={getSlotTitle(rule)}
+            removeLabel={`Remove ${label} filter`}
+            disabled={!rule.enabled}
+            changed={changed}
+            onOpen={() => openSlot(type)}
+            onRemove={() => removeFilter(rule.id)}
+          />
+        ),
+      }];
+    }),
+    ...advancedRules.map((rule) => {
+      const meta = ADVANCED_TYPE_META[rule.type as AdvancedFilterType];
+      const Icon = meta.icon;
+      const summary = advancedRuleSummary(rule);
+      const changed = changedAdvancedIds.has(rule.id);
+      return {
+        key: rule.id,
+        changed,
+        node: (
+          <SetChip
+            key={rule.id}
+            icon={<Icon className="size-3.5 shrink-0" />}
+            value={summary}
+            title={`Edit: ${summary}`}
+            removeLabel={`Remove ${meta.label.toLowerCase()} filter`}
+            disabled={!rule.enabled}
+            changed={changed}
+            onOpen={() => openAdvanced(rule.type as AdvancedFilterType, rule)}
+            onRemove={() => removeFilter(rule.id)}
+          />
+        ),
+      };
+    }),
   ];
 
+  const filterButtonClass =
+    "relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-foreground hover:bg-muted data-[state=open]:bg-muted";
+  const filterButtonContent = (
+    <>
+      <Filter className="size-3.5 text-muted-foreground" />
+      Filter
+      {filters.length > 0 && (
+        <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded bg-muted px-1 text-[11px] font-semibold tabular-nums text-foreground/80">
+          {filters.length}
+        </span>
+      )}
+    </>
+  );
+  // The bar's entry point: a menu of every filter type, and Clear all.
+  const filterButton = (
+    <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" title="Add or change filters for every view" className={filterButtonClass} data-testid="filter-button">
+          {filterButtonContent}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-60 p-1.5">
+        <AddFilterMenu
+          isSet={(type) => !!ruleForType(type)}
+          hasFile={!!fileId}
+          canClear={filters.length > 0}
+          onBasic={openSlot}
+          onAdvanced={(type) => openAdvanced(type)}
+          onClear={() => {
+            setMenuOpen(false);
+            replaceFilters(ALL_FILTER_TYPES, []);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+
   // Shown while there are changes (and while they are being applied).
+  const applyClass = "h-7 shrink-0 gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium";
   const applyButton = (dirty || applying) && (
     <Button
       type="button"
       size="sm"
       onClick={handleApply}
       disabled={applying || !fileId}
-      className="h-8 shrink-0 gap-1.5 rounded-full px-3 text-xs"
+      className={applyClass}
       title="Apply the filters to every view"
     >
-      {applying ? (
-        <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-      ) : (
-        <CheckCheck className="size-3.5" />
+      {applying && (
+        <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
       )}
       {applying ? "Applying…" : "Apply"}
     </Button>
   );
+
+  const summary = (
+    <span className="shrink-0 text-[13px]">
+      <FilterSummary stats={stats} hasFile={!!fileId} showIcon={false} />
+    </span>
+  );
+  const divider = <div className="mx-3 h-4 w-px shrink-0 bg-border" />;
 
   const dialog = isAdvancedType(activeType) ? (
     <AdvancedFilterDialog
@@ -661,77 +874,85 @@ export default function FilterChipStack() {
     />
   );
 
-  const compact = isMobile || overflowing;
+  const compact = isMobile || tooNarrow;
 
-  // Anything that changes the full bar's width: measure it afresh. Compared
-  // by reference (`filters` is state, `stats` comes from the store or is a
-  // constant), so a large selection is not serialized on every render.
-  const hasFile = !!fileId;
+  // Fit the bar before the browser paints, from the invisible copy below.
+  // Compared by reference (`filters` is state, `stats` comes from the store or
+  // is a constant), so a large selection is not serialized on every render.
   useLayoutEffect(() => {
-    fullWidthRef.current = null;
-    setOverflowing(false);
-  }, [filters, stats, dirty, applying, hasFile]);
-  // Runs before the browser paints, so a bar that does not fit is never shown.
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!root || isMobile) return;
-    const available = root.clientWidth;
-    if (!overflowing) {
-      const needed = barRef.current?.offsetWidth ?? 0;
-      fullWidthRef.current = needed;
-      if (needed > available) setOverflowing(true);
-    } else if (fullWidthRef.current != null && fullWidthRef.current <= available) {
-      setOverflowing(false);
-    }
-  }, [rootWidth, overflowing, isMobile, filters, stats, dirty, applying, hasFile]);
+    const measure = measureRef.current;
+    if (!measure) return;
+    const width = (part: string) => measure.querySelector<HTMLElement>(`[data-part="${part}"]`)?.offsetWidth ?? 0;
+    const GAP = 4;
+    // The toggle (28 px) plus, while shown, a short chip row.
+    const chips = filters.length > 0 ? GAP + 28 + (chipsHidden ? 0 : GAP + MIN_CHIP_ROW) : 0;
+    setTooNarrow(width("head") + chips + GAP + width("tail") > rootWidth);
+  }, [rootWidth, filters, stats, dirty, applying, fileId, chipsHidden]);
 
   // One root for both layouts, so the size observer keeps watching it.
   return (
-    <div ref={rootRef} className="flex w-full min-w-0 items-center py-1">
+    <div ref={rootRef} className="relative flex w-full min-w-0 items-center py-1">
+      {/* The invisible copy of the fixed parts, measured for the fit; clipped,
+          so it never makes the top bar scroll. */}
+      <div aria-hidden inert className="pointer-events-none invisible absolute inset-0 overflow-hidden">
+        <div ref={measureRef} className="absolute left-0 top-0 flex w-max items-center gap-1 whitespace-nowrap">
+          <span data-part="head" className={filterButtonClass}>{filterButtonContent}</span>
+          <span data-part="tail" className="flex items-center gap-1">
+            {(dirty || applying) && <span className={cn(applyClass, "inline-flex items-center")}>{applying ? "Applying…" : "Apply"}</span>}
+            {divider}
+            {summary}
+          </span>
+        </div>
+      </div>
       {compact ? (
-        // The summary (with the number of filters) opens the chips in a popover.
+        // The summary (with the number of filters) opens everything in a popover.
         <Popover>
           <PopoverTrigger asChild>
             <button
               type="button"
-              className={cn(CHIP, "relative min-w-0 max-w-full border border-border bg-background hover:bg-muted")}
+              className="relative inline-flex h-8 min-w-0 max-w-full shrink-0 items-center rounded-md px-2.5 text-[13px] whitespace-nowrap hover:bg-muted"
               title="Filters"
               data-testid="filter-bar-compact"
             >
               <span className="min-w-0 overflow-hidden">
                 <FilterSummary stats={stats} hasFile={!!fileId} filterCount={filters.length} />
               </span>
-              {dirty && (
-                <span aria-hidden className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" />
-              )}
+              {dirty && <ChangedDot />}
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="flex w-auto max-w-[calc(100vw-2rem)] flex-col items-start gap-2 p-3">
-            {chips}
-            {applyButton}
+          <PopoverContent align="start" className="flex w-auto max-w-[calc(100vw-2rem)] flex-col items-start gap-1.5 p-2">
+            {chipEntries.map((e) => e.node)}
+            <span className="flex items-center gap-1">
+              {filterButton}
+              {applyButton}
+            </span>
           </PopoverContent>
         </Popover>
       ) : (
-        // One frame around the whole filter (label, summary, chips, Apply), so
-        // it reads as one control: the global filter of every view. `w-max`
-        // keeps every chip inside the frame; when that is wider than the space,
-        // the compact layout takes over.
-        <div
-          ref={barRef}
-          className="inline-flex h-10 w-max shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/40 py-1 pl-3 pr-1"
-          data-testid="filter-bar"
-        >
-          <span className="flex shrink-0 items-center gap-1.5 text-xs font-semibold">
-            <Filter className="size-3.5 shrink-0" />
-            Filters
-          </span>
-          <div className="mx-1.5 h-5 w-px shrink-0 bg-border" />
-          <span className="shrink-0 text-xs">
-            <FilterSummary stats={stats} hasFile={!!fileId} showIcon={false} />
-          </span>
-          <div className="mx-1.5 h-5 w-px shrink-0 bg-border" />
-          {chips}
+        // Filter button, the chip row (sliding when it does not fit) and Apply
+        // as one tight group (all 28 px tall, 4 px apart) | what the filters
+        // leave. No frame: the controls show a fill on hover only.
+        <div className="flex min-w-0 items-center gap-1" data-testid="filter-bar">
+          {filterButton}
+          {!chipsHidden && <ChipRow entries={chipEntries} />}
+          {chipEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleChips}
+              aria-pressed={chipsHidden}
+              aria-label={chipsHidden ? "Show the filters" : "Hide the filters"}
+              title={chipsHidden ? "Show the filters" : "Hide the filters"}
+              className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              data-testid="filter-chips-toggle"
+            >
+              {chipsHidden ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+              {/* Hidden chips with a change not applied yet: the dot moves here. */}
+              {chipsHidden && chipEntries.some((e) => e.changed) && <ChangedDot />}
+            </button>
+          )}
           {applyButton}
+          {divider}
+          {summary}
         </div>
       )}
       {dialog}

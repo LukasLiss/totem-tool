@@ -293,3 +293,82 @@ def NewOCDFGFlowsView(request):
     except Exception as e:
         traceback.print_exc()
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def NewOCDFGActivityCountsView(request):
+    """
+    The activity frequencies of ``/api/new-ocdfg/``, without its graph: for
+    the OC-DFG's event-type slider, which keeps the most frequent activities.
+
+    Takes the same ``file_id``, ``object_types`` and filter parameters as
+    ``/api/new-ocdfg/`` and reconciles them the same way. A count is the one
+    the graph shows on the activity's node (``NewOCDFGDb.from_ocel_db``): its
+    event-object pairs, over the selected object types.
+
+    Answers ``{"counts": {activity: count}}``. Only counts: the filters and
+    the graph computation are untouched.
+    """
+    file_id = request.query_params.get("file_id")
+    if not file_id:
+        return Response(
+            {"error": "Missing ?file_id parameter"}, status=status.HTTP_400_BAD_REQUEST
+        )
+
+    raw_object_types = request.query_params.get("object_types")
+    object_type_filter = None
+    if raw_object_types:
+        object_type_filter = (
+            sorted(t.strip() for t in raw_object_types.split(",") if t.strip()) or None
+        )
+
+    try:
+        user_file = EventLog.objects.get(id=file_id, project__users=request.user)
+    except (EventLog.DoesNotExist, ValueError):
+        return Response(
+            {"error": "File not found or access denied"},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    fp = _parse_filter_params(request)
+    fp_non_types = {k: v for k, v in fp.items() if k != "object_types"}
+    if "object_types" in fp:
+        global_types = set(fp["object_types"])
+        object_type_filter = (
+            sorted(set(object_type_filter) & global_types)
+            if object_type_filter
+            else sorted(global_types)
+        ) or None
+
+    # As the node frequencies of NewOCDFGDb.from_ocel_db: one per event-object pair.
+    type_filter = ""
+    params: list = []
+    if object_type_filter is not None:
+        type_filter = f"WHERE o.obj_type IN ({', '.join(['?'] * len(object_type_filter))})"
+        params = list(object_type_filter)
+    sql = f"""
+        SELECT e.activity, COUNT(*) AS count
+        FROM events e
+        JOIN event_object eo ON e.event_id = eo.event_id
+        JOIN objects o       ON eo.obj_id  = o.obj_id
+        {type_filter}
+        GROUP BY e.activity
+    """
+
+    try:
+        with job_scope(request, "Object-centric DFG activity counts") as job:
+            with _with_ocel_db(user_file, job) as db:
+                job.report(None, "Applying filters")
+                with _filter_shadow(db, fp_non_types):
+                    rows = db.conn.execute(sql, params).fetchall()
+        return Response(
+            {"counts": {activity: int(count) for activity, count in rows}},
+            status=status.HTTP_200_OK,
+        )
+
+    except JobCancelled:
+        return cancelled_response()
+    except Exception as e:
+        traceback.print_exc()
+        return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

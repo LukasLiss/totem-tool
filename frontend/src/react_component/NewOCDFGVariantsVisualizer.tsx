@@ -11,6 +11,7 @@ import { WidgetTitle } from '@/components/ui/WidgetTitle';
 import { fromBackendDfg } from './ocdfg-layout/graph';
 import { DEFAULT_OPTIONS } from './ocdfg-layout/options';
 import type { SaveLayout } from './ocdfg-layout/useLayoutOptions';
+import { useActivityFrequency } from './ocdfg-layout/useActivityFrequency';
 
 interface DfgData {
   dfg: OcdfgGraph;
@@ -79,6 +80,23 @@ function NewOCDFGVariantsVisualizer({
   const [payload, setPayload] = useState<DfgData | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const graph = useMemo(
+    () => (payload ? fromBackendDfg(payload.dfg as Parameters<typeof fromBackendDfg>[0], payload.variant_counts) : null),
+    [payload],
+  );
+  // The event-type slider; while its activities are matched to changed filters, the DFG waits.
+  // It writes where the filter is read from: the caller's, or (none given) the internal one.
+  const writeLocalParams = onLocalFilterChange ?? (localFilterParams === undefined ? setInternalLocalParams : undefined);
+  const activityFrequency = useActivityFrequency({
+    enabled: data == null && !!fileId && variant !== 'detail' && writeLocalParams != null,
+    fileId,
+    filterEnabled,
+    localFilterParams: effectiveLocalParams,
+    onLocalFilterChange: writeLocalParams,
+    graph,
+  });
+  const frequencyPending = activityFrequency?.pending ?? false;
+
   useEffect(() => {
     if (data) {
       setPayload({ dfg: data });
@@ -98,6 +116,7 @@ function NewOCDFGVariantsVisualizer({
       setPayload({ dfg: { nodes: [], links: [] } });
       return;
     }
+    if (frequencyPending) return;
     setLoading(true);
     axios
       .get<DfgData>(`/api/new-ocdfg/?file_id=${fileId}`, { ...filterConfig, signal: controller.signal })
@@ -117,12 +136,8 @@ function NewOCDFGVariantsVisualizer({
       cancelled = true;
       controller.abort();
     };
-  }, [data, fileId, filterEnabled, effectiveFilterVersion, effectiveLocalParams]);
+  }, [data, fileId, filterEnabled, effectiveFilterVersion, effectiveLocalParams, frequencyPending]);
 
-  const graph = useMemo(
-    () => (payload ? fromBackendDfg(payload.dfg as Parameters<typeof fromBackendDfg>[0], payload.variant_counts) : null),
-    [payload],
-  );
   const layoutDefaults = useMemo(() => ({ ...DEFAULT_OPTIONS, direction: layoutDirection }), [layoutDirection]);
   const detail = variant === 'detail';
   const noEventLog = data == null && !fileId;
@@ -160,12 +175,13 @@ function NewOCDFGVariantsVisualizer({
       onSizeChange={onSizeChange}
       animationHost={animationHost}
       styleSwitchHost={styleSwitchHost}
+      activityFrequency={activityFrequency}
     >
-      {loading && (
+      {(loading || frequencyPending) && (
         <WidgetStatus
           kind="running"
           overlay
-          label="Computing directly-follows graph…"
+          label={loading ? 'Computing directly-follows graph…' : 'Matching the activity filter…'}
           fileId={fileId}
           urlIncludes="/new-ocdfg/"
           cancellable

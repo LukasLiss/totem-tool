@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Filter, Calendar, Layers, Zap, X, ChevronRight, Boxes, SlidersHorizontal, Copy, ClipboardPaste } from 'lucide-react';
+import { Filter, Calendar, Layers, Zap, X, ChevronRight, Boxes, SlidersHorizontal, Copy, ClipboardPaste, BarChart3 } from 'lucide-react';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { useLocalFilterClipboard } from '@/store/localFilterClipboard';
@@ -18,6 +18,12 @@ import {
 } from '@/lib/filterRules';
 import { buildFilterParams } from '@/store/filterStore';
 import { describeCondition, parseObjectConditions } from '@/lib/objectConditions';
+import {
+  ACTIVITY_FREQUENCY_PARAM,
+  activityFrequencyDescription,
+  activityFrequencySummary,
+  parseActivityFrequency,
+} from '@/lib/activityFrequency';
 import {
   Dialog,
   DialogContent,
@@ -119,13 +125,23 @@ function slotLabel(rule: FilterRule): string {
 
 /**
  * The local filter's rules: the basic ones by type (one each) plus the list
- * of advanced ones, which may repeat a type.
+ * of advanced ones, which may repeat a type; and the activity-frequency entry
+ * of the OC-DFG's event-type slider (its param's value, kept as it is: it is
+ * set by the slider, here it is only shown and can be removed).
  */
-type RuleMap = Partial<Record<BasicFilterType, FilterRule>> & { advanced?: FilterRule[] };
+type RuleMap = Partial<Record<BasicFilterType, FilterRule>> & { advanced?: FilterRule[]; frequency?: string };
 
 function allRules(map: RuleMap): FilterRule[] {
-  const { advanced = [], ...basic } = map;
-  return [...(Object.values(basic) as FilterRule[]), ...advanced];
+  const { advanced = [], ...rest } = map;
+  const basic = Object.entries(rest).filter(([key]) => key !== 'frequency').map(([, rule]) => rule);
+  return [...(basic as FilterRule[]), ...advanced];
+}
+
+/** The flat params of the rules: `buildFilterParams`, plus the activity-frequency entry. */
+function paramsOf(map: RuleMap): Record<string, string> {
+  const params = buildFilterParams(allRules(map));
+  if (map.frequency) params[ACTIVITY_FREQUENCY_PARAM] = map.frequency;
+  return params;
 }
 
 /** Inverse of `buildFilterParams`: the rules a flat params dict stands for. */
@@ -156,6 +172,7 @@ function rulesFromParams(params: Record<string, string>): RuleMap {
   if (conditions.length > 0) {
     rules.object_rules = { id: 'object_rules', type: 'object_rules', enabled: true, params: { rules: conditions } };
   }
+  if (parseActivityFrequency(params[ACTIVITY_FREQUENCY_PARAM])) rules.frequency = params[ACTIVITY_FREQUENCY_PARAM];
   return rules;
 }
 
@@ -220,7 +237,7 @@ export function LocalFilterDropdown({
   const valueJson = value ? JSON.stringify(value) : null;
   useEffect(() => {
     if (valueJson == null) return;
-    const current = JSON.stringify(buildFilterParams(allRules(appliedRef.current)));
+    const current = JSON.stringify(paramsOf(appliedRef.current));
     if (current === valueJson) return;
     const rules = rulesFromParams(JSON.parse(valueJson) as Record<string, string>);
     setApplied(rules);
@@ -230,7 +247,8 @@ export function LocalFilterDropdown({
   const clip = useLocalFilterClipboard((s) => s.clip);
   const copyToClipboard = useLocalFilterClipboard((s) => s.copy);
 
-  const isActive = allRules(applied).length > 0;
+  const isActive = allRules(applied).length > 0 || applied.frequency != null;
+  const pendingFrequency = parseActivityFrequency(pending.frequency);
   const pendingAdvanced = pending.advanced ?? [];
   const appliedAdvanced = applied.advanced ?? [];
   const changedAdvancedIds = new Set(
@@ -372,6 +390,11 @@ export function LocalFilterDropdown({
     });
   }
 
+  function removeFrequency(e: React.MouseEvent) {
+    e.stopPropagation();
+    setPending(prev => { const next = { ...prev }; delete next.frequency; return next; });
+  }
+
   function removeFilter(type: BasicFilterType, e: React.MouseEvent) {
     e.stopPropagation();
     setPending(prev => { const next = { ...prev }; delete next[type]; return next; });
@@ -380,7 +403,7 @@ export function LocalFilterDropdown({
   function handleApply() {
     if (!isDirty) return;
     setApplied(pending);
-    onFilterChange(buildFilterParams(allRules(pending)));
+    onFilterChange(paramsOf(pending));
     setDropdownOpen(false);
   }
 
@@ -391,7 +414,7 @@ export function LocalFilterDropdown({
     setDropdownOpen(false);
   }
 
-  const pendingParams = buildFilterParams(allRules(pending));
+  const pendingParams = paramsOf(pending);
   const canCopy = Object.keys(pendingParams).length > 0;
   const canPaste = !!clip && JSON.stringify(clip.params) !== JSON.stringify(pendingParams);
 
@@ -550,7 +573,46 @@ export function LocalFilterDropdown({
               />
             </div>
           )}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 16px' }}>
+          {pendingFrequency && (
+            // Set with the OC-DFG's event-type slider: a note above the buttons, so it can be seen and removed.
+            <div style={{ padding: '10px 12px 0' }}>
+              <div
+                data-testid="local-filter-activity-frequency"
+                role="note"
+                title={activityFrequencyDescription(pendingFrequency)}
+                style={{
+                  display: 'flex', alignItems: 'flex-start', gap: 8,
+                  padding: '8px 8px 8px 10px', borderRadius: 8,
+                  background: '#f8fafc', border: '1px solid #e2e8f0',
+                }}
+              >
+                <span style={{ color: 'var(--primary)', display: 'flex', flexShrink: 0, marginTop: 1 }}>
+                  <BarChart3 size={14} />
+                </span>
+                <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.35 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--foreground)' }}>
+                    Most frequent activities · {activityFrequencySummary(pendingFrequency)}
+                  </span>
+                  <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                    Top {Math.round(pendingFrequency.share)}% kept, set with the DFG&rsquo;s Event types slider
+                  </span>
+                </span>
+                <button
+                  onClick={removeFrequency}
+                  title="Remove the most frequent activities filter"
+                  aria-label="Remove the most frequent activities filter"
+                  style={{
+                    display: 'flex', alignItems: 'center', flexShrink: 0,
+                    background: 'none', border: 'none', padding: 2,
+                    cursor: 'pointer', color: 'var(--muted-foreground)',
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, padding: '10px 16px' }}>
             <button
               onClick={handleClearAll}
               style={{

@@ -118,6 +118,7 @@ export function AnalysisView() {
                   onToggleFilter={toggleFilter}
                   showTitle={false}
                   localFilterParams={ocdfgFilter}
+                  onLocalFilterChange={setOcdfgFilter}
                   storedLayout={ocdfgLayout.stored}
                   onLayoutChange={ocdfgLayout.save}
                   layoutScope={ocdfgLayout.scope}

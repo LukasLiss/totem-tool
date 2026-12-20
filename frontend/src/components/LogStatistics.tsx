@@ -110,9 +110,10 @@ const LogStatistics: React.FC<LogStatisticsProps> = ({
       // In a tile (fitHeight): right under the card's header (WidgetHeader: its
       // 8 px bottom padding is the gap), at its 16 px side inset, on the card's
       // own background; the rows share the whole height (the cards stretch,
-      // their text centred in them). Elsewhere: centred, as before.
+      // their text centred in them). Elsewhere (the overview page): no inset,
+      // so the cards' outer edges line up with the cards below them.
       className={`flex flex-col gap-2 ${
-        fitHeight ? 'min-h-0 overflow-hidden bg-card px-4 pt-0 pb-4' : 'justify-center p-2 bg-background'
+        fitHeight ? 'min-h-0 overflow-hidden bg-card px-4 pt-0 pb-4' : 'justify-center bg-background'
       } ${className}`}
     >
       {rows.map((row, r) => (

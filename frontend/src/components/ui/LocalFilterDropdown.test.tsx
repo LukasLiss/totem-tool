@@ -75,3 +75,53 @@ describe("copying a local filter between components", () => {
     expect(JSON.parse(localStorage.getItem("totem_local_filter_clipboard")!)).toEqual({ params: SOURCE, fileId: "1" });
   });
 });
+
+describe("the activity-frequency entry of the DFG's event-type slider", () => {
+  const ENTRY = JSON.stringify({ share: 80, keep: ["Pay", "Ship"] });
+  const WITH_ENTRY = { ...SOURCE, activity_frequency: ENTRY };
+
+  it("is shown as its own row, apart from the user's activities", () => {
+    render(<LocalFilterDropdown fileId={1} value={WITH_ENTRY} onFilterChange={vi.fn()} />);
+    open(screen.getByTitle(/^Local filter/));
+    const row = screen.getByTestId("local-filter-activity-frequency");
+    expect(row.textContent).toMatch(/Most frequent activities/);
+    expect(row.textContent).toMatch(/Top 80% kept/);
+    expect(row.textContent).toMatch(/2 kept/);
+    expect(row.getAttribute("title")).toMatch(/Kept: Pay, Ship/);
+  });
+
+  it("is kept when another rule is removed, and can be removed alone", () => {
+    const onChange = vi.fn();
+    render(<LocalFilterDropdown fileId={1} value={WITH_ENTRY} onFilterChange={onChange} />);
+    open(screen.getByTitle(/^Local filter/));
+    fireEvent.click(screen.getByTitle("Remove Activities filter"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onChange).toHaveBeenLastCalledWith({ object_rules: SOURCE.object_rules, activity_frequency: ENTRY });
+
+    open(screen.getByTitle(/^Local filter/));
+    fireEvent.click(screen.getByRole("button", { name: "Remove the most frequent activities filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onChange).toHaveBeenLastCalledWith({ object_rules: SOURCE.object_rules });
+  });
+
+  it("is copied and pasted with the rest of the local filter", () => {
+    const onTargetChange = vi.fn();
+    render(
+      <>
+        <LocalFilterDropdown fileId={1} value={WITH_ENTRY} onFilterChange={vi.fn()} />
+        <LocalFilterDropdown fileId={1} onFilterChange={onTargetChange} />
+      </>,
+    );
+    const [sourceButton, targetButton] = screen.getAllByTitle(/^Local filter/);
+    open(sourceButton);
+    fireEvent.click(screen.getByRole("button", { name: "Copy local filter" }));
+    expect(useLocalFilterClipboard.getState().clip?.params).toEqual(WITH_ENTRY);
+    open(sourceButton); // close
+
+    open(targetButton);
+    fireEvent.click(screen.getByRole("button", { name: "Paste local filter" }));
+    expect(screen.getByTestId("local-filter-activity-frequency")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onTargetChange).toHaveBeenCalledWith(WITH_ENTRY);
+  });
+});

@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { getUserFiles } from "../api/fileApi";
 import { SelectedFileContext } from "../contexts/SelectedFileContext";
 import { prepareLargeLogFilter } from "@/store/applyGlobalFilter";
+import { useFilterStore } from "@/store/filterStore";
 import { startPageTransition } from "@/lib/pageTransition";
 import { useProjectActions, type ProjectFile } from "@/components/useProjectActions";
 import { ProjectList } from "@/components/ProjectList";
@@ -39,6 +40,9 @@ function UserFileSelect() {
   const actions = useProjectActions({ label: projectLabel, reload: loadFiles });
 
   const openProject = async (file: ProjectFile) => {
+    // A project opened earlier in this tab may have left its applied filter
+    // in the store; the new project's views must not start with it.
+    useFilterStore.getState().resetForProjectSwitch();
     setSelectedFile(file);
     // Large logs get their time-range filter before the overview
     // mounts, so no view starts computing over the whole log.

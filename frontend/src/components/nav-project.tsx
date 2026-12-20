@@ -1,4 +1,5 @@
-import { ChevronRight, Database, FolderKanban, Image as ImageIcon, FileCode2, Layers } from "lucide-react"
+import { ChevronRight, FolderKanban } from "lucide-react"
+import { projectItems } from "@/components/navItems"
 import { useContext } from "react"
 
 import {
@@ -18,12 +19,6 @@ import {
 import { DashboardContext } from "@/contexts/DashboardContext"
 import { useSidebarSection } from "@/components/useSidebarSection"
 
-const projectItems = [
-  { id: "modelAssets", label: "Model Assets", icon: Database },
-  { id: "imageAssets", label: "Images", icon: ImageIcon },
-  { id: "queryAssets", label: "SQL Queries", icon: FileCode2 },
-  { id: "processAreaAssets", label: "Process Areas", icon: Layers },
-] as const;
 
 export function NavProject() {
   const { viewMode, setViewMode } = useContext(DashboardContext);

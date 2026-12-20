@@ -12,13 +12,13 @@ import {
 } from "@/components/ui/sidebar"
 import { SelectedFileContext } from "../contexts/SelectedFileContext.tsx";
 import { getUserFiles } from "../api/fileApi"
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner"
-import { DashboardContext } from "@/contexts/DashboardContext.tsx";
 import { useProjectActions, type ProjectFile } from "@/components/useProjectActions";
 import { ProjectList } from "@/components/ProjectList";
 import { byUploadDesc, projectLabel } from "@/lib/projects";
-import { prepareLargeLogFilter } from "@/store/applyGlobalFilter";
+import { useSwitchProject } from "@/components/useSwitchProject";
+import { useGoToStartPage } from "@/hooks/use-go-to-start-page";
 
 /**
  * The panel's distance from the project button: the sidebar's padding to its
@@ -28,13 +28,12 @@ import { prepareLargeLogFilter } from "@/store/applyGlobalFilter";
 const PANEL_OFFSET = 24;
 
 export function Switcher() {
-  const { isMobile, state, openMobile, toggleSidebar } = useSidebar()
-  const sidebarOpen = isMobile ? openMobile : state === "expanded"
-  const { selectedFile, setSelectedFile } = useContext(SelectedFileContext);
+  const { isMobile } = useSidebar()
+  const { selectedFile } = useContext(SelectedFileContext);
   const [files, setFiles] = useState<ProjectFile[] | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const navigate = useNavigate();
-  const { setViewMode } = useContext(DashboardContext)
+  const goToStartPage = useGoToStartPage();
 
   const displayName = selectedFile
     ? projectLabel(selectedFile)
@@ -74,38 +73,39 @@ export function Switcher() {
     },
   };
 
+  const switchProject = useSwitchProject();
   const switchTo = async (project: ProjectFile) => {
-    // Large logs get their time-range filter before the views
-    // of the new project mount (see prepareLargeLogFilter).
-    await prepareLargeLogFilter(Number(project.id));
-    setSelectedFile(project);
-    // Batched with the line above, so the view of the project
-    // being left never renders against the new one. Forced
-    // because the view the guard would defend belongs to that
-    // old project — and DashboardProvider resets it regardless.
-    setViewMode({ type: 'overview' }, { force: true });
+    await switchProject(project);
     setMenuOpen(false);
   };
 
   return (
     <SidebarMenu>
-      <SidebarMenuItem className="flex items-center">
-        {/* The TOTeM logo opens and closes the sidebar (there is no separate
-            button for it). The same 48 px box, collapsed or expanded, so the
-            logo never moves or resizes: level with the page's top bar, and
-            (-ml-2) centred on the icons below it. */}
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
-          title={sidebarOpen ? "Close sidebar" : "Open sidebar"}
-          // The ↔ cursor: it widens and narrows the sidebar.
-          className="text-sidebar-foreground hover:bg-sidebar-accent focus-visible:ring-sidebar-ring -ml-2 flex cursor-ew-resize size-12 shrink-0 items-center justify-center rounded-md p-2 outline-hidden transition-colors focus-visible:ring-2"
+      {/* -translate-y-1.5: the logo's middle (40 px from the window top: 8 px
+          sidebar + 8 px header padding + half of 48) level with the middle of
+          the page's top bar (34 px: 4 px inset margin + half of 60). A
+          transform, so nothing below moves; the project name moves with it. */}
+      <SidebarMenuItem className="flex -translate-y-1.5 items-center">
+        {/* The TOTeM logo links to the start page (projects & examples); the
+            sidebar opens on hover. The same 48 px box, collapsed or expanded,
+            so the logo never moves or resizes, and (-ml-2) centred on the
+            icons below it. */}
+        <Link
+          to="/upload"
+          aria-label="Start page"
+          title="Start page"
+          onClick={(event) => {
+            // Ctrl/⌘/Shift/middle click: the browser's own new tab or window.
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            goToStartPage();
+          }}
+          className="text-sidebar-foreground hover:bg-sidebar-accent focus-visible:ring-sidebar-ring -ml-2 flex size-12 shrink-0 items-center justify-center rounded-md p-2 outline-hidden transition-colors focus-visible:ring-2"
         >
           {/* The splash animation's logo lands here inside the tool (data-splash-target). */}
           {/* view-transition-name: the start page's logo glides here when a project opens. */}
           <TotemLogo className="size-8 [view-transition-name:totem-logo]" data-splash-target="" />
-        </button>
+        </Link>
         {/* The project's name (expanded sidebar only) opens the project panel:
             the start page's list, beside the sidebar. */}
         <Popover

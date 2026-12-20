@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Card,
   CardContent,
@@ -43,6 +43,8 @@ export default function TotemMiner({
   variant = 'dashboard',
 }: TotemMinerProps) {
   const [relayoutSignal, setRelayoutSignal] = useState(0);
+  // The model as the visualizer draws it, for the save button (set by TotemMinerVisualizer).
+  const shownModelRef = useRef<(() => Record<string, unknown>) | null>(null);
   const [tau, setTau] = useState(initialTau);
   // A new preselection (the settings applied, a layout loaded) restarts the slider there.
   useEffect(() => setTau(initialTau), [initialTau]);
@@ -103,11 +105,14 @@ export default function TotemMiner({
       >
         <RefreshCcw className="h-4 w-4" />
       </Button>
+      {/* Saves the model as drawn at this τ; before the first model is loaded, discovers it. */}
       <SaveModelAssetButton
         fileId={fileId ?? undefined}
         filterEnabled={filterEnabled}
+        localFilterParams={localFilterParams}
         modelType="TOTEM"
         params={{ tau }}
+        getShownContent={() => shownModelRef.current?.() ?? undefined}
         disabled={!fileId}
         iconOnly
         className="rounded-full h-9 w-9"
@@ -127,6 +132,7 @@ export default function TotemMiner({
       localFilterParams={localFilterParams}
       title={title}
       pillExtras={pillExtras}
+      shownModelRef={shownModelRef}
     />
   );
 

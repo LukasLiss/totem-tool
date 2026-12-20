@@ -863,6 +863,7 @@ function OCCNVisualizer({
               <SaveModelAssetButton
                 fileId={fileId}
                 filterEnabled={filterEnabled}
+                localFilterParams={effectiveLocalParams}
                 modelType="OCCN"
                 params={{
                   relative_occurrence_threshold: threshold,

@@ -44,8 +44,6 @@ import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import { nodeTypes as ocpnNodeTypes } from '@/editors/ocpn/nodes';
 import { edgeTypes } from '@/editors/ocpn/ArcEdge';
 import type { ArcFlowEdge, OcpnFlowNode, OcpnObjectType } from '@/editors/ocpn/types';
-import { recolorTypes } from '@/editors/ocpn/display';
-import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 
 /** Free places for the control pill, as on the DFG: the legend holds the top left. */
 const OCPN_PILL_SPOTS: readonly PillSpot[] = ['bottom-left', 'bottom-right', 'left', 'right'];
@@ -70,22 +68,6 @@ export interface OcpnNet {
   nodes: OcpnFlowNode[];
   edges: ArcFlowEdge[];
   objectTypes: OcpnObjectType[];
-}
-
-const NO_TYPES: string[] = [];
-
-/**
- * The net in the log's object type colors, as every other view draws them
- * (useObjectTypeColors), instead of the colors of the model's own type order.
- * The same object while net and colors stay, so the canvas keeps its view.
- */
-export function useLogColoredNet(
-  fileId: number | string | null | undefined,
-  net: OcpnNet | null,
-): OcpnNet | null {
-  const typeNames = useMemo(() => net?.objectTypes.map((type) => type.name) ?? NO_TYPES, [net]);
-  const colors = useObjectTypeColors(fileId, typeNames);
-  return useMemo(() => (net ? recolorTypes(net, colors) : null), [net, colors]);
 }
 
 export interface OcpnNetCanvasProps {
@@ -123,6 +105,8 @@ export interface OcpnNetCanvasProps {
   initialInteractionLocked?: boolean;
   /** Test id of the legend. */
   legendTestId?: string;
+  /** Told the object types the legend hides, whenever they change. */
+  onHiddenTypesChange?: (hidden: string[]) => void;
 }
 
 function resolveHeight(height: number | string) {
@@ -147,6 +131,7 @@ export function OcpnNetCanvas({
   onNodeMouseLeave,
   initialInteractionLocked = true,
   legendTestId = 'ocpn-legend',
+  onHiddenTypesChange,
 }: OcpnNetCanvasProps) {
   const reactFlow = useReactFlow();
   const nodesInitialized = useNodesInitialized();
@@ -339,6 +324,13 @@ export function OcpnNetCanvas({
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitted, containerSize.width, containerSize.height, nodes.length, nodesInitialized, layoutReadyTick, fitAvoid, hiddenKey]);
+
+  // The host learns which types the legend hides (e.g. to save the net as shown).
+  const onHiddenTypesChangeRef = useRef(onHiddenTypesChange);
+  onHiddenTypesChangeRef.current = onHiddenTypesChange;
+  useEffect(() => {
+    onHiddenTypesChangeRef.current?.(hiddenKey ? hiddenKey.split('\u0000') : []);
+  }, [hiddenKey]);
 
   /**
    * Trackpad, pinch and touch, as on the other graph canvases (the shared
