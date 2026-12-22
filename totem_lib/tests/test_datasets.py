@@ -149,6 +149,10 @@ def test_inferrable_extension_or_explicit_format():
     suffixes such as .jsonocel are the case this guards.
     """
     for log in LOGS:
+        if log.case_centric:  # XES, read by import_ocel_db with its mapping instead
+            assert log.file_format is None, log.name
+            assert log.path.name.lower().endswith((".xes", ".xes.gz")), log.name
+            continue
         if log.file_format is None:
             suffix = log.path.suffix.lower().lstrip(".")
             assert suffix in SUPPORTED_FORMATS, f"{log.name} needs an explicit file_format"

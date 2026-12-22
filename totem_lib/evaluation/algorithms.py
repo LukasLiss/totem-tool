@@ -40,7 +40,7 @@ import time
 import polars as pl
 
 from evaluation import outcomes
-from evaluation.datasets import EvaluationLog, import_args
+from evaluation.datasets import EvaluationLog, case_centric_names, import_args
 from totem_lib import (
     CCDFG,
     OCDFG,
@@ -94,8 +94,12 @@ MAIN_OBJECT_TYPES: dict[str, tuple[str, ...]] = {
     "ocel2-p2p": ("goods receipt", "invoice receipt", "material", "payment",
                   "purchase_order", "purchase_requisition", "quotation"),
     "container_logistics": ("Container", "Handling Unit"),
-    "github-pm4py": ("Caseconceptname",),
-    "recruiting": ("Applications",),
+    "github-pm4py": ("case:concept:name",),
+    "recruiting": ("applications",),
+    # The OCCN conformance paper's case-centric logs: one case object per trace, so
+    # every execution is one case.
+    "road-traffic-fine": ("case",),
+    "bpi-2017": ("case",),
 }
 
 # Set by the worker: where this run keeps its artifacts, so the OCCN conformance
@@ -138,6 +142,8 @@ class LogContext:
     @property
     def ocel(self):
         """The log, imported with the Polars importer."""
+        if self.log.case_centric:
+            raise MissingInput(f"{self.log.name} is a flat XES log, read only into DuckDB")
         if self._ocel is None:
             self._ocel = import_ocel(*import_args(self.log))
         return self._ocel
@@ -157,7 +163,8 @@ class LogContext:
         """
         if self._ocel_db is None:
             db_path = Path(self._scratch_dir()) / f"{self.log.name}.duckdb"
-            self._ocel_db = import_ocel_db(str(self.log.path), db_path=str(db_path))
+            self._ocel_db = import_ocel_db(str(self.log.path), db_path=str(db_path),
+                                           mapping=self.log.flat_mapping)
         return self._ocel_db
 
     def _scratch_dir(self) -> str:
@@ -179,7 +186,8 @@ class LogContext:
 
         def convert():
             path = Path(self._scratch_dir()) / f"timed-{next(counter)}.duckdb"
-            db = import_ocel_db(str(self.log.path), db_path=str(path))
+            db = import_ocel_db(str(self.log.path), db_path=str(path),
+                                mapping=self.log.flat_mapping)
             db.close()
             return path
 
@@ -406,6 +414,8 @@ CHAPTERS = (
     "totem-tool",
 )
 
+_CASE_CENTRIC = case_centric_names()
+
 OCCN_DISCOVERY = "discover_occn_db"
 OCCN_MAIN_DISCOVERY = "discover_occn_main"
 
@@ -436,7 +446,8 @@ class Algorithm:
     describe: Callable[[Any], "outcomes.Outcome"] | None = None
     # The algorithm this is a sweep point of, e.g. "totem_conformance".
     family: str = ""
-    # Only these logs, or every log when None (OCCN conformance needs main types).
+    # Only these logs, or every log when None (OCCN conformance needs main types). The
+    # case-centric XES logs are opt-in: an algorithm runs on them only if it names them.
     logs: tuple[str, ...] | None = None
 
     def __post_init__(self):
@@ -444,7 +455,9 @@ class Algorithm:
             object.__setattr__(self, "family", self.name)
 
     def runs_on(self, log_name: str) -> bool:
-        return self.logs is None or log_name in self.logs
+        if self.logs is None:
+            return log_name not in _CASE_CENTRIC
+        return log_name in self.logs
 
 
 def _swept(family: str, param: str, values, **kwargs) -> tuple[Algorithm, ...]:

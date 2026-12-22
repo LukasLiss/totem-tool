@@ -101,12 +101,22 @@ def test_main_object_types_can_be_set_by_hand(monkeypatch):
 def test_occn_conformance_runs_only_on_the_logs_with_chosen_main_types():
     fitness = get_algorithm("occn_fitness@threshold=0.1")
     assert set(fitness.logs) == set(MAIN_OBJECT_TYPES) == {
-        "ocel2-p2p", "container_logistics", "github-pm4py", "recruiting"}
+        "ocel2-p2p", "container_logistics", "github-pm4py", "recruiting",
+        "road-traffic-fine", "bpi-2017"}
     assert fitness.runs_on("recruiting") and not fitness.runs_on("enron")
     assert get_algorithm("totemDiscovery_db").runs_on("enron")
     pairs = planned_pairs(["enron", "recruiting"], ["totemDiscovery_db", fitness.name])
     assert pairs == [("enron", "totemDiscovery_db"), ("recruiting", "totemDiscovery_db"),
                      ("recruiting", fitness.name)]
+
+
+def test_case_centric_logs_only_run_algorithms_that_name_them():
+    """The flat XES logs have no Polars import, so they are opt-in per algorithm."""
+    fitness = get_algorithm("occn_fitness@threshold=0.2")
+    assert fitness.runs_on("bpi-2017") and fitness.runs_on("road-traffic-fine")
+    assert get_algorithm("discover_occn_main").runs_on("bpi-2017")
+    assert not get_algorithm("totemDiscovery_db").runs_on("bpi-2017")
+    assert not get_algorithm("import_ocel").runs_on("road-traffic-fine")
 
 
 def test_the_hand_picked_types_exist_in_their_logs():
@@ -197,7 +207,7 @@ def test_the_duckdb_copy_is_built_from_the_log_file(monkeypatch):
     """
     seen = []
     monkeypatch.setattr("evaluation.algorithms.import_ocel_db",
-                        lambda path, db_path: seen.append((path, db_path)) or "a-db")
+                        lambda path, db_path, mapping=None: seen.append((path, db_path)) or "a-db")
     log = _log()
     context = LogContext(log)
     assert context.ocel_db == "a-db"
@@ -208,7 +218,7 @@ def test_the_duckdb_copy_is_built_from_the_log_file(monkeypatch):
 def test_the_duckdb_copy_is_built_once(monkeypatch):
     calls = []
     monkeypatch.setattr("evaluation.algorithms.import_ocel_db",
-                        lambda path, db_path: calls.append(path) or "a-db")
+                        lambda path, db_path, mapping=None: calls.append(path) or "a-db")
     context = LogContext(_log())
     _ = context.ocel_db
     _ = context.ocel_db
@@ -217,7 +227,7 @@ def test_the_duckdb_copy_is_built_once(monkeypatch):
 
 def test_closing_removes_the_temporary_database(monkeypatch):
     monkeypatch.setattr("evaluation.algorithms.import_ocel_db",
-                        lambda path, db_path: _FakeDb())
+                        lambda path, db_path, mapping=None: _FakeDb())
     context = LogContext(_log())
     _ = context.ocel_db
     scratch = Path(context._db_dir)

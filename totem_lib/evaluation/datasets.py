@@ -1,8 +1,8 @@
 """
 Manifest of the real OCEL logs used for runtime evaluation.
 
-Every log here is a published dataset from https://www.ocel-standard.org/event-logs/overview/ ,
-used as-is: no sampling, no synthetic logs, no cutting down to size. How big a log is
+Every log here is a published dataset from https://www.ocel-standard.org/event-logs/overview/
+(and two case-centric logs from https://www.processmining.org/event-data.html), used as-is: no sampling, no synthetic logs, no cutting down to size. How big a log is
 gets measured several ways - see `LogStatistics` below.
 
 Logs
@@ -27,7 +27,13 @@ public OCEL 2.0 logs used in the other TOTeM papers (marked *), sorted by events
 | `windows-events` *         |    98,128 |     404 |    519,001 |  337 |     6 | `large/` (fetch)  | 10.5281/zenodo.18334009 |
 | `o2c` *                    |    98,350 | 107,767 |    236,265 |   23 |    19 | `large/` (fetch)  | 10.5281/zenodo.18334009 |
 | `enron`                    |   517,891 | 316,848 |  1,765,575 |    9 |     2 | `large/` (fetch)  | 10.5281/zenodo.21989732 |
+| `road-traffic-fine` +      |   561,470 | 150,370 |    561,470 |   11 |     1 | `large/` (fetch)  | 10.4121/uuid:270fd440-1057-4fb9-89a9-b699b47990f5 |
+| `bpi-2017` +               | 1,202,267 |  31,509 |  1,202,267 |   26 |     1 | `large/` (fetch)  | 10.4121/uuid:5f3067df-f10b-45da-b98b-86ae4c7a310b |
 | `age-of-empires`           | 2,372,505 | 361,935 | 10,387,384 |  829 |    30 | `large/` (fetch)  | 10.5281/zenodo.13365584 |
+
+(+) Case-centric XES logs of the OCCN conformance-checking paper (CAiSE 2026), with one
+`case` object per trace. Only the algorithms that name them in their `logs` run on them,
+which today is the OCCN conformance chapter (see evaluation/algorithms.py).
 
 Note how the order changes with the metric: `order-management` has the fewest events of
 the small logs but by far the most event-to-object relations. Which log counts as
@@ -50,6 +56,11 @@ Things to know about the large logs:
   "P2P normal" simulation. None of the collection logs has object-to-object relations.
 - `angular-github-commits` is read from XML: its `.jsonocel` file is OCEL 1.0 and imports
   as 0 events. It has by far the most relations per event (about 88).
+- `road-traffic-fine` and `bpi-2017` are flat XES logs. They are read with
+  `import_ocel_db` and their `flat_mapping` (case id -> one `case` object, `concept:name`
+  -> activity), as PM4Py's `from_traditional_log` built them for the paper; the Polars
+  `import_ocel` cannot read XES. The importer's own suggestion would also make resource
+  objects and append the lifecycle transition to BPI 2017's activities (60 instead of 26).
 - Age of Empires has 829 activities. Its SQLite file used to fail with "too many terms in
   compound SELECT"; `import_ocel` now reads the per-activity tables in batches.
 
@@ -216,6 +227,9 @@ class EvaluationLog:
     `archive_member` is set when `download_url` points at a ZIP archive rather than the
     log itself: it names the file inside the archive that ends up at `path`. `md5` and
     `size_bytes` then describe the archive, since that is what the source publishes.
+
+    `flat_mapping` marks a case-centric (XES) log: the column mapping `import_ocel_db`
+    reads it with (see totem_lib.ocel.flat_log). Such a log has no Polars import.
     """
 
     name: str
@@ -228,6 +242,12 @@ class EvaluationLog:
     md5: str | None = None
     size_bytes: int | None = None
     archive_member: str | None = None
+    flat_mapping: dict | None = None
+
+    @property
+    def case_centric(self) -> bool:
+        """A flat XES log, read only into DuckDB with `flat_mapping`."""
+        return self.flat_mapping is not None
 
     @property
     def available(self) -> bool:
@@ -248,6 +268,20 @@ class EvaluationLog:
 def _zenodo(record: int, file_name: str) -> str:
     """Direct download link for one file of a Zenodo record."""
     return f"https://zenodo.org/api/records/{record}/files/{file_name}/content"
+
+
+# One `case` object per trace, the activity from concept:name: what PM4Py's
+# from_traditional_log builds, and what the OCCN conformance paper checked.
+CASE_MAPPING: dict = {"columns": [
+    {"column": "case:concept:name", "role": "object_id", "object_type": "case"},
+    {"column": "concept:name", "role": "activity"},
+    {"column": "time:timestamp", "role": "timestamp", "format": "auto"},
+]}
+
+
+def _4tu(file_path: str) -> str:
+    """Direct download link for one file on 4TU.ResearchData."""
+    return f"https://data.4tu.nl/file/{file_path}"
 
 
 def _by_event_count(log: EvaluationLog) -> tuple[bool, int]:
@@ -409,6 +443,49 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=2541715,
                     earliest_timestamp=1681691569,
                     newest_timestamp=1702536162,
+                ),
+            ),
+            # --- Case-centric logs of the OCCN conformance paper (4TU) --------------
+            EvaluationLog(
+                name="road-traffic-fine",
+                source_url="https://doi.org/10.4121/uuid:270fd440-1057-4fb9-89a9-b699b47990f5",
+                path=LARGE / "Road_Traffic_Fine_Management_Process.xes.gz",
+                download_url=_4tu("806acd1a-2bf2-4e39-be21-69b8cad10909/"
+                                  "b234b06c-4d4f-4055-9f14-6218e3906d82"),
+                md5="dc4cae9a592938af92932ca6c043baeb",
+                size_bytes=3_454_978,
+                leading_object_type="case",
+                flat_mapping=CASE_MAPPING,
+                statistics=LogStatistics(
+                    num_events=561470,
+                    num_objects=150370,
+                    num_unique_activities=11,
+                    num_object_types=1,
+                    num_e2o_relations=561470,
+                    num_o2o_relations=0,
+                    earliest_timestamp=946681200,
+                    newest_timestamp=1371506400,
+                ),
+            ),
+            EvaluationLog(
+                name="bpi-2017",
+                source_url="https://doi.org/10.4121/uuid:5f3067df-f10b-45da-b98b-86ae4c7a310b",
+                path=LARGE / "BPI_Challenge_2017.xes.gz",
+                download_url=_4tu("34c3f44b-3101-4ea9-8281-e38905c68b8d/"
+                                  "f3aec4f7-d52c-4217-82f4-57d719a8298c"),
+                md5="10b37a2f78e870d78406198403ff13d2",
+                size_bytes=29_658_747,
+                leading_object_type="case",
+                flat_mapping=CASE_MAPPING,
+                statistics=LogStatistics(
+                    num_events=1202267,
+                    num_objects=31509,
+                    num_unique_activities=26,
+                    num_object_types=1,
+                    num_e2o_relations=1202267,
+                    num_o2o_relations=0,
+                    earliest_timestamp=1451641875,
+                    newest_timestamp=1485958263,
                 ),
             ),
             # --- OCEL 2.0 example collection (Berti et al.) ------------------------
@@ -584,6 +661,11 @@ def available_logs(logs: Sequence[EvaluationLog] = LOGS) -> list[EvaluationLog]:
 def downloadable_logs(logs: Sequence[EvaluationLog] = LOGS) -> list[EvaluationLog]:
     """Logs that have to be fetched rather than shipped with the repo."""
     return [log for log in logs if not log.bundled]
+
+
+def case_centric_names(logs: Sequence[EvaluationLog] = LOGS) -> frozenset[str]:
+    """Names of the flat (XES) logs, which algorithms have to opt in to."""
+    return frozenset(log.name for log in logs if log.case_centric)
 
 
 def import_args(log: EvaluationLog) -> tuple[str, str | None]:
