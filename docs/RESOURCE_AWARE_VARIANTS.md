@@ -32,7 +32,9 @@ follows:
    non-business activities and events shared with a resource.
 4. The variant graph of an execution only uses edges induced by the
    execution's own (business) objects. The resource therefore never appears
-   as a lane and its schedule does not influence the variant.
+   as a lane and its schedule does not influence the variant. The object counts
+   that tell variants apart (see below) also cover business objects only, except
+   with the `trace` strategy, which counts every object on an event.
 
 Steps 2 and 3 differ from the classic *connected components* extraction,
 where every object is a node and every event connects; there a single worker
@@ -40,6 +42,15 @@ touching all orders collapses the whole log into one execution.
 
 Executions are identified by their lexicographically smallest object id (the
 same convention the connected-components extraction uses).
+
+### What makes two executions the same variant
+
+For every extraction, two executions are one variant when their graphs are
+isomorphic and both the events and the edges match in activity, object types
+**and number of objects per type**. A purchase requisition with one material and
+one with four materials are different variants. Variant columns stored by a
+version that ignored the counts keep their old grouping until they are computed
+again.
 
 ## 2. Process executions as event columns
 

@@ -3,7 +3,7 @@ import networkx as nx
 import json
 from functools import cached_property
 from typing import List, Tuple, Dict
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 EVENTS_SCHEMA = {
     "_eventId": pl.Utf8,
@@ -462,11 +462,16 @@ class ObjectCentricEventLog:
         Nodes: event ids with attributes:
         - 'label'     -> activity name
         - 'timestamp' -> _timestampUnix
+        - 'object_counts' -> objects per type on the event ("item:2|order:1")
         Edges: for each object, connect its consecutive events (by time).
         - 'type'    -> pipe-joined inducing object type(s)
+        - 'type_counts' -> inducing objects per type ("item:2|order:1")
         - 'objects' -> sorted list of inducing object IDs
         """
         G = nx.DiGraph()
+
+        def counts_text(counts):
+            return "|".join(f"{t}:{n}" for t, n in sorted(counts.items()))
 
         # 1) Add nodes
         for row in self.events.select(
@@ -489,9 +494,15 @@ class ObjectCentricEventLog:
             ts = int(row["_timestampUnix"]) if row["_timestampUnix"] is not None else 0
             for oid in row["_objects"] or []:
                 obj_to_seq[oid].append((ts, eid))
+            G.nodes[eid]["object_counts"] = counts_text(
+                Counter(
+                    self.obj_type_map.get(oid, "UNKNOWN")
+                    for oid in set(row["_objects"] or [])
+                )
+            )
 
         # 3) Collect edge labels (may aggregate across objects/types)
-        edge_types = defaultdict(set)  # (u,v) -> {otype, ...}
+        edge_types = defaultdict(lambda: defaultdict(set))  # (u,v) -> {otype: {oid}}
         edge_objs = defaultdict(set)  # (u,v) -> {oid, ...}
 
         for oid, seq in obj_to_seq.items():
@@ -500,7 +511,7 @@ class ObjectCentricEventLog:
             seq.sort(key=lambda t: (t[0], t[1]))  # stable by (timestamp, event_id)
             otype = self.obj_type_map.get(oid, "UNKNOWN")
             for (_, u), (_, v) in zip(seq, seq[1:]):
-                edge_types[(u, v)].add(otype)
+                edge_types[(u, v)][otype].add(oid)
                 edge_objs[(u, v)].add(oid)
 
         # 4) Materialize edges with canonical attributes
@@ -509,6 +520,7 @@ class ObjectCentricEventLog:
                 u,
                 v,
                 type="|".join(sorted(types)),
+                type_counts=counts_text({t: len(ids) for t, ids in types.items()}),
                 objects=sorted(edge_objs[(u, v)]),
             )
 
