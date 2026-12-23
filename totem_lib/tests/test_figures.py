@@ -218,7 +218,8 @@ def test_every_chapter_gets_its_folder_figures_and_tables(tmp_path):
         "occn-discovery/runtime.pdf", "occn-discovery/runtime_log.png",
         "occn-conformance/execution_time.pdf", "occn-conformance/fitness_over_threshold.pdf",
         "occn-conformance/conformance.csv", "occn-conformance/main_object_types.md",
-        "process-area/runtime.pdf", "process-area/areas.md",
+        "process-area/runtime.pdf", "process-area/runtime_types.pdf",
+        "process-area/assignment_types.pdf", "process-area/areas.md",
         "totem-tool/runtime_by_algorithm_events.pdf", "totem-tool/polars_vs_duckdb.pdf",
         "totem-tool/memory_by_algorithm.png", "totem-tool/all_algorithms.csv",
     }
