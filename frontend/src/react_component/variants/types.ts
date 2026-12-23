@@ -26,7 +26,7 @@ export const ISO_OPTIONS: OptionInfo<IsoStrategy>[] = [
   { value: "trace",        label: "Trace",              hint: "Linearisation-sensitive." },
   { value: "signature",    label: "Python signature",   hint: "Topology-blind multiset." },
   { value: "wl",           label: "WL hash",            hint: "Sound on real OCEL data." },
-  { value: "wl+vf2",       label: "WL + VF2",           hint: "Recommended default." },
+  { value: "wl+vf2",       label: "WL + VF2",           hint: "Recommended default. Exact, tells object counts apart." },
   { value: "exact",        label: "Exact (slow)",       hint: "Full pairwise VF2." },
 ];
 

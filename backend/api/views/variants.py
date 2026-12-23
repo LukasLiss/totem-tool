@@ -95,7 +95,12 @@ def variants(request):
     # --- Cache lookup (#72 / #74) ---
     # The filter params are part of the key: without them a filtered and an
     # unfiltered run would share one entry and serve each other's results.
-    cache_params = {**params.cache_params(), "iso": iso, "timeout_s": timeout_s}
+    # "grouping" names the meaning of a variant; change it when totem_lib's
+    # grouping changes, so results cached under the old meaning are not served.
+    cache_params = {
+        **params.cache_params(), "iso": iso, "timeout_s": timeout_s,
+        "grouping": "object_counts",
+    }
     if fp:
         cache_params.update({f"f_{k}": str(v) for k, v in sorted(fp.items())})
     if _should_use_cache(request):

@@ -140,6 +140,35 @@ _CASE_OBJECT_JOIN_SQL = (
 )
 
 
+# Number of objects per type on every event of a case, as the text the grouping
+# compares (iso_strategies.format_counts). Restricted to the case's own objects
+# exactly when case_edges is.
+_CREATE_CASE_EVENT_COUNTS_SQL = """
+CREATE OR REPLACE TEMP TABLE case_event_counts AS
+SELECT case_id, event_id,
+       STRING_AGG(obj_type || ':' || n, '|' ORDER BY obj_type) AS object_counts
+FROM (
+    SELECT ce.case_id, ce.event_id, o.obj_type, COUNT(DISTINCT eo.obj_id) AS n
+    FROM case_events ce
+    JOIN event_object eo ON eo.event_id = ce.event_id
+    JOIN objects o ON o.obj_id = eo.obj_id
+    {case_object_join}
+    GROUP BY ce.case_id, ce.event_id, o.obj_type
+)
+GROUP BY case_id, event_id
+"""
+
+
+def _create_case_event_counts(conn, *, restrict_to_case_objects: bool) -> None:
+    """Materialise ``case_event_counts`` (see ``_CREATE_CASE_EVENT_COUNTS_SQL``)."""
+    join = "JOIN case_objs co ON co.case_id = ce.case_id AND co.obj_id = eo.obj_id"
+    conn.execute(
+        _CREATE_CASE_EVENT_COUNTS_SQL.format(
+            case_object_join=join if restrict_to_case_objects else ""
+        )
+    )
+
+
 def _create_case_edges(conn, *, restrict_to_case_objects: bool) -> None:
     """Materialise ``case_edges`` (see ``_CREATE_CASE_EDGES_SQL``)."""
     conn.execute(
@@ -149,9 +178,12 @@ def _create_case_edges(conn, *, restrict_to_case_objects: bool) -> None:
     )
 
 _NODES_SQL = """
-SELECT ce.case_id, ce.event_id, e.activity, e.timestamp_unix
+SELECT ce.case_id, ce.event_id, e.activity, e.timestamp_unix,
+       COALESCE(c.object_counts, '')
 FROM case_events ce
 JOIN events e ON ce.event_id = e.event_id
+LEFT JOIN case_event_counts c
+       ON c.case_id = ce.case_id AND c.event_id = ce.event_id
 WHERE ce.case_id IN (SELECT DISTINCT case_id FROM case_edges)
 """
 
@@ -241,7 +273,9 @@ def find_variants(
     :param business_object_types: Required for "resource_aware"; ignored otherwise.
     :param business_activities: Optional for "resource_aware" (``None`` = every
         activity connects business objects); ignored otherwise.
-    :param iso: Equivalence-class (graph isomorphism) strategy.
+    :param iso: Equivalence-class (graph isomorphism) strategy. All of them
+        tell object counts apart: executions with one and with three items are
+        different variants (see :mod:`~.iso_strategies`).
         - "db_signature": SQL multiset signature. Cheapest, may over-merge.
         - "trace":        SQL timestamp-ordered sequence of
                           (activity, obj_type:count) tuples. Over-separates
@@ -364,7 +398,7 @@ def _find_variants_inner(
         return Variants([])
 
     # ---- Step 2: materialise case tables ----
-    _table_names = ["case_objs", "case_events", "case_edges"]
+    _table_names = ["case_objs", "case_events", "case_edges", "case_event_counts"]
     with _bar(
         0.3, 0.45, "Building case tables",
         total=3,
@@ -381,6 +415,9 @@ def _find_variants_inner(
         pb.update(1)
 
         _create_case_edges(
+            conn, restrict_to_case_objects=(extraction == "resource_aware")
+        )
+        _create_case_event_counts(
             conn, restrict_to_case_objects=(extraction == "resource_aware")
         )
         pb.set_postfix_str("case_edges ✓")
@@ -522,30 +559,34 @@ def _build_case_graphs(conn, _progress_bar=None) -> Dict[str, nx.DiGraph]:
     edges_rows = conn.execute(_EDGES_SQL).fetchall()
 
     instance_nodes: dict[str, dict[str, dict]] = defaultdict(dict)
-    for case_id, event_id, activity, ts in nodes_rows:
+    for case_id, event_id, activity, ts, object_counts in nodes_rows:
         instance_nodes[case_id][event_id] = {
             "label": activity,
+            "object_counts": object_counts,
             "timestamp": int(ts) if ts is not None else 0,
         }
 
     instance_edges: dict[str, dict[tuple, dict]] = defaultdict(
-        lambda: defaultdict(lambda: {"types": set(), "objects": set()})
+        lambda: defaultdict(lambda: {"types": defaultdict(set), "objects": set()})
     )
     for case_id, src, tgt, obj_id, obj_type in edges_rows:
         edata = instance_edges[case_id][(src, tgt)]
-        edata["types"].add(obj_type)
+        edata["types"][obj_type].add(obj_id)
         edata["objects"].add(obj_id)
 
     graphs: dict[str, nx.DiGraph] = {}
     for case_id, nodes in instance_nodes.items():
         g = nx.DiGraph()
         for event_id, attrs in nodes.items():
-            g.add_node(event_id, label=attrs["label"], timestamp=attrs["timestamp"])
+            g.add_node(event_id, **attrs)
         for (src, tgt), edata in instance_edges.get(case_id, {}).items():
             g.add_edge(
                 src,
                 tgt,
                 type="|".join(sorted(edata["types"])),
+                type_counts=_iso.format_counts(
+                    {t: len(objs) for t, objs in edata["types"].items()}
+                ),
                 objects=sorted(edata["objects"]),
             )
         graphs[case_id] = g

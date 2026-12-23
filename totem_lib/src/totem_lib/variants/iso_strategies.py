@@ -5,6 +5,15 @@ Each strategy takes a dict of per-case process-execution graphs and returns
 a list of variants — one variant per equivalence class — preserving every
 member case_id (used downstream to build executions lists).
 
+What makes two executions equal
+    Their graphs are isomorphic with equal event labels and equal edge labels.
+    An event label is its activity plus the number of objects per type on the
+    event (node attribute ``object_counts``); an edge label is the number of
+    objects per type that induce the edge (edge attribute ``type_counts``). So
+    an order with one item and an order with three items are two variants. The
+    edge attribute ``type`` (type names without counts) is for display; it is
+    the fallback for graphs that carry no counts.
+
 Strategies in increasing order of strictness / cost:
 
   - db_signature   : SQL-side multiset signature on case_events. The only
@@ -32,7 +41,7 @@ it is advanced once per case processed.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Dict, List, Tuple
+from typing import Dict, List, Mapping, Tuple
 
 import duckdb
 import networkx as nx
@@ -57,8 +66,8 @@ def _check_cancel(cancel_event) -> None:
 
 def _wl_hash(g: nx.DiGraph) -> str:
     """
-    Weisfeiler-Lehman graph hash over node label + edge type, safe for
-    non-ASCII names.
+    Weisfeiler-Lehman graph hash over the node and edge labels (see module
+    doc), safe for non-ASCII names.
 
     networkx hashes its intermediate WL labels with `label.encode("ascii")`, so
     an activity or object type containing anything outside ASCII — an en-dash,
@@ -66,16 +75,29 @@ def _wl_hash(g: nx.DiGraph) -> str:
     attributes first sidesteps that; the escape is injective, so two graphs hash
     alike exactly when they did before.
     """
-    escaped = g.copy()
-    for _, data in escaped.nodes(data=True):
-        if "label" in data:
-            data["label"] = _ascii_escape(data["label"])
-    for _, _, data in escaped.edges(data=True):
-        if "type" in data:
-            data["type"] = _ascii_escape(data["type"])
+    escaped = nx.DiGraph()
+    for node, data in g.nodes(data=True):
+        escaped.add_node(node, label=_ascii_escape(_node_label(data)))
+    for u, v, data in g.edges(data=True):
+        escaped.add_edge(u, v, type=_ascii_escape(_edge_label(data)))
     return nx.weisfeiler_lehman_graph_hash(
         escaped, node_attr="label", edge_attr="type", iterations=3
     )
+
+
+def format_counts(counts: Mapping[str, int]) -> str:
+    """``{"item": 2, "order": 1}`` -> ``"item:2|order:1"``, sorted by type."""
+    return "|".join(f"{t}:{n}" for t, n in sorted(counts.items()))
+
+
+def _node_label(data: Mapping) -> str:
+    """Activity plus objects per type, e.g. ``Pick{item:2|order:1}``."""
+    return f"{data.get('label', '')}{{{data.get('object_counts', '')}}}"
+
+
+def _edge_label(data: Mapping) -> str:
+    """Objects per type on the edge; the bare types if the graph has no counts."""
+    return data.get("type_counts", data.get("type", ""))
 
 
 def _ascii_escape(value) -> str:
@@ -89,7 +111,7 @@ def group_signature(
     _progress_bar=None,
     _cancel_event=None,
 ) -> List[VariantGroup]:
-    """Sorted multiset of (node labels, edges with types). Topology-blind."""
+    """Sorted multiset of node and edge labels. Topology-blind."""
     buckets: dict[str, list[str]] = defaultdict(list)
     for cid, g in case_graphs.items():
         _check_cancel(_cancel_event)
@@ -105,7 +127,7 @@ def group_wl(
     _progress_bar=None,
     _cancel_event=None,
 ) -> List[VariantGroup]:
-    """Bucket by Weisfeiler-Lehman graph hash with node label + edge type."""
+    """Bucket by Weisfeiler-Lehman graph hash over node and edge labels."""
     buckets: dict[str, list[str]] = defaultdict(list)
     for cid, g in case_graphs.items():
         _check_cancel(_cancel_event)
@@ -144,7 +166,7 @@ def group_wl_vf2(
             g = case_graphs[cid]
             matched = False
             for i, (rep_id, rep_members, rep_g) in enumerate(bucket_groups):
-                if _vf2_match(g, rep_g):
+                if same_variant(g, rep_g):
                     rep_members.append(cid)
                     matched = True
                     break
@@ -166,7 +188,7 @@ def group_exact(
         _check_cancel(_cancel_event)
         matched = False
         for i, (rep_id, rep_members, rep_g) in enumerate(groups):
-            if _vf2_match(g, rep_g):
+            if same_variant(g, rep_g):
                 rep_members.append(cid)
                 matched = True
                 break
@@ -182,13 +204,20 @@ def group_exact(
 # ---------------------------------------------------------------------------
 
 _DB_SIG_SQL = """
-WITH ev_features AS (
-    SELECT ce.case_id,
-           COUNT(DISTINCT ce.event_id)                          AS n_events,
-           STRING_AGG(e.activity, '|' ORDER BY e.activity)      AS activities
+WITH ev_labels AS (
+    SELECT ce.case_id, ce.event_id,
+           e.activity || '{' || COALESCE(c.object_counts, '') || '}' AS label
     FROM case_events ce
     JOIN events e USING(event_id)
-    GROUP BY ce.case_id
+    LEFT JOIN case_event_counts c
+           ON c.case_id = ce.case_id AND c.event_id = ce.event_id
+),
+ev_features AS (
+    SELECT case_id,
+           COUNT(DISTINCT event_id)                   AS n_events,
+           STRING_AGG(label, '|' ORDER BY label)      AS activities
+    FROM ev_labels
+    GROUP BY case_id
 ),
 edge_features AS (
     SELECT case_id,
@@ -197,15 +226,18 @@ edge_features AS (
                ORDER BY sa, ta, edge_type
            ) AS edges
     FROM (
-        SELECT ied.case_id,
-               es.activity AS sa,
-               et.activity AS ta,
-               STRING_AGG(DISTINCT o.obj_type, '|' ORDER BY o.obj_type) AS edge_type
-        FROM case_edges ied
-        JOIN events    es ON ied.src   = es.event_id
-        JOIN events    et ON ied.tgt   = et.event_id
-        JOIN objects   o  ON ied.obj_id = o.obj_id
-        GROUP BY ied.case_id, ied.src, ied.tgt, es.activity, et.activity
+        SELECT t.case_id, ls.label AS sa, lt.label AS ta,
+               STRING_AGG(t.obj_type || ':' || t.n, '|' ORDER BY t.obj_type) AS edge_type
+        FROM (
+            SELECT ied.case_id, ied.src, ied.tgt, o.obj_type,
+                   COUNT(DISTINCT ied.obj_id) AS n
+            FROM case_edges ied
+            JOIN objects o ON ied.obj_id = o.obj_id
+            GROUP BY ied.case_id, ied.src, ied.tgt, o.obj_type
+        ) t
+        JOIN ev_labels ls ON ls.case_id = t.case_id AND ls.event_id = t.src
+        JOIN ev_labels lt ON lt.case_id = t.case_id AND lt.event_id = t.tgt
+        GROUP BY t.case_id, t.src, t.tgt, ls.label, lt.label
     )
     GROUP BY case_id
 )
@@ -219,7 +251,8 @@ LEFT JOIN edge_features ef USING(case_id)
 def db_signature_buckets(conn: duckdb.DuckDBPyConnection) -> Dict[str, List[str]]:
     """
     Compute one bucket per cheap multiset signature in pure SQL.
-    Requires a TEMP TABLE `case_events(case_id, event_id)` to be present.
+    Requires the TEMP TABLEs `case_events`, `case_edges` and
+    `case_event_counts` to be present.
 
     Returns: dict[signature -> list of case_ids in that bucket].
     """
@@ -295,22 +328,23 @@ def trace_buckets(conn: duckdb.DuckDBPyConnection) -> Dict[str, List[str]]:
 # ---------------------------------------------------------------------------
 
 def _struct_signature(g: nx.DiGraph) -> str:
-    node_labels = sorted(d.get("label", "") for _, d in g.nodes(data=True))
+    node_labels = sorted(_node_label(d) for _, d in g.nodes(data=True))
     edges = sorted(
         (
-            g.nodes[u].get("label", ""),
-            g.nodes[v].get("label", ""),
-            d.get("type", ""),
+            _node_label(g.nodes[u]),
+            _node_label(g.nodes[v]),
+            _edge_label(d),
         )
         for u, v, d in g.edges(data=True)
     )
     return f"n:{'|'.join(node_labels)};e:{'|'.join(map(str, edges))}"
 
 
-def _vf2_match(g1: nx.DiGraph, g2: nx.DiGraph) -> bool:
+def same_variant(g1: nx.DiGraph, g2: nx.DiGraph) -> bool:
+    """Exact check that two execution graphs are the same variant (VF2)."""
     return nx.is_isomorphic(
         g1,
         g2,
-        node_match=lambda n1, n2: n1.get("label") == n2.get("label"),
-        edge_match=lambda e1, e2: e1.get("type") == e2.get("type"),
+        node_match=lambda n1, n2: _node_label(n1) == _node_label(n2),
+        edge_match=lambda e1, e2: _edge_label(e1) == _edge_label(e2),
     )

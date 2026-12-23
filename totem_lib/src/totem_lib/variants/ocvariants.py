@@ -10,6 +10,8 @@ from collections import defaultdict
 import itertools
 import time
 
+from .iso_strategies import same_variant
+
 EventId = str
 ExecIdx = int
 VariantId = str
@@ -208,12 +210,7 @@ def find_variants_naive(ocel: ObjectCentricEventLog, leading_type: str) -> Varia
         found_match = False
         for vid, variant_data in variants_dict.items():
             variant_graph = variant_data["graph"]
-            if nx.is_isomorphic(
-                instance_graph,
-                variant_graph,
-                node_match=lambda n1, n2: n1.get("label") == n2.get("label"),
-                edge_match=lambda e1, e2: e1.get("type") == e2.get("type"),
-            ):
+            if same_variant(instance_graph, variant_graph):
                 variant_data["support"] += 1
                 variant_data["executions"].append(list(instance_graph.nodes()))
                 found_match = True
@@ -316,19 +313,21 @@ def find_variants(ocel: ObjectCentricEventLog, leading_type: str) -> Variants:
 
     # Define a simple function to clean the activity labels
     normalize_label = lambda label: label.split("_")[0]
+    # Objects per type are part of the label, as in the DuckDB grouping.
+    event_label = lambda d: f"{normalize_label(d['label'])}{{{d['object_counts']}}}"
 
     for instance_graph in process_instances:
         # Create a canonical signature using the NORMALIZED labels
         node_labels = sorted(
-            [normalize_label(d["label"]) for _, d in instance_graph.nodes(data=True)]
+            [event_label(d) for _, d in instance_graph.nodes(data=True)]
         )
 
         edge_tuples = sorted(
             [
                 (
-                    normalize_label(instance_graph.nodes[u]["label"]),
-                    normalize_label(instance_graph.nodes[v]["label"]),
-                    d["type"],
+                    event_label(instance_graph.nodes[u]),
+                    event_label(instance_graph.nodes[v]),
+                    d["type_counts"],
                 )
                 for u, v, d in instance_graph.edges(data=True)
             ]
