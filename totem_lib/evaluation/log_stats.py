@@ -1,7 +1,8 @@
 """
 Measure and verify the statistics of each evaluation log.
 
-Imports every available log with `import_ocel` and reports how big it is: event count,
+Imports every available log with `import_ocel` (a case-centric XES log, which only
+DuckDB reads, with `import_ocel_db`) and reports how big it is: event count,
 object count, activity and object-type counts, relation counts and time range. These are
 the values recorded in evaluation/datasets.py, and the axes the runtime plots use.
 
@@ -12,6 +13,7 @@ Run from the totem_lib/ directory:
 """
 
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +31,7 @@ from evaluation.datasets import (
     import_args,
 )
 from totem_lib.ocel.importer import import_ocel
+from totem_lib.ocel.importer_db import import_ocel_db
 
 
 # ---------------------------------------------------------------------------
@@ -62,8 +65,35 @@ def compute_statistics(ocel) -> LogStatistics:
     )
 
 
+def compute_statistics_db(ocel_db) -> LogStatistics:
+    """compute_statistics for a log in DuckDB: the same counts, taken with SQL."""
+    conn = ocel_db.conn
+    events, activities, earliest, newest = conn.execute(
+        "SELECT count(*), count(DISTINCT activity), min(timestamp_unix), max(timestamp_unix)"
+        " FROM events").fetchone()
+    if events == 0:
+        raise ValueError("imported 0 events - wrong column mapping or unexpected schema?")
+    objects, types = conn.execute(
+        "SELECT count(*), count(DISTINCT obj_type) FROM objects").fetchone()
+    (e2o,) = conn.execute("SELECT count(*) FROM event_object").fetchone()
+    (o2o,) = conn.execute("SELECT count(*) FROM object_relations").fetchone()
+    return LogStatistics(
+        num_events=events, num_objects=objects, num_unique_activities=activities,
+        num_object_types=types, num_e2o_relations=e2o, num_o2o_relations=o2o,
+        earliest_timestamp=int(earliest), newest_timestamp=int(newest),
+    )
+
+
 def measure(log: EvaluationLog) -> LogStatistics:
     """Import a log and measure it."""
+    if log.case_centric:
+        with tempfile.TemporaryDirectory() as scratch:
+            ocel_db = import_ocel_db(str(log.path), db_path=str(Path(scratch) / "log.duckdb"),
+                                     mapping=log.flat_mapping)
+            try:
+                return compute_statistics_db(ocel_db)
+            finally:
+                ocel_db.close()
     return compute_statistics(import_ocel(*import_args(log)))
 
 

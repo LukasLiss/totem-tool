@@ -52,6 +52,9 @@ LOG_STYLES: dict[str, LogStyle] = {
     "github-pm4py": LogStyle("GitHub", "#7a97fb", ">"),
     "windows-events": LogStyle("Windows", "#ac8b26", "H"),
     "angular-github-commits": LogStyle("Angular", "#ce6f70", "8"),
+    # The case-centric logs of the OCCN conformance paper.
+    "road-traffic-fine": LogStyle("RoadTraffic", "#3a6ea5", "x"),
+    "bpi-2017": LogStyle("BPI2017", "#b5523b", "+"),
 }
 
 _FALLBACK = LogStyle("?", "#ffffff", ".")
@@ -95,8 +98,15 @@ plt.rcParams.update(RC)
 def scatter_log(ax, name: str, xs, ys, **kwargs):
     """One log's points in its own colour and marker."""
     style = log_style(name)
+    settings = {**SCATTER, **kwargs}
+    if style.marker in _LINE_MARKERS:  # drawn in its colour, not in the black outline
+        settings.pop("edgecolors", None)
     return ax.scatter(xs, ys, label=style.label, marker=style.marker, color=style.color,
-                      **{**SCATTER, **kwargs})
+                      **settings)
+
+
+# Markers drawn as lines only: their colour is their edge colour.
+_LINE_MARKERS = {"x", "+", "1", "2", "3", "4", "|", "_"}
 
 
 def plot_log(ax, name: str, xs, ys, **kwargs):
