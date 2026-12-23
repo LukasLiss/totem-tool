@@ -17,7 +17,9 @@ Every chapter with an evaluation gets a folder of its own. Each figure exists as
                              fitness and conclusive share over the marker-group filter,
                              time of the whole check, table with the main object types
         process-area/        pipeline runtime over events and objects with a linear
-                             fit, levels and areas per log (the paper's Table 2)
+                             fit and on log axes, and over object types; the level
+                             assignment alone over object types; levels and areas per
+                             log (the paper's Table 2)
         totem-tool/          every algorithm side by side over events and objects,
                              peak memory, Polars against DuckDB, table
 
@@ -663,6 +665,15 @@ def process_area(points, folder: Path) -> list[Path]:
     written = runtime_panels(main, folder, "runtime", ylabel="Runtime (s)",
                              log_x=False, log_y=False, fit="linear")
     written += runtime_panels(main, folder, "runtime_log", ylabel="Runtime (s)")
+    types_axis = (("object_types", "Number of Object Types", False),)
+    written += runtime_panels(main, folder, "runtime_types", axes_spec=types_axis,
+                              ylabel="Runtime (s)")
+    # The level assignment without TOTeM discovery, if the run measured it: its input is
+    # the TOTeM, so its size is the object types and not the events.
+    assignment = _select(points, "mlpaDiscovery")
+    if assignment:
+        written += runtime_panels(assignment, folder, "assignment_types",
+                                  axes_spec=types_axis, ylabel="Level Assignment Time (s)")
     rows = [{**_log_columns(p), **_timing_columns(p),
              **{k: p.get(k) for k in ("levels", "areas", "avg_types_per_area",
                                       "avg_activities_per_area", "totem_share")}}
