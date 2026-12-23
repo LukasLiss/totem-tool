@@ -506,10 +506,15 @@ class EventLogTotemDiscoveryApiTests(TestCase):
 
     def test_discover_totem_returns_canonical_totem_v1_json(self):
         totem = self._totem()
+        annotations = {"version": 1, "object_types": {}, "relations": []}
 
         with (
             patch("api.views.event_log._with_ocel_db", return_value=nullcontext(object())),
             patch("api.views.event_log.totemDiscovery_db", return_value=totem),
+            patch(
+                "api.views.event_log.compute_totem_annotations_db",
+                return_value=annotations,
+            ),
         ):
             response = self.client.get(
                 f"/api/files/{self.event_log.pk}/discover_totem/"
@@ -518,6 +523,7 @@ class EventLogTotemDiscoveryApiTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         expected = totem_to_dict(totem)
         expected["relations_stats"] = []
+        expected["annotations"] = annotations
         self.assertEqual(response.data, expected)
         self.assertEqual(response.data["schema"], "totem")
         self.assertEqual(response.data["version"], 1)
