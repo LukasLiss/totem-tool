@@ -12,7 +12,8 @@ Three kinds of field need care, and they are the only ones:
    resolved against the target project on import. A name that is not there
    unlinks, which for the query widgets means falling back to the inline
    ``query`` text the component already carries — the SQL stays visible and
-   editable, which is the point.
+   editable, which is the point. The links to a saved OC Petri Net and to a
+   stored process-area composition travel the same way.
 2. ``OCDottedChartComponent.file_id`` is a raw ``EventLog`` pk. It is dropped on
    export and re-pointed at the target log on import.
 3. ``TextBoxComponent.rich_text`` may carry ``dashboardLink`` marks holding a
@@ -99,12 +100,21 @@ def canonical_component_name(name):
 WARN_QUERY_ASSET_MISSING = "query_asset_missing"
 WARN_IMAGE_ASSET_MISSING = "image_asset_missing"
 WARN_MODEL_ASSET_MISSING = "model_asset_missing"
+WARN_PROCESS_AREAS_ASSET_MISSING = "process_areas_asset_missing"
 WARN_DASHBOARD_LINK_DROPPED = "dashboard_link_dropped"
 WARN_DASHBOARD_LINK_AMBIGUOUS = "dashboard_link_ambiguous"
 WARN_LOG_COUPLED_SETTINGS = "log_coupled_settings"
 WARN_COMPONENT_UNKNOWN = "component_unknown"
 WARN_EVENT_LOG_REBOUND = "event_log_rebound"
 WARN_EVENT_LOG_MISSING = "event_log_missing"
+
+# The links to a stored process-area composition, as (id key in a layout, name
+# key in a file). Two columns for the same kind of reference, kept apart so each
+# lands back on the key `_replace_components` reads.
+_PROCESS_AREAS_LINKS = (
+    ("process_area_asset", "process_area_asset_name"),
+    ("composition_asset", "composition_asset_name"),
+)
 
 # Row identity and the polymorphic discriminator. `component_name` is the
 # dispatch key `_replace_components` switches on, so `resourcetype` carries
@@ -284,7 +294,7 @@ def _serialized_components(dashboard):
 def _referenced_assets(rows):
     """Names of every project-bound asset in use, plus the query assets' SQL.
 
-    Three queries rather than one per component. ``ocpn_asset_id`` (the
+    One query per kind of asset rather than one per component. ``ocpn_asset_id`` (the
     flattened-replay widget) and ``model_asset`` (the alignment widget) are
     both OCPN `ProjectAsset`s, so one lookup covers them.
     """
@@ -295,6 +305,12 @@ def _referenced_assets(rows):
         for row in rows
         for key in ("ocpn_asset_id", "model_asset")
         if row.get(key)
+    }
+    process_areas_ids = {
+        row[id_key]
+        for row in rows
+        for id_key, _ in _PROCESS_AREAS_LINKS
+        if row.get(id_key)
     }
     queries = {
         pk: (name, (content or {}).get("query") or "")
@@ -310,10 +326,18 @@ def _referenced_assets(rows):
             pk__in=model_ids, asset_type=ProjectAsset.AssetType.OCPN
         ).values_list("pk", "name")
     )
-    return queries, image_names, model_names
+    process_areas_names = dict(
+        ProjectAsset.objects.filter(
+            pk__in=process_areas_ids,
+            asset_type=ProjectAsset.AssetType.PROCESS_AREAS,
+        ).values_list("pk", "name")
+    )
+    return queries, image_names, model_names, process_areas_names
 
 
-def _portable_component(row, queries, image_names, model_names, dashboard_names):
+def _portable_component(
+    row, queries, image_names, model_names, process_areas_names, dashboard_names
+):
     """One serialized component, stripped of everything project-bound."""
     item = dict(row)
     item["component_name"] = canonical_component_name(item.get("component_name"))
@@ -357,6 +381,11 @@ def _portable_component(row, queries, image_names, model_names, dashboard_names)
             if name:
                 item[name_key] = name
 
+    for id_key, name_key in _PROCESS_AREAS_LINKS:
+        name = process_areas_names.get(item.pop(id_key, None))
+        if name:
+            item[name_key] = name
+
     if "rich_text" in item:
         item["rich_text"] = links_to_names(item["rich_text"], dashboard_names)
 
@@ -372,7 +401,7 @@ def _portable_component(row, queries, image_names, model_names, dashboard_names)
 def build_dashboard_bundle(dashboard):
     """A portable document describing ``dashboard``'s structure."""
     rows = _serialized_components(dashboard)
-    queries, image_names, model_names = _referenced_assets(rows)
+    queries, image_names, model_names, process_areas_names = _referenced_assets(rows)
     # Link targets travel as names; see the module docstring for why ids are
     # not safe to put in a file.
     dashboard_names = dict(
@@ -394,7 +423,12 @@ def build_dashboard_bundle(dashboard):
         "dashboard": {"name": dashboard.name},
         "components": [
             _portable_component(
-                row, queries, image_names, model_names, dashboard_names
+                row,
+                queries,
+                image_names,
+                model_names,
+                process_areas_names,
+                dashboard_names,
             )
             for row in rows
         ],
@@ -575,6 +609,15 @@ def resolve_bundle_components(
             asset_type=ProjectAsset.AssetType.OCPN,
         ).values_list("pk", "name")
     }
+    # Scoped like `_process_area_asset_for`.
+    process_areas_assets = {
+        name: pk
+        for pk, name in ProjectAsset.objects.filter(
+            project=project,
+            project__users=user,
+            asset_type=ProjectAsset.AssetType.PROCESS_AREAS,
+        ).values_list("pk", "name")
+    }
     # Dashboard names are not unique within a project — `rename` enforces
     # nothing and the serializer declares nothing — so a name can match several
     # rows. Resolve to the oldest and say so, rather than letting an unordered
@@ -698,6 +741,40 @@ def resolve_bundle_components(
                         ),
                     }
                 )
+
+        for id_key, name_key in _PROCESS_AREAS_LINKS:
+            # Files written before the name existed carry the source row's id.
+            # It means nothing here and could match an unrelated composition,
+            # so it is never followed.
+            old_id = resolved.pop(id_key, None)
+            composition_name = resolved.pop(name_key, None)
+            if not composition_name and not old_id:
+                continue
+            asset_id = process_areas_assets.get(composition_name)
+            if asset_id:
+                resolved[id_key] = asset_id
+                continue
+            if composition_name:
+                reason = (
+                    f'No process-area composition called "{composition_name}" in '
+                    f"this project"
+                )
+            else:
+                reason = (
+                    "The file comes from an older version of TOTeM and does not "
+                    "say which process-area composition the widget used"
+                )
+            warnings.append(
+                {
+                    "code": WARN_PROCESS_AREAS_ASSET_MISSING,
+                    "component_name": name,
+                    "detail": (
+                        f"{reason}, so the widget imported without one and uses "
+                        f"the discovered process areas. Open the widget and pick a "
+                        f"stored composition if you want one."
+                    ),
+                }
+            )
 
         if name == "OCDottedChartComponent":
             if event_log_id:

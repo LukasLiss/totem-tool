@@ -26,8 +26,10 @@ from .models import (
     Project,
     ProjectAsset,
     OCDottedChartComponent,
+    ProcessAreaComponent,
     SqlQueryComponent,
     TextBoxComponent,
+    VariantsComponent,
 )
 from .project_bundle import (
     GLOBAL_FILTER_KEY,
@@ -389,6 +391,39 @@ class ProjectExportImportApiTests(TestCase):
         # not changed and there is nothing for the user to re-check.
         chart = OCDottedChartComponent.objects.get(dashboard=new_second)
         self.assertEqual(chart.file_id, log.pk)
+
+    def test_a_round_trip_keeps_the_process_area_compositions(self):
+        composition = ProjectAsset.objects.create(
+            project=self.project,
+            name="My areas",
+            asset_type=ProjectAsset.AssetType.PROCESS_AREAS,
+            content_json={
+                "schema": "process-areas",
+                "version": 1,
+                "levels": [{"level": 0, "areas": [{
+                    "id": "pa-1", "name": "Orders",
+                    "objectTypes": ["order"], "activities": ["place order"],
+                }]}],
+            },
+        )
+        VariantsComponent.objects.create(
+            dashboard=self.second, x=0, y=6, w=6, h=6,
+            component_name="VariantsComponent", process_area_asset=composition,
+        )
+        ProcessAreaComponent.objects.create(
+            dashboard=self.second, x=6, y=6, w=6, h=6,
+            component_name="ProcessAreaComponent", composition_asset=composition,
+        )
+
+        result = self._import(self._export())
+
+        self.assertEqual(result["warnings"], [])
+        project_id = result["project"]["id"]
+        restored = ProjectAsset.objects.get(project_id=project_id, name="My areas")
+        variants = VariantsComponent.objects.get(dashboard__project_id=project_id)
+        areas = ProcessAreaComponent.objects.get(dashboard__project_id=project_id)
+        self.assertEqual(variants.process_area_asset, restored)
+        self.assertEqual(areas.composition_asset, restored)
 
     def test_the_response_carries_the_event_log_the_client_must_select(self):
         """Without the serialized log the switcher reads "Untitled project".
