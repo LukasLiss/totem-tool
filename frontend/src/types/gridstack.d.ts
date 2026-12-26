@@ -137,6 +137,7 @@ declare module 'gridstack' {
     transparent_points?: boolean;
     // ProcessAreaComponent
     algorithm?: 'mlpa' | 'advanced';
+    detail_model?: 'ocdfg' | 'ocpn' | 'occn';
     w_temporal?: number;
     w_cardinality?: number;
     w_divergence?: number;

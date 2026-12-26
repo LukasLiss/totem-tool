@@ -427,6 +427,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
       } else if (component_name === "ProcessAreaComponent") {
         props = {
           algorithm: node.algorithm ?? "advanced",
+          detail_model: node.detail_model ?? "ocdfg",
           w_temporal: node.w_temporal ?? 1,
           w_cardinality: node.w_cardinality ?? 1,
           w_divergence: node.w_divergence ?? 1,
@@ -714,6 +715,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
         tau: item.tau,
         // ProcessAreaComponent properties
         algorithm: item.algorithm,
+        detail_model: item.detail_model,
         w_temporal: item.w_temporal,
         w_cardinality: item.w_cardinality,
         w_divergence: item.w_divergence,
@@ -841,6 +843,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
           node.tau = item.tau;
           // ProcessAreaComponent properties
           node.algorithm = item.algorithm;
+          node.detail_model = item.detail_model;
           node.w_temporal = item.w_temporal;
           node.w_cardinality = item.w_cardinality;
           node.w_divergence = item.w_divergence;

@@ -374,6 +374,16 @@ class ProcessAreaComponent(DashboardComponent):
     alpha = models.FloatField(default=2.0, validators=[MinValueValidator(0.0)])
     beta = models.FloatField(default=1.0, validators=[MinValueValidator(0.0)])
 
+    # The model an opened process area shows of its object types.
+    DETAIL_MODEL_CHOICES = [
+        ('ocdfg', 'Directly-follows graph'),
+        ('ocpn', 'Object-centric Petri net'),
+        ('occn', 'Object-centric causal net'),
+    ]
+    detail_model = models.CharField(
+        max_length=16, choices=DETAIL_MODEL_CHOICES, default='ocdfg'
+    )
+
     # Stored process-area composition to show instead of the discovered one
     # (a ProjectAsset of type PROCESS_AREAS). Null shows the discovery.
     composition_asset = models.ForeignKey(

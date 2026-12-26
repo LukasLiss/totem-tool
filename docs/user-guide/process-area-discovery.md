@@ -38,6 +38,10 @@ form a process area (the blue boxes).
   to the area, i.e. not those already claimed by a lower process area (or, for an adjusted
   composition, the activities you chose for the area). The eye button switches to the detailed
   view, which shows every activity of the area's object types.
+- **Model of the details**: the *Model shown in opened areas* button in the control pill switches
+  every opened area between the **directly-follows graph** (default), an **object-centric Petri
+  net** and an **object-centric causal net**. All three are discovered on the same object types
+  and activities. A dashboard widget remembers the choice; it is also in the widget's settings.
 - **Filter by process area**: hover over an area and click the small filter icon to set the
   global object-type and activity filter to exactly that area. Every other analysis then works
   on this part of the process only.

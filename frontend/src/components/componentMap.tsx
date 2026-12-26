@@ -27,6 +27,10 @@ import {
   type ProcessAreaAlgorithm,
   type ProcessAreaParams,
 } from '@/react_component/processAreaParams';
+import {
+  toProcessAreaDetailModel,
+  type ProcessAreaDetailModel,
+} from '@/react_component/process-area/detailModel';
 import { ReactFlowProvider } from "@xyflow/react";
 import DottedChart from '@/react_component/DottedChart';
 import type { DottedChartConfig } from '@/react_component/dottedChart/DottedChartControls';
@@ -189,6 +193,8 @@ export interface ComponentProps {
     w_divergence?: number;
     alpha?: number;
     beta?: number;
+    // The model opened areas show
+    detail_model?: ProcessAreaDetailModel;
     // Stored composition shown instead of the discovery (asset id)
     composition_asset?: number | null;
     // OCAlignmentComponent properties
@@ -965,7 +971,22 @@ export const ProcessAreaComponent: React.FC<ComponentProps> = ({
   const [compositionAssetId, setCompositionAssetId] = useState<number | null>(
     node.composition_asset ?? null,
   );
+  const [detailModel, setDetailModel] = useState<ProcessAreaDetailModel>(
+    toProcessAreaDetailModel(node.detail_model),
+  );
   const storedCompositions = useProcessAreaAssets(selectedFile?.project ?? null);
+
+  useEffect(() => {
+    setDetailModel(toProcessAreaDetailModel(node.detail_model));
+  }, [node.detail_model]);
+
+  const handleDetailModelChange = useCallback(
+    (model: ProcessAreaDetailModel) => {
+      setDetailModel(model);
+      onUpdate?.({ detail_model: model });
+    },
+    [onUpdate],
+  );
 
   useEffect(() => {
     setCompositionAssetId(node.composition_asset ?? null);
@@ -1021,11 +1042,12 @@ export const ProcessAreaComponent: React.FC<ComponentProps> = ({
         <ChartSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
           <ProcessAreaSettingsBody
             id={`process-area-${node.component_id}`}
-            initial={{ algorithm, params, compositionAssetId }}
+            initial={{ algorithm, params, compositionAssetId, detailModel }}
             storedCompositions={storedCompositions.assets}
             sketchHint={PROCESS_AREA_SKETCH_HINT}
-            onApply={({ compositionAssetId: nextComposition, ...settings }) => {
+            onApply={({ compositionAssetId: nextComposition, detailModel: nextModel, ...settings }) => {
               handleSettingsChange(settings);
+              handleDetailModelChange(nextModel);
               handleCompositionAssetChange(nextComposition);
               setSettingsOpen(false);
             }}
@@ -1045,6 +1067,8 @@ export const ProcessAreaComponent: React.FC<ComponentProps> = ({
       initialAlgorithm={algorithm}
       initialParams={params}
       onSettingsChange={handleSettingsChange}
+      initialDetailModel={detailModel}
+      onDetailModelChange={handleDetailModelChange}
       initialLocalFilterParams={node.local_filter_params ?? undefined}
       onLocalFilterChange={handleLocalFilterChange}
       initialCompositionAssetId={compositionAssetId}
