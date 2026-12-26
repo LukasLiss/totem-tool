@@ -34,6 +34,7 @@ import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 
 const NO_TYPES: string[] = [];
 import { ProcessAreaEditor } from './process-area/ProcessAreaEditor';
+import type { ProcessAreaDetailModel } from './process-area/detailModel';
 import {
   compositionFromLayers,
   compositionToLayers,
@@ -83,6 +84,9 @@ export type ProcessAreaProps = {
     algorithm: ProcessAreaAlgorithm;
     params: ProcessAreaParams;
   }) => void;
+  /** The model opened areas show (directly-follows graph, Petri net or causal net). */
+  initialDetailModel?: ProcessAreaDetailModel;
+  onDetailModelChange?: (model: ProcessAreaDetailModel) => void;
   initialLocalFilterParams?: Record<string, string>;
   onLocalFilterChange?: (params: Record<string, string>) => void;
   /** Stored composition (PROCESS_AREAS asset) to show instead of the discovery. */
@@ -121,6 +125,8 @@ export default function ProcessArea({
   initialAlgorithm,
   initialParams,
   onSettingsChange,
+  initialDetailModel,
+  onDetailModelChange,
   initialLocalFilterParams,
   onLocalFilterChange,
   initialCompositionAssetId,
@@ -519,6 +525,8 @@ export default function ProcessArea({
         initialAlgorithm={initialAlgorithm}
         initialParams={initialParams}
         onSettingsChange={onSettingsChange}
+        initialDetailModel={initialDetailModel}
+        onDetailModelChange={onDetailModelChange}
         compositionLayers={compositionLayers}
         onDiscoveryLoaded={handleDiscoveryLoaded}
         overlay={embedded ? undefined : overlay}

@@ -936,6 +936,7 @@ class DashboardViewSet(viewsets.ModelViewSet):
                     w_divergence=item.get("w_divergence", 1.0),
                     alpha=item.get("alpha", 2.0),
                     beta=item.get("beta", 1.0),
+                    detail_model=item.get("detail_model") or "ocdfg",
                     local_filter_params=_local_filter_params(item),
                     composition_asset=_process_area_asset_for(
                         item, "composition_asset", dashboard, request

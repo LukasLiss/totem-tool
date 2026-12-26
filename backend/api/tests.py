@@ -4392,6 +4392,11 @@ class ProcessAreaComponentPersistenceTests(TestCase):
         layout = self.client.get(f"/api/dashboard/{self.dashboard.pk}/get_layout/")
         self.assertEqual(layout.data[0]["algorithm"], "mlpa")
 
+    def test_the_model_of_opened_areas_is_persisted(self):
+        self._save({"detail_model": "ocpn"})
+        layout = self.client.get(f"/api/dashboard/{self.dashboard.pk}/get_layout/")
+        self.assertEqual(layout.data[0]["detail_model"], "ocpn")
+
     def test_a_component_saved_without_settings_gets_the_defaults(self):
         # This is the shape a dashboard created before this change sends back.
         response = self._save()
@@ -4400,6 +4405,7 @@ class ProcessAreaComponentPersistenceTests(TestCase):
         layout = self.client.get(f"/api/dashboard/{self.dashboard.pk}/get_layout/")
         component = layout.data[0]
         self.assertEqual(component["algorithm"], "advanced")
+        self.assertEqual(component["detail_model"], "ocdfg")
         self.assertEqual(component["w_temporal"], 1.0)
         self.assertEqual(component["w_cardinality"], 1.0)
         self.assertEqual(component["w_divergence"], 1.0)

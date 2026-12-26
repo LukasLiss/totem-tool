@@ -24,6 +24,10 @@ import {
   type ProcessAreaAlgorithm,
   type ProcessAreaParams,
 } from "@/react_component/processAreaParams";
+import {
+  PROCESS_AREA_DETAIL_MODEL_LABELS,
+  type ProcessAreaDetailModel,
+} from "@/react_component/process-area/detailModel";
 import { ChartSettingsLayout, SliderRow } from "./sql-widgets/chartSettings";
 import ProcessAreaSketch from "./ProcessAreaSketch";
 
@@ -44,6 +48,8 @@ type ProcessAreaSettings = {
   params: ProcessAreaParams;
   /** Stored composition to show; null = the discovered process areas. */
   compositionAssetId: number | null;
+  /** The model opened process areas show. */
+  detailModel: ProcessAreaDetailModel;
 };
 
 const ProcessAreaSettingsBody: React.FC<{
@@ -59,12 +65,13 @@ const ProcessAreaSettingsBody: React.FC<{
   const [algorithm, setAlgorithm] = useState(initial.algorithm);
   const [params, setParams] = useState(initial.params);
   const [compositionAssetId, setCompositionAssetId] = useState(initial.compositionAssetId);
+  const [detailModel, setDetailModel] = useState(initial.detailModel);
 
   return (
     <ChartSettingsLayout
       heading="Process area settings"
       idPrefix={id}
-      onApply={() => onApply({ algorithm, params, compositionAssetId })}
+      onApply={() => onApply({ algorithm, params, compositionAssetId, detailModel })}
       onCancel={onCancel}
       dataTab={
         <div className="space-y-4 text-left">
@@ -95,6 +102,24 @@ const ProcessAreaSettingsBody: React.FC<{
             <p className="text-xs text-muted-foreground">
               Compositions are adjusted with “Adjust” in view mode and stored in the project assets.
             </p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-detail-model`}>Model in opened process areas</Label>
+            <Select
+              value={detailModel}
+              onValueChange={(value) => setDetailModel(value as ProcessAreaDetailModel)}
+            >
+              <SelectTrigger id={`${id}-detail-model`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(PROCESS_AREA_DETAIL_MODEL_LABELS).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="flex items-center justify-between">
             <Label>Discovery algorithm</Label>

@@ -21,7 +21,6 @@ import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
 
 const NO_TYPES: string[] = [];
 import OCDFGDetailVisualizer from './OCDFGDetailVisualizer';
-import type { OcdfgGraph, TraceVariantsMap } from './NewOCDFGVisualizer';
 import type { OcdfgBoxSize } from './ocdfg-layout/OcdfgView';
 import { HoverTooltip, type TooltipRow } from './MetricTooltip';
 import { useProcessAreaStore } from '../store/processAreaStore';
@@ -85,7 +84,20 @@ import {
   type ProcessAreaParams,
 } from './processAreaParams';
 import { useGridLayout } from './process-area/useGridLayout';
-import { detailActivityRestriction } from './process-area/detailActivities';
+import { DetailModelMenu } from './process-area/DetailModelMenu';
+import {
+  DEFAULT_PROCESS_AREA_DETAIL_MODEL,
+  PROCESS_AREA_DETAIL_MODEL_LABELS,
+  type ProcessAreaDetailModel,
+} from './process-area/detailModel';
+import { detailRequestConfig } from './process-area/detailRequest';
+import {
+  EMPTY_DETAIL,
+  detailErrorMessage,
+  fetchDetailModel,
+  type ProcessAreaDetail,
+} from './process-area/fetchDetailModel';
+import { OccnDetail, OcpnDetail } from './process-area/NetDetail';
 import { useTouchMouseBridge } from '@/hooks/use-touch-mouse-bridge';
 import { useCanvasGestures } from '@/components/canvas/useCanvasGestures';
 import { CanvasLockHint } from '@/components/canvas/CanvasLockHint';
@@ -152,6 +164,10 @@ type TotemVisualizerProps = {
     algorithm: ProcessAreaAlgorithm;
     params: ProcessAreaParams;
   }) => void;
+  /** The model opened areas show first; a change re-seeds the choice. */
+  initialDetailModel?: ProcessAreaDetailModel;
+  /** Fired when the user picks another model for the opened areas. */
+  onDetailModelChange?: (model: ProcessAreaDetailModel) => void;
   /**
    * A hand-edited or stored composition to draw instead of the discovered
    * areas (highest level first). The discovery still runs: it supplies the
@@ -269,7 +285,6 @@ type DetailLayoutNode = {
   preferredSide: DetailSide;
 };
 type DetailLayoutState = Record<string, Point2D>;
-type OcdfgNodeSummary = { id: string; types?: string[]; role?: string | null; object_type?: string | null };
 
 // Spatial index types for obstacle-aware edge routing
 type ObstacleRect = { left: number; top: number; right: number; bottom: number };
@@ -4330,9 +4345,14 @@ function buildLayersFromBackend(data: TotemApiResponse): ProcessLayer[] {
   }));
 }
 
-/** Identifies what a cached drill-down graph was computed for. */
-function detailSignature(area: ProcessAreaDefinition, detailedView: boolean): string {
+/** Identifies what a cached drill-down model was computed for. */
+function detailSignature(
+  area: ProcessAreaDefinition,
+  detailedView: boolean,
+  model: ProcessAreaDetailModel,
+): string {
   return JSON.stringify([
+    model,
     detailedView,
     [...area.objectTypes].sort(),
     detailedView ? [] : [...area.activities].sort(),
@@ -4356,6 +4376,8 @@ function TotemVisualizer({
   initialAlgorithm,
   initialParams,
   onSettingsChange,
+  initialDetailModel = DEFAULT_PROCESS_AREA_DETAIL_MODEL,
+  onDetailModelChange,
   compositionLayers,
   onDiscoveryLoaded,
 }: TotemVisualizerProps) {
@@ -4442,21 +4464,13 @@ function TotemVisualizer({
   const [expandedAreas, setExpandedAreas] = useState<Record<string, boolean>>({});
   const [detailSizes, setDetailSizes] = useState<Record<string, OcdfgBoxSize>>({});
   const [detailLayout, setDetailLayout] = useState<DetailLayoutState>({});
-  const [detailCache, setDetailCache] = useState<Record<string, OcdfgGraph>>({});
+  const [detailCache, setDetailCache] = useState<Record<string, ProcessAreaDetail>>({});
   const [detailLoading, setDetailLoading] = useState<Record<string, boolean>>({});
   const [detailError, setDetailError] = useState<Record<string, string | undefined>>({});
-  const [allOcdfgNodes, setAllOcdfgNodes] = useState<OcdfgNodeSummary[] | null>(null);
-
-  // The drill-down graphs are cached per area id and only fetched when the
-  // cache misses, so a change to the global filter has to invalidate them —
-  // otherwise an expanded area keeps rendering its pre-filter OCDFG.
-  useEffect(() => {
-    setDetailCache({});
-    setDetailError({});
-    setAllOcdfgNodes(null);
-  }, [filterEnabled, effectiveFilterVersion]);
-  const [detailedOcdfgView, setDetailedOcdfgView] = useState(false);
-  /** Per area: `detailSignature` of the graph last requested for it. */
+  const [detailedView, setDetailedView] = useState(false);
+  const [detailModel, setDetailModel] = useState<ProcessAreaDetailModel>(initialDetailModel);
+  useEffect(() => setDetailModel(initialDetailModel), [initialDetailModel]);
+  /** Per area: `detailSignature` of the model last requested for it. */
   const detailSignatureRef = useRef<Record<string, string>>({});
   const [legendOffsets, setLegendOffsets] = useState<Record<number, number>>({});
   const [processAreaScale, setProcessAreaScale] = useState(DEFAULT_PROCESS_AREA_SCALE);
@@ -5099,8 +5113,6 @@ function TotemVisualizer({
     levelMinimumWidthRef.current = levelMinimumWidth;
   }, [levelMinimumWidth]);
 
-  // The cache holds the graph for the active view (see `fetchDetailOcdfg`).
-  const filteredDetailCache = detailCache;
   const detailEdgeSegments = useMemo(
     () => edgeSegments.filter((segment) => segment.relation === 'A'),
     [edgeSegments],
@@ -5201,12 +5213,26 @@ function TotemVisualizer({
   }, [backendBaseUrl, eventLogId, algorithm, appliedParams, filterEnabled, effectiveFilterVersion, localFilterParams]);
   useEffect(() => () => totemAbortRef.current?.abort(), []);
 
-  const fetchDetailOcdfg = useCallback(
+  /** The request each opened area currently waits for. */
+  const detailRequestsRef = useRef<Record<string, AbortController>>({});
+  /** Drops what the opened areas show, along with the requests under way. */
+  const resetDetails = useCallback(() => {
+    Object.values(detailRequestsRef.current).forEach((controller) => controller.abort());
+    detailRequestsRef.current = {};
+    setDetailSizes({});
+    setDetailLayout({});
+    setDetailCache({});
+    setDetailLoading({});
+    setDetailError({});
+  }, []);
+  useEffect(
+    () => () => Object.values(detailRequestsRef.current).forEach((controller) => controller.abort()),
+    [],
+  );
+
+  const fetchDetail = useCallback(
     async (area: ProcessAreaDefinition) => {
       const areaId = area.id;
-      const signature = detailSignature(area, detailedOcdfgView);
-      const isCurrent = () => detailSignatureRef.current[areaId] === signature;
-
       if (!eventLogId) {
         setDetailError((prev) => ({
           ...prev,
@@ -5215,98 +5241,37 @@ function TotemVisualizer({
         return;
       }
 
-      // Avoid duplicate requests
-      setDetailLoading((prev) => {
-        if (prev[areaId]) return prev;
-        return { ...prev, [areaId]: true };
-      });
+      // A newer request (the other view or model, a changed area) replaces
+      // the one this area waits for, whose answer is dropped below —
+      // otherwise a slow older answer could land last.
+      detailRequestsRef.current[areaId]?.abort();
+      const controller = new AbortController();
+      detailRequestsRef.current[areaId] = controller;
+      const isCurrent = () => detailRequestsRef.current[areaId] === controller;
+      detailSignatureRef.current[areaId] = detailSignature(area, detailedView, detailModel);
+
+      setDetailLoading((prev) => ({ ...prev, [areaId]: true }));
       setDetailError((prev) => ({ ...prev, [areaId]: undefined }));
 
       try {
-        // The request this area currently waits for. A newer one (the other
-        // view, a changed area) replaces it, and this one's answer is dropped
-        // below — otherwise a slow older answer could land last and show the
-        // wrong activities.
-        detailSignatureRef.current[areaId] = signature;
-        const detailFilterConfig = getEffectiveFilterConfig(localFilterParamsRef.current, filterEnabled);
-        if (detailFilterConfig._noResults) {
-          setDetailCache((p) => ({ ...p, [areaId]: { nodes: [], links: [] } }));
-          setDetailLoading((p) => ({ ...p, [areaId]: false }));
-          return;
-        }
-        const detailParams = new URLSearchParams({ file_id: String(eventLogId), object_types: area.objectTypes.join(',') });
-        if (detailFilterConfig.params) {
-          Object.entries(detailFilterConfig.params).forEach(([k, v]) => detailParams.set(k, v));
-        }
-        const activities = detailActivityRestriction(
+        const config = detailRequestConfig(
           area,
-          detailedOcdfgView,
-          detailFilterConfig.params?.activities,
+          detailedView,
+          localFilterParamsRef.current,
+          filterEnabled,
         );
-        if (activities !== null) {
-          if (activities.length === 0) {
-            // Nothing of its own to show (every activity is claimed by a
-            // lower area, or filtered out). An empty request parameter would
-            // mean "no restriction", so answer locally.
-            setDetailCache((p) => ({ ...p, [areaId]: { nodes: [], links: [] } }));
-            return;
-          }
-          detailParams.set('activities', activities.join(','));
-        }
-        const { data: payload } = await axios.get<{ dfg?: OcdfgGraph; all_nodes?: OcdfgNodeSummary[]; filter_error?: string; error?: string; trace_variants?: TraceVariantsMap } & Partial<OcdfgGraph>>(
-          `${backendBaseUrl}/api/new-ocdfg/?${detailParams.toString()}`,
-          { _skipGlobalFilter: detailFilterConfig._skipGlobalFilter },
-        );
+        const detail = config
+          ? await fetchDetailModel(detailModel, backendBaseUrl, eventLogId, config, controller.signal)
+          : null;
         if (!isCurrent()) return;
-        if (payload?.error) {
-          throw new Error(payload.error);
-        }
-        const graph = payload?.dfg ?? { nodes: payload?.nodes, links: payload?.links };
-        if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.links)) {
-          throw new Error('Invalid OCDFG payload');
-        }
-
-        if (Array.isArray(payload?.all_nodes) && payload.all_nodes.length > 0) {
-          setAllOcdfgNodes((prev) => prev ?? payload.all_nodes);
-        }
-
-        const registerNodes = (payload?.all_nodes && payload.all_nodes.length > 0
-          ? payload.all_nodes
-          : allOcdfgNodes) as OcdfgNodeSummary[] | null;
-
-        const enrichedGraph: OcdfgGraph =
-          registerNodes && registerNodes.length > 0
-            ? {
-                ...graph,
-                nodes: graph.nodes.map((node) => {
-                  const richNode = node as typeof node & { object_type?: string | null; role?: string | null };
-                  const registerNode = registerNodes.find((n) => n.id === node.id);
-                  const mergedTypes = Array.from(
-                    new Set([...(node.types ?? []), ...((registerNode?.types as string[]) ?? [])]),
-                  );
-                  return {
-                    ...node,
-                    types: mergedTypes,
-                    object_type: richNode.object_type ?? registerNode?.object_type ?? null,
-                    role: richNode.role ?? registerNode?.role ?? null,
-                  };
-                }),
-              }
-            : graph;
-
-        setDetailCache((prev) => ({
-          ...prev,
-          [areaId]: enrichedGraph,
-        }));
+        setDetailCache((prev) => ({ ...prev, [areaId]: detail ?? EMPTY_DETAIL }));
       } catch (err) {
         if (!isCurrent()) return;
-        setDetailError((prev) => ({
-          ...prev,
-          [areaId]: err instanceof Error ? err.message : 'Failed to load OCDFG',
-        }));
+        setDetailError((prev) => ({ ...prev, [areaId]: detailErrorMessage(err) }));
       } finally {
         // An outdated request leaves the loading state to the current one.
         if (isCurrent()) {
+          delete detailRequestsRef.current[areaId];
           setDetailLoading((prev) => {
             const rest = { ...prev };
             delete rest[areaId];
@@ -5315,8 +5280,30 @@ function TotemVisualizer({
         }
       }
     },
-    [backendBaseUrl, eventLogId, filterEnabled, effectiveFilterVersion, localFilterParams, detailedOcdfgView],
+    [backendBaseUrl, eventLogId, filterEnabled, effectiveFilterVersion, localFilterParams, detailedView, detailModel],
   );
+
+  /** The box of an opened area follows the size its model reports. */
+  const handleDetailSize = useCallback((areaId: string, size: OcdfgBoxSize) => {
+    setDetailSizes((prev) => {
+      const existing = prev[areaId];
+      if (
+        existing &&
+        existing.width === size.width &&
+        existing.height === size.height &&
+        existing.screen === size.screen
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [areaId]: { width: size.width, height: size.height, screen: size.screen },
+      };
+    });
+  }, []);
+  const handleDetailLayoutError = useCallback((areaId: string, message: string) => {
+    setDetailError((prev) => ({ ...prev, [areaId]: message }));
+  }, []);
 
   const toggleAreaDetail = useCallback(
     (area: ProcessAreaDefinition) => {
@@ -5331,14 +5318,14 @@ function TotemVisualizer({
         // Kick off detail fetch on first open, or when the area changed
         // (a different composition) since its graph was fetched.
         const stale =
-          detailSignatureRef.current[area.id] !== detailSignature(area, detailedOcdfgView);
+          detailSignatureRef.current[area.id] !== detailSignature(area, detailedView, detailModel);
         if ((!detailCache[area.id] || stale) && !detailLoading[area.id]) {
-          fetchDetailOcdfg(area);
+          fetchDetail(area);
         }
         return { ...prev, [area.id]: true };
       });
     },
-    [detailCache, detailLoading, fetchDetailOcdfg, detailedOcdfgView],
+    [detailCache, detailLoading, fetchDetail, detailedView, detailModel],
   );
 
   // An open drill-down follows its area: adjusting the object types or
@@ -5346,10 +5333,10 @@ function TotemVisualizer({
   useEffect(() => {
     layers.forEach((layer) =>
       layer.areas.forEach((area) => {
-        if (!expandedAreas[area.id] || detailLoading[area.id]) return;
+        if (!expandedAreas[area.id]) return;
         const fetched = detailSignatureRef.current[area.id];
-        if (fetched !== undefined && fetched !== detailSignature(area, detailedOcdfgView)) {
-          fetchDetailOcdfg(area);
+        if (fetched !== undefined && fetched !== detailSignature(area, detailedView, detailModel)) {
+          fetchDetail(area);
         }
       }),
     );
@@ -5357,20 +5344,29 @@ function TotemVisualizer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers]);
 
-  // Switching between the level-based and the detailed view (eye button):
-  // the open drill-downs stay open and load again in the new view.
-  const lastDetailedViewRef = useRef(detailedOcdfgView);
+  // Switching between the level-based and the detailed view (eye button), to
+  // another model or another filter: the open drill-downs stay open and load
+  // again.
+  const detailChoice = JSON.stringify([
+    detailModel,
+    detailedView,
+    filterEnabled,
+    effectiveFilterVersion,
+    localFilterParams ?? {},
+  ]);
+  const lastDetailChoiceRef = useRef(detailChoice);
   useEffect(() => {
-    if (lastDetailedViewRef.current === detailedOcdfgView) return;
-    lastDetailedViewRef.current = detailedOcdfgView;
+    if (lastDetailChoiceRef.current === detailChoice) return;
+    lastDetailChoiceRef.current = detailChoice;
+    resetDetails();
     layers.forEach((layer) =>
       layer.areas.forEach((area) => {
-        if (expandedAreas[area.id]) fetchDetailOcdfg(area);
+        if (expandedAreas[area.id]) fetchDetail(area);
       }),
     );
-    // Only when the view is switched.
+    // Only when one of these is switched.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detailedOcdfgView]);
+  }, [detailChoice]);
 
   useEffect(() => {
     fetchTotem();
@@ -5384,7 +5380,7 @@ function TotemVisualizer({
 
   // Reset the view when the *log* changes, not on every response. Re-layering
   // the same log keeps the same object types, so the expanded areas and the
-  // OCDFG details cached against them stay valid; throwing them away on each
+  // details cached against them stay valid; throwing them away on each
   // parameter change would make the panel unusable to tune with.
   const totemNodeSignature = useMemo(
     () => JSON.stringify([...(shownTotem?.tempgraph?.nodes ?? [])].sort()),
@@ -5393,30 +5389,22 @@ function TotemVisualizer({
 
   useEffect(() => {
     setExpandedAreas({});
-    setDetailSizes({});
-    setDetailLayout({});
-    setDetailCache({});
-    setDetailLoading({});
-    setDetailError({});
-    setAllOcdfgNodes(null);
+    resetDetails();
     setLegendOffsets({});
     setProcessAreaScale(DEFAULT_PROCESS_AREA_SCALE);
     setSmoothedProcessAreaScale(DEFAULT_PROCESS_AREA_SCALE);
     setPendingCenter((value) => value + 1);
     hasManuallyInteractedRef.current = false;
-  }, [totemNodeSignature, effectiveReloadSignal]);
+  }, [totemNodeSignature, effectiveReloadSignal, resetDetails]);
 
   useEffect(() => {
     // A different log invalidates the hierarchy outright, so blank it rather
     // than leaving the previous log's boxes on screen during the fetch. (A
     // parameter change deliberately does not do this — see fetchTotem.)
     setRawTotem(null);
-    setDetailCache({});
-    setDetailLoading({});
-    setDetailError({});
-    setAllOcdfgNodes(null);
+    resetDetails();
     hasManuallyInteractedRef.current = false;
-  }, [eventLogId]);
+  }, [eventLogId, resetDetails]);
 
   // Center / fit view after data loads
   useEffect(() => {
@@ -5852,33 +5840,27 @@ function TotemVisualizer({
           {/* Eye/Detail toggle */}
           <button
             data-totem-control
-            onClick={(e) => { 
-              e.stopPropagation(); 
-              setDetailedOcdfgView(prev => !prev); 
-              // Open areas stay open; their graphs load again in the new view
-              // (see the effect on detailedOcdfgView).
-              setDetailSizes({});
-              setDetailLayout({});
-              setDetailCache({});
-              setDetailLoading({});
-              setDetailError({});
+            onClick={(e) => {
+              e.stopPropagation();
+              // Open areas stay open and load again (see detailChoice).
+              setDetailedView(prev => !prev);
             }}
-            title={detailedOcdfgView
+            title={detailedView
               ? 'Opened areas: show only their own activities (default)'
               : 'Opened areas: show all activities of their object types'}
             style={{
               width: 36, height: 36, borderRadius: '50%', border: '1px solid #e2e8f0',
-              background: detailedOcdfgView ? '#f1f5f9' : '#fff',
+              background: detailedView ? '#f1f5f9' : '#fff',
               cursor: 'pointer', display: 'flex', alignItems: 'center',
               justifyContent: 'center',
-              color: detailedOcdfgView ? '#2563eb' : '#475569',
+              color: detailedView ? '#2563eb' : '#475569',
               transition: 'background 120ms, color 120ms, border-color 120ms',
               flexShrink: 0,
             }}
             onMouseEnter={e => { e.currentTarget.style.background = '#f1f5f9'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = detailedOcdfgView ? '#f1f5f9' : '#fff'; }}
+            onMouseLeave={e => { e.currentTarget.style.background = detailedView ? '#f1f5f9' : '#fff'; }}
           >
-            {detailedOcdfgView ? (
+            {detailedView ? (
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                 <circle cx="12" cy="12" r="3"></circle>
@@ -5890,6 +5872,13 @@ function TotemVisualizer({
               </svg>
             )}
           </button>
+          <DetailModelMenu
+            value={detailModel}
+            onChange={(model) => {
+              setDetailModel(model);
+              onDetailModelChange?.(model);
+            }}
+          />
           {pillExtras}
         </ControlPill>
         )}
@@ -6229,13 +6218,13 @@ function TotemVisualizer({
                             minContrast: 4,
                             gradientSamples: [],
                           });
-                          const { width: ocdfgWidth, height: ocdfgHeight } = detailBoxSize(
+                          const { width: detailWidth, height: detailHeight } = detailBoxSize(
                             detailSizes[area.id],
                             detailScale,
                           );
                           const loadingDetail = Boolean(detailLoading[area.id]);
                           const errorDetail = detailError[area.id];
-                          const detailData = filteredDetailCache[area.id] ?? null;
+                          const detailData = detailCache[area.id] ?? null;
                           const areaColumns = area.objectTypes
                             .map((t) => nodeColumns[t])
                             .filter((c) => Number.isFinite(c));
@@ -6247,11 +6236,11 @@ function TotemVisualizer({
                           const areaRect = areaRectsRef.current[area.id];
                           const layoutLeft =
                             detailCenter && areaRect
-                              ? detailCenter.x - areaRect.left - ocdfgWidth / 2
+                              ? detailCenter.x - areaRect.left - detailWidth / 2
                               : null;
                           const layoutTop =
                             detailCenter && areaRect
-                              ? detailCenter.y - areaRect.top - ocdfgHeight / 2
+                              ? detailCenter.y - areaRect.top - detailHeight / 2
                               : null;
                           const fallbackPosition =
                             detailSide === 'left'
@@ -6346,7 +6335,7 @@ function TotemVisualizer({
                               <ProcessAreaFilterAction
                                 fileId={eventLogId}
                                 area={area}
-                                detailedView={detailedOcdfgView}
+                                detailedView={detailedView}
                                 objectTypeToActivities={shownTotem?.object_type_to_event_types ?? {}}
                               />
                               {sortedObjectTypes.length > 0 ? (
@@ -6431,10 +6420,10 @@ function TotemVisualizer({
                                   style={{
                                     position: 'absolute',
                                     ...detailPosition,
-                                    width: ocdfgWidth,
-                                    minWidth: ocdfgWidth,
-                                    minHeight: ocdfgHeight,
-                                    height: ocdfgHeight,
+                                    width: detailWidth,
+                                    minWidth: detailWidth,
+                                    minHeight: detailHeight,
+                                    height: detailHeight,
                                     borderRadius: objectNodeRadius,
                                     border: `1.5px solid ${detailBorder}`,
                                     background: '#FFFFFF',
@@ -6454,8 +6443,8 @@ function TotemVisualizer({
                                 >
                                   <div
                                     style={{
-                                      width: ocdfgWidth,
-                                      height: ocdfgHeight,
+                                      width: detailWidth,
+                                      height: detailHeight,
                                       transform: 'none',
                                       transformOrigin: 'top left',
                                       transition: 'width 220ms ease, height 220ms ease',
@@ -6475,7 +6464,7 @@ function TotemVisualizer({
                                           textAlign: 'center',
                                         }}
                                       >
-                                        Loading OCDFG…
+                                        Loading {PROCESS_AREA_DETAIL_MODEL_LABELS[detailModel].toLowerCase()}…
                                       </div>
                                     ) : errorDetail ? (
                                       <div
@@ -6495,17 +6484,17 @@ function TotemVisualizer({
                                         <Button
                                           size="sm"
                                           variant="secondary"
-                                          onClick={() => fetchDetailOcdfg(area)}
+                                          onClick={() => fetchDetail(area)}
                                           style={{ pointerEvents: 'auto' }}
                                         >
                                           Retry
                                         </Button>
                                       </div>
-                                    ) : detailData && detailData.nodes.length === 0 ? (
+                                    ) : detailData?.kind === 'empty' ? (
                                       <div
                                         data-testid="process-area-detail-empty"
                                         title={
-                                          detailedOcdfgView
+                                          detailedView
                                             ? 'The filter leaves no activity of these object types.'
                                             : 'Every activity of these object types belongs to a lower process area. The detailed view (eye button) shows all of them.'
                                         }
@@ -6517,36 +6506,32 @@ function TotemVisualizer({
                                           lineHeight: 1.3,
                                         }}
                                       >
-                                        {detailedOcdfgView ? 'No activities' : 'No activities of its own'}
+                                        {detailedView ? 'No activities' : 'No activities of its own'}
                                       </div>
+                                    ) : detailData?.kind === 'ocpn' ? (
+                                      <OcpnDetail
+                                        net={detailData.net}
+                                        typeColors={typeColorMap}
+                                        box={{ width: detailWidth, height: detailHeight }}
+                                        onSizeChange={(size) => handleDetailSize(area.id, size)}
+                                        onError={(message) => handleDetailLayoutError(area.id, message)}
+                                      />
+                                    ) : detailData?.kind === 'occn' ? (
+                                      <OccnDetail
+                                        net={detailData.net}
+                                        typeColors={typeColorMap}
+                                        box={{ width: detailWidth, height: detailHeight }}
+                                        onSizeChange={(size) => handleDetailSize(area.id, size)}
+                                        onError={(message) => handleDetailLayoutError(area.id, message)}
+                                      />
                                     ) : detailData ? (
                                       <OCDFGDetailVisualizer
-                                        height={ocdfgHeight}
-                                        data={detailData}
+                                        height={detailHeight}
+                                        data={detailData.graph}
                                         instanceId={`detail-${area.id}`}
                                         layoutDirection="LR"
                                         typeColorOverrides={typeColorMap}
-                                        onSizeChange={(size) => {
-                                          setDetailSizes((prev) => {
-                                            const existing = prev[area.id];
-                                            if (
-                                              existing &&
-                                              existing.width === size.width &&
-                                              existing.height === size.height &&
-                                              existing.screen === size.screen
-                                            ) {
-                                              return prev;
-                                            }
-                                            return {
-                                              ...prev,
-                                              [area.id]: {
-                                                width: size.width,
-                                                height: size.height,
-                                                screen: size.screen,
-                                              },
-                                            };
-                                          });
-                                        }}
+                                        onSizeChange={(size) => handleDetailSize(area.id, size)}
                                       />
                                     ) : (
                                       <div
@@ -6557,7 +6542,7 @@ function TotemVisualizer({
                                           textAlign: 'center',
                                         }}
                                       >
-                                        Tap to load OCDFG
+                                        Tap to load
                                       </div>
                                     )}
                                   </div>
