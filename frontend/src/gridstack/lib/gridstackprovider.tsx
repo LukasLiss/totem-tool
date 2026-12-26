@@ -395,6 +395,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
           variants_mode: node.variants_mode ?? 'process_areas',
           area_execution_column: node.area_execution_column ?? 'process-executions-cc-process-areas',
           area_variant_column: node.area_variant_column ?? 'variant-cc-process-areas',
+          process_area_asset: node.process_area_asset ?? null,
         };
       } else if (component_name === "LogStatisticsComponent") {
         props = {
@@ -432,6 +433,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
           w_divergence: node.w_divergence ?? 1,
           alpha: node.alpha ?? 1,
           beta: node.beta ?? 1,
+          composition_asset: node.composition_asset ?? null,
         };
       } else if (component_name === "OCCNComponent") {
         props = {
@@ -674,6 +676,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
         variants_mode: item.variants_mode,
         area_execution_column: item.area_execution_column,
         area_variant_column: item.area_variant_column,
+        process_area_asset: item.process_area_asset,
         // LogStatisticsComponent properties
         show_num_events: item.show_num_events,
         show_num_activities: item.show_num_activities,
@@ -719,6 +722,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
         w_divergence: item.w_divergence,
         alpha: item.alpha,
         beta: item.beta,
+        composition_asset: item.composition_asset,
         // SqlQueryComponent properties (`query` is already set above,
         // shared with PieChartComponent)
         name: item.name,
@@ -801,6 +805,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
           node.variants_mode = item.variants_mode;                 // VariantsComponent method
           node.area_execution_column = item.area_execution_column; // VariantsComponent process-area mode
           node.area_variant_column = item.area_variant_column;     // VariantsComponent process-area mode
+          node.process_area_asset = item.process_area_asset;       // VariantsComponent process-area mode
           // LogStatisticsComponent properties
           node.show_num_events = item.show_num_events;
           node.show_num_activities = item.show_num_activities;
@@ -846,6 +851,7 @@ export const GridProvider: React.FC<GridProviderProps> = ({
           node.w_divergence = item.w_divergence;
           node.alpha = item.alpha;
           node.beta = item.beta;
+          node.composition_asset = item.composition_asset;
           // SqlQueryComponent properties
           node.name = item.name;
           node.query = item.query;

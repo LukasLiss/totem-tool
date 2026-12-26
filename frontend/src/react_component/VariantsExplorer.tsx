@@ -106,6 +106,8 @@ type VariantsExplorerProps = {
   defaultLeadingType?: string;                    // Pre-select this type if provided and valid
   defaultMode?: VariantsMode;                     // "process_areas" (default) or "custom"
   defaultProcessAreaColumns?: ProcessAreaColumns; // Columns the process-area mode writes
+  /** Project whose stored compositions are used. Dashboard widgets must pass it: the selected-file context does not reach their React root. */
+  projectId?: number | null;
   defaultProcessAreaAssetId?: number | null;      // Stored composition the process-area mode runs on
   defaultExtraction?: Extraction;                 // Persisted settings (dashboard)
   defaultIso?: IsoStrategy;
@@ -171,6 +173,7 @@ export default function VariantsExplorer({
   defaultLeadingType,
   defaultMode = DEFAULT_VARIANTS_MODE,
   defaultProcessAreaColumns,
+  projectId,
   defaultProcessAreaAssetId = null,
   defaultExtraction = "leading_1hop",
   defaultIso = "wl+vf2",
@@ -218,7 +221,7 @@ export default function VariantsExplorer({
   const [areaAssetId, setAreaAssetId] = useState<number | null>(defaultProcessAreaAssetId);
   const { selectedFile } = useContext(SelectedFileContext);
   const { requireOwnProject } = useExampleProject();
-  const storedCompositions = useProcessAreaAssets(selectedFile?.project ?? null);
+  const storedCompositions = useProcessAreaAssets(projectId ?? selectedFile?.project ?? null);
   const areaAsset = areaAssetId ? storedCompositions.assets.find((a) => a.id === areaAssetId) ?? null : null;
   const isAreaMode = mode === "process_areas";
   // The advanced options stay hidden unless the user asks for them (or the
