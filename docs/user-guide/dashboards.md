@@ -52,6 +52,10 @@ what to fix:
 - **OC Petri Net models** are matched by name as well, for the widgets that run against a saved
   net — flattened replay and object-centric alignments. Without a net of that name in the target
   project, the widget imports with no model selected and you pick one.
+- **Process-area compositions** chosen in a *Process Areas* or variants widget are matched by name
+  too. Without a composition of that name in the target project, the widget goes back to the
+  discovered process areas and you pick one. Dashboard files exported before the name was stored
+  always need this.
 - **Links to other dashboards** in a Text Box only work inside one project. The words stay, the
   link is removed.
 - A **dotted chart** is re-pointed at the event log you imported into, so check its axis settings.

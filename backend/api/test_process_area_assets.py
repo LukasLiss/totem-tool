@@ -271,3 +271,127 @@ class ProcessAreaCompositionLinkTests(TestCase):
         self.asset.delete()
         self.assertIsNone(VariantsComponent.objects.get().process_area_asset)
         self.assertIsNone(ProcessAreaComponent.objects.get().composition_asset)
+
+
+class ProcessAreaCompositionBundleTests(TestCase):
+    """The composition links travel by name in an exported dashboard."""
+
+    # (component_name, model, id key in the layout, name key in the file)
+    LINKS = (
+        ("VariantsComponent", VariantsComponent,
+         "process_area_asset", "process_area_asset_name"),
+        ("ProcessAreaComponent", ProcessAreaComponent,
+         "composition_asset", "composition_asset_name"),
+    )
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(username="pa-bundle-user")
+        self.client.force_authenticate(user=self.user)
+        self.source = Project.objects.create(name="PA source")
+        self.source.users.add(self.user)
+        self.target = Project.objects.create(name="PA target")
+        self.target.users.add(self.user)
+        self.dashboard = Dashboard.objects.create(
+            project=self.source, name="D", order_in_project=0
+        )
+        self.asset = self._composition_asset(self.source, "Mine")
+
+    def _composition_asset(self, project, name):
+        return ProjectAsset.objects.create(
+            project=project,
+            name=name,
+            asset_type=ProjectAsset.AssetType.PROCESS_AREAS,
+            content_json=_composition(),
+        )
+
+    def _export(self, linked=True):
+        """The dashboard with both widgets, exported."""
+        for i, (name, model, id_key, _) in enumerate(self.LINKS):
+            model.objects.create(
+                dashboard=self.dashboard, component_name=name, order=i,
+                x=6 * i, y=0, w=6, h=6,
+                **({id_key: self.asset} if linked else {}),
+            )
+        response = self.client.get(f"/api/dashboard/{self.dashboard.pk}/export/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        return response.json()
+
+    def _import(self, bundle):
+        response = self.client.post(
+            "/api/dashboard/import/",
+            {"project": self.target.pk, "event_log": None, "bundle": bundle},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        return response.data
+
+    def assertLinked(self, result, asset):
+        for name, model, id_key, _ in self.LINKS:
+            with self.subTest(component=name):
+                row = model.objects.get(dashboard_id=result["dashboard"]["id"])
+                self.assertEqual(getattr(row, id_key), asset)
+
+    def test_export_names_the_composition_and_leaves_the_id_out(self):
+        components = self._export()["components"]
+        for component, (name, _, id_key, name_key) in zip(components, self.LINKS):
+            with self.subTest(component=name):
+                self.assertEqual(component["component_name"], name)
+                self.assertEqual(component.get(name_key), "Mine")
+                self.assertNotIn(id_key, component)
+
+    def test_import_relinks_to_the_composition_of_the_target_project(self):
+        # A decoy first, so the right link cannot come from a lucky id.
+        self._composition_asset(self.target, "Decoy")
+        expected = self._composition_asset(self.target, "Mine")
+        result = self._import(self._export())
+        self.assertEqual(result["warnings"], [])
+        self.assertLinked(result, expected)
+
+    def test_a_missing_composition_imports_unlinked_and_warns(self):
+        # Same name, wrong type: not a composition, so not a match.
+        ProjectAsset.objects.create(
+            project=self.target,
+            name="Mine",
+            asset_type=ProjectAsset.AssetType.QUERY,
+            content_json={"schema": "sql-query", "version": 1, "query": "SELECT 1"},
+        )
+        result = self._import(self._export())
+        self.assertEqual(
+            [(w["code"], w["component_name"]) for w in result["warnings"]],
+            [
+                ("process_areas_asset_missing", "VariantsComponent"),
+                ("process_areas_asset_missing", "ProcessAreaComponent"),
+            ],
+        )
+        for warning in result["warnings"]:
+            self.assertIn('"Mine"', warning["detail"])
+        self.assertLinked(result, None)
+
+    def test_widgets_without_a_composition_import_silently(self):
+        bundle = self._export(linked=False)
+        for component, (_, _, id_key, name_key) in zip(bundle["components"], self.LINKS):
+            self.assertNotIn(name_key, component)
+            # Older builds wrote the unset link as an explicit null.
+            component[id_key] = None
+        result = self._import(bundle)
+        self.assertEqual(result["warnings"], [])
+        self.assertLinked(result, None)
+
+    def test_an_old_file_with_a_raw_id_never_links_by_it(self):
+        """Files written before the names existed carry the source row's id.
+
+        On another installation that id may be an unrelated composition of the
+        target project, so it is dropped and reported instead of followed.
+        """
+        unrelated = self._composition_asset(self.target, "Unrelated")
+        bundle = self._export()
+        for component, (_, _, id_key, name_key) in zip(bundle["components"], self.LINKS):
+            component.pop(name_key, None)
+            component[id_key] = unrelated.pk
+        result = self._import(bundle)
+        self.assertEqual(
+            [w["code"] for w in result["warnings"]],
+            ["process_areas_asset_missing"] * 2,
+        )
+        self.assertLinked(result, None)
