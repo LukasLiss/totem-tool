@@ -870,6 +870,7 @@ export const VariantsComponent: React.FC<ComponentProps> = ({
   return (
     <VariantsExplorer
       fileId={selectedFile?.id}
+      projectId={selectedFile?.project}
       embedded={true}
       variant="dashboard"
       widgetTitle={{
@@ -1040,6 +1041,7 @@ export const ProcessAreaComponent: React.FC<ComponentProps> = ({
   return (
     <ProcessArea
       fileId={selectedFile?.id}
+      projectId={selectedFile?.project}
       embedded={false}
       height="100%"
       initialAlgorithm={algorithm}

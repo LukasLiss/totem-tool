@@ -73,6 +73,8 @@ const PARAM_CONTROLS: Array<{
 
 export type ProcessAreaProps = {
   fileId?: number | string | null;
+  /** Project whose stored compositions are used. Dashboard widgets must pass it: the selected-file context does not reach their React root. */
+  projectId?: number | null;
   embedded?: boolean;
   backendBaseUrl?: string;
   height?: string | number;
@@ -115,6 +117,7 @@ import { usePageTransitionDone } from '@/lib/pageTransition';
 
 export default function ProcessArea({
   fileId,
+  projectId: projectIdProp,
   embedded = false,
   backendBaseUrl = API_BASE_URL,
   height = 600,
@@ -143,7 +146,7 @@ export default function ProcessArea({
 
   // ---- compositions ------------------------------------------------------
   const { selectedFile } = useContext(SelectedFileContext);
-  const projectId = selectedFile?.project ?? null;
+  const projectId = projectIdProp ?? selectedFile?.project ?? null;
   const storedAssets = useProcessAreaAssets(projectId);
   const upsertAsset = useProcessAreaAssetsStore((state) => state.upsert);
   const [discovery, setDiscovery] = useState<ProcessAreaDiscoveryInfo | null>(null);
