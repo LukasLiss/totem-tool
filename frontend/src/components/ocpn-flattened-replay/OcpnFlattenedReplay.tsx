@@ -30,7 +30,8 @@ import {
 import { WidgetStatus } from "@/components/ui/WidgetStatus";
 import { CANVAS_PANEL_SHELL, PANEL_CHIP_ICON_CLASS } from "@/components/canvas/panelHeader";
 import { CanvasSelect } from "@/react_component/orgamining/canvas";
-import { OcpnNetCanvas, useLogColoredNet, type OcpnNet } from "@/react_component/OcpnNetCanvas";
+import { OcpnNetCanvas } from "@/react_component/OcpnNetCanvas";
+import { useLogColoredNet, type OcpnNet } from "@/react_component/ocpnNet";
 import { parseOcpnModelFile } from "@/editors/shared/model-types";
 import { modelToFlow } from "@/editors/ocpn/model";
 import { layoutOcpn } from "@/editors/ocpn/layout";

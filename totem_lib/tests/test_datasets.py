@@ -71,13 +71,15 @@ def test_every_log_path_is_absolute_and_in_a_known_location():
 
 def test_recorded_statistics_are_positive():
     # Object-to-object relations are optional in OCEL 2.0: Enron, Bundestag and the
-    # LRM reasoning log have none.
-    may_be_zero = {"num_o2o_relations"}
+    # LRM reasoning log have none. Without them, a log whose events each have a single
+    # object (the case-centric ones) connects no objects at all.
+    may_be_zero = {"num_o2o_relations", "num_connected_object_pairs"}
     for log in LOGS:
         if log.statistics is None:
             continue
         for field in STATISTIC_FIELDS:
             value = getattr(log.statistics, field)
+            assert value is not None, f"{log.name}.{field} is not recorded"
             if field in may_be_zero:
                 assert value >= 0, f"{log.name}.{field}"
             else:
