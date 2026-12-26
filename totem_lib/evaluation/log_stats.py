@@ -117,10 +117,27 @@ def compute_statistics_db(ocel_db) -> LogStatistics:
         "SELECT count(*), count(DISTINCT obj_type) FROM objects").fetchone()
     (e2o,) = conn.execute("SELECT count(*) FROM event_object").fetchone()
     (o2o,) = conn.execute("SELECT count(*) FROM object_relations").fetchone()
+    # The same pairs count_connected_object_pairs counts: distinct, unordered, and only
+    # between different objects the log contains.
+    (connected,) = conn.execute("""
+        SELECT count(*) FROM (
+            SELECT a.obj_id AS a, b.obj_id AS b
+            FROM event_object a JOIN event_object b
+              ON a.event_id = b.event_id AND a.obj_id < b.obj_id
+            WHERE a.obj_id IN (SELECT obj_id FROM objects)
+              AND b.obj_id IN (SELECT obj_id FROM objects)
+            UNION
+            SELECT least(source_obj_id, target_obj_id), greatest(source_obj_id, target_obj_id)
+            FROM object_relations
+            WHERE source_obj_id <> target_obj_id
+              AND source_obj_id IN (SELECT obj_id FROM objects)
+              AND target_obj_id IN (SELECT obj_id FROM objects)
+        )""").fetchone()
     return LogStatistics(
         num_events=events, num_objects=objects, num_unique_activities=activities,
         num_object_types=types, num_e2o_relations=e2o, num_o2o_relations=o2o,
         earliest_timestamp=int(earliest), newest_timestamp=int(newest),
+        num_connected_object_pairs=connected,
     )
 
 

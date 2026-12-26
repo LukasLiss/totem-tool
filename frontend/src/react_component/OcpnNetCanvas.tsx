@@ -43,9 +43,8 @@ import { useFitAvoidRects } from '@/components/canvas/useFitAvoidRects';
 import { useLegendCollapsed } from '@/components/canvas/legendStart';
 import { nodeTypes as ocpnNodeTypes } from '@/editors/ocpn/nodes';
 import { edgeTypes } from '@/editors/ocpn/ArcEdge';
-import type { ArcFlowEdge, OcpnFlowNode, OcpnObjectType } from '@/editors/ocpn/types';
-import { recolorTypes } from '@/editors/ocpn/display';
-import { useObjectTypeColors } from '@/hooks/useObjectTypeColors';
+import type { OcpnFlowNode } from '@/editors/ocpn/types';
+import type { OcpnNet } from './ocpnNet';
 
 /** Free places for the control pill, as on the DFG: the legend holds the top left. */
 const OCPN_PILL_SPOTS: readonly PillSpot[] = ['bottom-left', 'bottom-right', 'left', 'right'];
@@ -64,29 +63,6 @@ const LEGEND_AUTO_COLLAPSE_WIDTH = 480;
 const DIMMED_OPACITY = 0.15;
 /** The canvas controls' distance from the edges. */
 const INSET = 16;
-
-/** A net ready to draw: laid out, in display form (toDisplay). */
-export interface OcpnNet {
-  nodes: OcpnFlowNode[];
-  edges: ArcFlowEdge[];
-  objectTypes: OcpnObjectType[];
-}
-
-const NO_TYPES: string[] = [];
-
-/**
- * The net in the log's object type colors, as every other view draws them
- * (useObjectTypeColors), instead of the colors of the model's own type order.
- * The same object while net and colors stay, so the canvas keeps its view.
- */
-export function useLogColoredNet(
-  fileId: number | string | null | undefined,
-  net: OcpnNet | null,
-): OcpnNet | null {
-  const typeNames = useMemo(() => net?.objectTypes.map((type) => type.name) ?? NO_TYPES, [net]);
-  const colors = useObjectTypeColors(fileId, typeNames);
-  return useMemo(() => (net ? recolorTypes(net, colors) : null), [net, colors]);
-}
 
 export interface OcpnNetCanvasProps {
   height?: number | string;

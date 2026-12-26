@@ -492,6 +492,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=946681200,
                     newest_timestamp=1371506400,
+                    num_connected_object_pairs=0,
                 ),
             ),
             EvaluationLog(
@@ -513,6 +514,7 @@ LOGS: tuple[EvaluationLog, ...] = tuple(
                     num_o2o_relations=0,
                     earliest_timestamp=1451641875,
                     newest_timestamp=1485958263,
+                    num_connected_object_pairs=0,
                 ),
             ),
             # --- OCEL 2.0 example collection (Berti et al.) ------------------------
